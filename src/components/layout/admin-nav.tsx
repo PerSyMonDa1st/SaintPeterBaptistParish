@@ -112,7 +112,7 @@ export function AdminNav({ capabilities }: { capabilities?: readonly string[] })
       <AnimatedBackground
         value={items.some((i) => i.href === activeHref) ? activeHref : ""}
         className="rounded-xl bg-umber shadow-xs"
-        transition={{ type: "spring", bounce: 0.14, duration: 0.34 }}
+        transition={{ type: "spring", bounce: 0.1, duration: 0.16 }}
       >
         {items.map((item) => {
           const active = item.href === activeHref;

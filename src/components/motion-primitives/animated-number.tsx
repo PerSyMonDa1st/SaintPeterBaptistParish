@@ -14,7 +14,7 @@ export type AnimatedNumberProps = {
 export function AnimatedNumber({
   value,
   className,
-  springOptions = { bounce: 0, duration: 700 },
+  springOptions = { bounce: 0, duration: 220 },
   format = (v) => Math.round(v).toLocaleString("en-PH"),
 }: AnimatedNumberProps) {
   const spring = useSpring(value, springOptions);

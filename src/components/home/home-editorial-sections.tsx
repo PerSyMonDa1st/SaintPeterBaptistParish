@@ -236,9 +236,9 @@ export function HeroSanctuary({
           )}
 
           <motion.p
-            initial={{ opacity: 0, y: 10 }}
+            initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.55, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             className="font-serif text-base italic tracking-[0.01em] text-walnut-arch sm:text-lg"
           >
             Old Moriones, Ocampo, Camarines Sur
@@ -248,26 +248,26 @@ export function HeroSanctuary({
             as="h1"
             per="word"
             preset="fade-in-blur"
-            delay={0.12}
-            speedReveal={1.1}
+            delay={0.02}
+            speedReveal={1.4}
             className="mt-3 font-serif text-[clamp(2.35rem,4.05vw,3.65rem)] font-normal leading-[1.04] tracking-[-0.025em] text-walnut-ink"
           >
             Welcome to San Pedro Bautista Parish
           </TextEffect>
 
           <motion.p
-            initial={{ opacity: 0, y: 14 }}
+            initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.65, delay: 0.38, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.24, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
             className="mt-5 max-w-lg text-base leading-relaxed text-walnut-body/92 sm:text-lg"
           >
             Join Mass live, request intentions, or schedule sacraments online.
           </motion.p>
 
           <motion.div
-            initial={{ opacity: 0, y: 14 }}
+            initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.65, delay: 0.5, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.24, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
             className="mt-8 flex flex-wrap items-center gap-3.5"
           >
             <Magnetic intensity={0.18} range={96}>
@@ -484,7 +484,7 @@ export function MassScheduleSpread({ schedules }: { schedules: HomeMassSchedule[
                     }
                   }}
                   className="rounded-full bg-umber"
-                  transition={{ type: "spring", bounce: 0.16, duration: 0.36 }}
+                  transition={{ type: "spring", bounce: 0.1, duration: 0.16 }}
                 >
                   {filterTabs.map((tab) => {
                     const selected = filter === tab.id;

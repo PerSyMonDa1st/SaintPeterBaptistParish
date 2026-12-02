@@ -13,6 +13,12 @@ const nextConfig: NextConfig = {
   ...(isVercel ? {} : { output: "standalone" }),
   outputFileTracingRoot: projectRoot,
   serverExternalPackages: ["@node-rs/argon2", "pg", "nodemailer"],
+  images: {
+    formats: ["image/avif", "image/webp"],
+  },
+  experimental: {
+    optimizePackageImports: ["lucide-react", "motion"],
+  },
   env: {
     NEXT_PUBLIC_MAX_ATTACHMENT_MB: maxAttachmentMb,
   },

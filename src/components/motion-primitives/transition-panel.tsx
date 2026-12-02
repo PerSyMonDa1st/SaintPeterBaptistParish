@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  AnimatePresence,
   motion,
   type MotionProps,
   type Transition,
@@ -19,34 +18,31 @@ export type TransitionPanelProps = {
 } & MotionProps;
 
 const defaultVariants = {
-  enter: { opacity: 0, y: 8, filter: "blur(4px)" },
-  center: { opacity: 1, y: 0, filter: "blur(0px)" },
-  exit: { opacity: 0, y: -8, filter: "blur(4px)" },
+  enter: { opacity: 0, y: 4 },
+  center: { opacity: 1, y: 0 },
+  exit: { opacity: 0 },
 };
 
 export function TransitionPanel({
   children,
   className,
-  transition = { duration: 0.34, ease: [0.22, 1, 0.36, 1] },
+  transition = { duration: 0.14, ease: [0.22, 1, 0.36, 1] },
   variants = defaultVariants,
   activeIndex,
   ...motionProps
 }: TransitionPanelProps) {
   return (
     <div className={cn("relative", className)}>
-      <AnimatePresence initial={false} mode="wait" custom={motionProps.custom}>
-        <motion.div
-          key={activeIndex}
-          variants={variants}
-          transition={transition}
-          initial="enter"
-          animate="center"
-          exit="exit"
-          {...motionProps}
-        >
-          {children[activeIndex]}
-        </motion.div>
-      </AnimatePresence>
+      <motion.div
+        key={activeIndex}
+        variants={variants}
+        transition={transition}
+        initial="enter"
+        animate="center"
+        {...motionProps}
+      >
+        {children[activeIndex]}
+      </motion.div>
     </div>
   );
 }

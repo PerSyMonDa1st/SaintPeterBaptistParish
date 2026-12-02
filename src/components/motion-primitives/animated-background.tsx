@@ -22,7 +22,7 @@ export function AnimatedBackground({
   value,
   onValueChange,
   className,
-  transition = { type: "spring", bounce: 0.16, duration: 0.38 },
+  transition = { type: "spring", bounce: 0.1, duration: 0.18 },
   enableHover = false,
 }: AnimatedBackgroundProps) {
   const [internalActiveId, setInternalActiveId] = useState<string | null>(

@@ -39,7 +39,7 @@ export type AccordionProps = {
 export function Accordion({
   children,
   className,
-  transition = { duration: 0.32, ease: [0.22, 1, 0.36, 1] },
+  transition = { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
   variants,
   expandedValue: externalExpandedValue,
   defaultValue = null,

@@ -89,7 +89,7 @@ export function PublicHeader({ parishName }: { parishName: string }) {
               "rounded-md",
               overHero ? "bg-walnut-ink/16" : "bg-travertine"
             )}
-            transition={{ type: "spring", bounce: 0.14, duration: 0.36 }}
+            transition={{ type: "spring", bounce: 0.1, duration: 0.16 }}
           >
             {NAV_LINKS.map((link) => {
               const active = isActive(link.href);
@@ -173,7 +173,7 @@ export function PublicHeader({ parishName }: { parishName: string }) {
             initial={{ opacity: 0, y: -12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
-            transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
             className="border-t border-chiseled bg-paper px-5 pb-6 pt-4 text-ink shadow-xl lg:hidden"
           >
             <nav aria-label="Mobile navigation" className="mx-auto flex max-w-6xl flex-col">

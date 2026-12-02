@@ -37,9 +37,9 @@ export type TextEffectProps = {
 };
 
 const defaultStaggerTimes: Record<PerType, number> = {
-  char: 0.03,
-  word: 0.055,
-  line: 0.1,
+  char: 0.015,
+  word: 0.02,
+  line: 0.04,
 };
 
 const defaultContainerVariants: Variants = {
@@ -47,11 +47,11 @@ const defaultContainerVariants: Variants = {
   visible: {
     opacity: 1,
     transition: {
-      staggerChildren: 0.055,
+      staggerChildren: 0.02,
     },
   },
   exit: {
-    transition: { staggerChildren: 0.04, staggerDirection: -1 },
+    transition: { staggerChildren: 0.015, staggerDirection: -1 },
   },
 };
 
@@ -65,25 +65,25 @@ const presetVariants: Record<PresetType, { container: Variants; item: Variants }
   blur: {
     container: defaultContainerVariants,
     item: {
-      hidden: { opacity: 0, filter: "blur(10px)" },
-      visible: { opacity: 1, filter: "blur(0px)" },
-      exit: { opacity: 0, filter: "blur(10px)" },
+      hidden: { opacity: 0 },
+      visible: { opacity: 1 },
+      exit: { opacity: 0 },
     },
   },
   "fade-in-blur": {
     container: defaultContainerVariants,
     item: {
-      hidden: { opacity: 0, y: 18, filter: "blur(8px)" },
-      visible: { opacity: 1, y: 0, filter: "blur(0px)" },
-      exit: { opacity: 0, y: 18, filter: "blur(8px)" },
+      hidden: { opacity: 0, y: 10 },
+      visible: { opacity: 1, y: 0 },
+      exit: { opacity: 0, y: 10 },
     },
   },
   scale: {
     container: defaultContainerVariants,
     item: {
-      hidden: { opacity: 0, scale: 0.85 },
+      hidden: { opacity: 0, scale: 0.94 },
       visible: { opacity: 1, scale: 1 },
-      exit: { opacity: 0, scale: 0.85 },
+      exit: { opacity: 0, scale: 0.94 },
     },
   },
   fade: {
@@ -97,9 +97,9 @@ const presetVariants: Record<PresetType, { container: Variants; item: Variants }
   slide: {
     container: defaultContainerVariants,
     item: {
-      hidden: { opacity: 0, y: 20 },
+      hidden: { opacity: 0, y: 12 },
       visible: { opacity: 1, y: 0 },
-      exit: { opacity: 0, y: 20 },
+      exit: { opacity: 0, y: 12 },
     },
   },
 };
@@ -210,7 +210,7 @@ export function TextEffect({
     : { container: defaultContainerVariants, item: defaultItemVariants };
 
   const stagger = defaultStaggerTimes[per] / speedReveal;
-  const baseDuration = 0.52 / speedSegment;
+  const baseDuration = 0.22 / speedSegment;
 
   const customStagger = hasTransition(variants?.container?.visible)
     ? variants?.container?.visible.transition?.staggerChildren

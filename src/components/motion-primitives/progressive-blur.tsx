@@ -20,44 +20,29 @@ export type ProgressiveBlurProps = {
 
 export function ProgressiveBlur({
   direction = "bottom",
-  blurLayers = 6,
+  blurLayers = 2,
   className,
   blurIntensity = 0.35,
   ...props
 }: ProgressiveBlurProps) {
-  const layers = Math.max(blurLayers, 2);
-  const segmentSize = 1 / (blurLayers + 1);
+  const layers = Math.min(Math.max(blurLayers, 1), 2);
+  const angle = GRADIENT_ANGLES[direction];
+  const blurPx = Math.max(1.5, layers * blurIntensity * 2.2);
+  const maskGradient = `linear-gradient(${angle}deg, transparent 0%, rgba(0, 0, 0, 0.55) 55%, black 100%)`;
 
   return (
     <div className={cn("pointer-events-none relative", className)} aria-hidden="true">
-      {Array.from({ length: layers }).map((_, index) => {
-        const angle = GRADIENT_ANGLES[direction];
-        const gradientStops = [
-          index * segmentSize,
-          (index + 1) * segmentSize,
-          (index + 2) * segmentSize,
-          (index + 3) * segmentSize,
-        ].map(
-          (pos, posIndex) =>
-            `${posIndex === 1 || posIndex === 2 ? "black" : "transparent"} ${pos * 100}%`
-        );
-
-        const gradient = `linear-gradient(${angle}deg, ${gradientStops.join(", ")})`;
-
-        return (
-          <motion.div
-            key={index}
-            className="pointer-events-none absolute inset-0 rounded-[inherit]"
-            style={{
-              maskImage: gradient,
-              WebkitMaskImage: gradient,
-              backdropFilter: `blur(${index * blurIntensity}px)`,
-              WebkitBackdropFilter: `blur(${index * blurIntensity}px)`,
-            }}
-            {...props}
-          />
-        );
-      })}
+      <motion.div
+        className="pointer-events-none absolute inset-0 rounded-[inherit]"
+        style={{
+          maskImage: maskGradient,
+          WebkitMaskImage: maskGradient,
+          backdropFilter: `blur(${blurPx}px)`,
+          WebkitBackdropFilter: `blur(${blurPx}px)`,
+          transform: "translateZ(0)",
+        }}
+        {...props}
+      />
     </div>
   );
 }

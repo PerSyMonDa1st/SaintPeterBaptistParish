@@ -131,7 +131,7 @@ export default function PublicMassesPage() {
                     }
                   }}
                   className="rounded-full bg-umber"
-                  transition={{ type: "spring", bounce: 0.14, duration: 0.32 }}
+                  transition={{ type: "spring", bounce: 0.1, duration: 0.16 }}
                 >
                   {(
                     [
@@ -256,7 +256,7 @@ export default function PublicMassesPage() {
                         if (val) setIntentionType(val);
                       }}
                       className="rounded-full bg-umber"
-                      transition={{ type: "spring", bounce: 0.14, duration: 0.32 }}
+                      transition={{ type: "spring", bounce: 0.1, duration: 0.16 }}
                     >
                       {INTENTION_CATEGORIES.map((cat) => (
                         <button

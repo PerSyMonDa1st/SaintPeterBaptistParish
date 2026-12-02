@@ -135,7 +135,7 @@ export default function PublicSacramentsPage() {
                         }
                       }}
                       className="rounded-xl bg-umber shadow-xs"
-                      transition={{ type: "spring", bounce: 0.14, duration: 0.34 }}
+                      transition={{ type: "spring", bounce: 0.1, duration: 0.16 }}
                     >
                       <button
                         type="button"

@@ -81,7 +81,7 @@ export function MinistriesDirectory({
                 if (next) setCategory(next);
               }}
               className="rounded-full bg-umber"
-              transition={{ type: "spring", bounce: 0.14, duration: 0.34 }}
+              transition={{ type: "spring", bounce: 0.1, duration: 0.16 }}
             >
               {availableTabs.map((tab) => {
                 const selected = category === tab.id;

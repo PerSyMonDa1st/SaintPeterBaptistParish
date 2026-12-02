@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { NextRequest } from "next/server";
 import { and, eq, gt } from "drizzle-orm";
@@ -47,7 +48,7 @@ export async function deleteStaffSession(rawToken: string): Promise<void> {
   await getDb().delete(staffSessions).where(eq(staffSessions.id, hashSessionToken(rawToken)));
 }
 
-export async function getCurrentStaffUser(): Promise<StaffSessionUser | null> {
+export const getCurrentStaffUser = cache(async (): Promise<StaffSessionUser | null> => {
   const cookieStore = await cookies();
   const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!rawToken) return null;
@@ -79,7 +80,7 @@ export async function getCurrentStaffUser(): Promise<StaffSessionUser | null> {
     ministryId: user.ministryId,
     sessionId: user.sessionId,
   };
-}
+});
 
 export function assertSameOrigin(req: NextRequest): void {
   const method = req.method.toUpperCase();

@@ -30,7 +30,7 @@ export function Disclosure({
   onOpenChange,
   children,
   className,
-  transition = { duration: 0.28, ease: [0.22, 1, 0.36, 1] },
+  transition = { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
   variants,
 }: {
   open?: boolean;

@@ -21,8 +21,6 @@ interface FundOption {
   description: string | null;
 }
 
-const PRESET_AMOUNTS = ["100", "250", "500", "1000", "2500"] as const;
-
 const MODE_OPTIONS = [
   { key: "ONLINE", label: "GCash / Maya / QR Ph / Card" },
   { key: "BANK", label: "Manual Bank Transfer" },
@@ -37,7 +35,7 @@ export function GiveForms() {
   const [donorEmail, setDonorEmail] = useState("");
   const [donorPhone, setDonorPhone] = useState("");
   const [isAnonymous, setIsAnonymous] = useState(false);
-  const [amountPesos, setAmountPesos] = useState("500");
+  const [amountPesos, setAmountPesos] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<"GCASH" | "MAYA" | "QRPH" | "CARD">("GCASH");
   const [bankRef, setBankRef] = useState("");
   const [proofFile, setProofFile] = useState<File | null>(null);
@@ -168,7 +166,7 @@ export function GiveForms() {
             }
           }}
           className="rounded-xl bg-umber shadow-xs"
-          transition={{ type: "spring", bounce: 0.14, duration: 0.36 }}
+          transition={{ type: "spring", bounce: 0.1, duration: 0.16 }}
         >
           {MODE_OPTIONS.map((opt) => {
             const active = mode === opt.key;
@@ -219,42 +217,15 @@ export function GiveForms() {
             <input
               id="give-amount"
               type="number"
+              inputMode="decimal"
               min="1"
               step="0.01"
               required
+              placeholder="Enter desired amount"
               value={amountPesos}
               onChange={(e) => setAmountPesos(e.target.value)}
               className="tabular-nums w-full rounded-xl border px-4 py-3 font-medium"
             />
-            <div className="mt-2.5 flex flex-wrap gap-2">
-              <AnimatedBackground
-                value={PRESET_AMOUNTS.includes(amountPesos as (typeof PRESET_AMOUNTS)[number]) ? amountPesos : ""}
-                onValueChange={(val) => {
-                  if (val) setAmountPesos(val);
-                }}
-                className="rounded-lg border border-umber bg-brass-wash"
-                transition={{ type: "spring", bounce: 0.15, duration: 0.3 }}
-              >
-                {PRESET_AMOUNTS.map((preset) => {
-                  const selected = amountPesos === preset;
-                  return (
-                    <button
-                      key={preset}
-                      type="button"
-                      data-id={preset}
-                      className={cn(
-                        "tabular-nums rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors",
-                        selected
-                          ? "border-transparent text-umber"
-                          : "border-chiseled bg-limestone text-muted-stone hover:border-brass hover:text-ink"
-                      )}
-                    >
-                      ₱{Number(preset).toLocaleString("en-PH")}
-                    </button>
-                  );
-                })}
-              </AnimatedBackground>
-            </div>
           </div>
         </div>
 
