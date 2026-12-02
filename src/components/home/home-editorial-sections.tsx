@@ -91,7 +91,7 @@ function formatTime12h(time24: string): string {
 const MARQUEE_ITEMS = [
   "Old Moriones, Ocampo, Camarines Sur",
   "Sunday & Weekday Masses",
-  "Online Donations (GCash, Maya & QR Ph)",
+  "Online Donations (GCash & QR Ph)",
   "Baptism, Wedding & Certificate Requests",
   "Official Parish Receipts",
   "YouTube & Facebook Live Mass",
@@ -123,9 +123,9 @@ const TRUST_FAQS = [
   },
   {
     id: "payments",
-    question: "How are GCash, Maya, QR Ph, and Bank transfers verified?",
+    question: "How are GCash and QR Ph transfers verified?",
     answer:
-      "Online GCash, Maya, QR Ph, and card donations confirm automatically. Bank transfer slips are checked by our parish office during office hours, after which you can download your Official Receipt PDF.",
+      "Send your offering via GCash or our MariBank InstaPay / QR Ph code and attach your screenshot on the Donate page. Our parish office verifies transfers during office hours, after which you can download your Official Receipt PDF.",
   },
   {
     id: "privacy",
@@ -143,12 +143,12 @@ const TRUST_FAQS = [
 
 const GIVING_CHANNELS = [
   {
-    title: "GCash, Maya, QR Ph & Cards",
-    detail: "Fast online confirmation with automatic Official Receipt PDF.",
+    title: "GCash Express Send (0994 301 6583)",
+    detail: "Send directly via GCash and upload your confirmation screenshot for Official Receipt issuance.",
   },
   {
-    title: "Bank Transfer",
-    detail: "Upload your deposit or InstaPay slip for parish office confirmation.",
+    title: "MariBank · InstaPay / QR Ph",
+    detail: "Scan our parish QR code from MariBank, GCash, Maya, BDO, BPI, LandBank, or any InstaPay bank app.",
   },
   {
     title: "Regular Monthly Pledges",
@@ -316,7 +316,7 @@ export function HeroSanctuary({
               href="/give"
               className="mt-0.5 inline-block text-sm font-medium text-walnut-ink transition-colors hover:text-brass-wash"
             >
-              GCash, Maya, QR Ph &amp; Official Receipts
+              GCash, QR Ph &amp; Official Receipts
             </Link>
           </div>
 
@@ -819,7 +819,7 @@ export function ParishServicesBento() {
                   Support parish life, church upkeep, and Caritas outreach
                 </h3>
                 <p className="mt-3 text-sm leading-relaxed text-walnut-body/90 sm:text-base">
-                  Donate via GCash, Maya, QR Ph, Card, Bank Transfer, or a regular monthly pledge. Every confirmed donation receives an Official Receipt in PHP.
+                  Donate via GCash, MariBank QR Ph, bank transfer, or a regular monthly pledge. Every confirmed donation receives an Official Receipt in PHP.
                 </p>
                 <div className="mt-6 flex flex-wrap items-center gap-4">
                   <Link

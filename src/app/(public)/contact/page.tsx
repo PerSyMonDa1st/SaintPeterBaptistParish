@@ -33,7 +33,7 @@ const OFFICE_LINKS = [
     icon: HeartHandshake,
     label: "Support Parish Life",
     title: "Online Donations & Pledges",
-    description: "Donate via GCash, Maya, QR Ph, Card, or Bank Transfer and receive an Official Parish Receipt.",
+    description: "Donate via GCash, MariBank QR Ph, or bank transfer and receive an Official Parish Receipt.",
     cta: "Go to Online Donations",
   },
 ] as const;

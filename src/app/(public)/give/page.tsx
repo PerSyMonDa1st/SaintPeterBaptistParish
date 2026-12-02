@@ -15,13 +15,13 @@ const GIVING_FAQS = [
     id: "or-codes",
     question: "What is the difference between WEB- and LOC- receipts?",
     answer:
-      "Online donations confirm automatically and issue a WEB- numbered Official Receipt PDF. Walk-in cash donations at the parish office receive a LOC- printed receipt. Both include QR verification.",
+      "Online GCash, MariBank QR Ph, and bank transfer donations receive a WEB- numbered Official Receipt PDF once verified. Walk-in cash donations at the parish office receive a LOC- printed receipt. Both include QR verification.",
   },
   {
     id: "bank-verify",
-    question: "How long does manual bank transfer verification take?",
+    question: "How long does GCash or QR transfer verification take?",
     answer:
-      "Parish finance staff review uploaded InstaPay/PESONet screenshots or PDFs during office hours. Once confirmed, your tracking code immediately updates and unlocks the Official Receipt PDF download.",
+      "Parish finance staff review uploaded GCash, MariBank QR Ph, or bank transfer screenshots/PDFs during office hours. Once confirmed, your tracking code immediately updates and unlocks the Official Receipt PDF download.",
   },
   {
     id: "anonymous-give",
@@ -37,7 +37,7 @@ export default function GivePage() {
       <PublicPageHero
         eyebrow="Online Donations"
         title="Donations & Parish Giving"
-        description="Support parish ministries, church maintenance, and Caritas outreach in Philippine Pesos (PHP) with Official Receipts."
+        description="Support parish ministries, church maintenance, and Caritas outreach via GCash, MariBank InstaPay / QR Ph, or recurring pledges with Official Parish Receipts."
         image="/images/parish-courtyard.jpg"
         imageAlt="Sunlit stone cloister arcade of San Pedro Bautista Parish"
       />
@@ -62,11 +62,12 @@ export default function GivePage() {
               </p>
               <ul className="space-y-3 border-t border-chiseled pt-5 text-xs leading-relaxed text-ink-secondary">
                 <li>
-                  Instant GCash, Maya, QR Ph, and Card payments issue a{" "}
-                  <span className="font-semibold text-umber">WEB-</span> Official Receipt automatically.
+                  Send via <span className="font-semibold text-umber">GCash (0994 301 6583)</span> or{" "}
+                  <span className="font-semibold text-umber">MariBank InstaPay / QR Ph</span> and attach your confirmation slip to receive a{" "}
+                  <span className="font-semibold text-umber">WEB-</span> Official Receipt once verified.
                 </li>
                 <li>
-                  Manual bank transfer slips are verified directly by parish finance staff before receipt issuance.
+                  Parish finance staff confirm uploaded transfer slips directly against parish accounts before receipt issuance.
                 </li>
                 <li>
                   Walk-in cash offerings at the parish desk immediately issue a{" "}

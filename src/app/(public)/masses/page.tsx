@@ -1,6 +1,7 @@
 "use client";
 
 import { ArrowUpRight, CalendarDays, Check } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { PublicPageHero } from "@/components/layout/public-page-hero";
 import {
@@ -12,6 +13,7 @@ import {
   Magnetic,
 } from "@/components/motion-primitives";
 import { Card } from "@/components/ui/card";
+import { DIRECT_GIVING_CHANNELS } from "@/lib/giving-channels";
 import { cn } from "@/lib/utils";
 
 interface ScheduleRow {
@@ -45,8 +47,7 @@ export default function PublicMassesPage() {
   const [requestedByName, setRequestedByName] = useState("");
   const [requestedByEmail, setRequestedByEmail] = useState("");
   const [stipendPesos, setStipendPesos] = useState("0");
-  const [paymentMethod, setPaymentMethod] = useState<"GCASH" | "MAYA" | "QRPH" | "CARD">("GCASH");
-  const [result, setResult] = useState<{ trackingCode: string; checkoutUrl?: string } | null>(null);
+  const [result, setResult] = useState<{ trackingCode: string; hadStipend: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -88,19 +89,17 @@ export default function PublicMassesPage() {
         requestedByName,
         requestedByEmail: requestedByEmail || null,
         stipendCentavos,
-        ...(stipendCentavos > 0 ? { paymentMethod } : {}),
       }),
     });
     const data = (await res.json()) as {
       trackingCode?: string;
-      checkoutUrl?: string;
       error?: string;
     };
     if (!res.ok) {
       setError(data.error ?? "Failed to submit Mass intention");
       return;
     }
-    setResult({ trackingCode: data.trackingCode!, checkoutUrl: data.checkoutUrl });
+    setResult({ trackingCode: data.trackingCode!, hadStipend: stipendCentavos > 0 });
     setOfferedFor("");
   }
 
@@ -345,23 +344,20 @@ export default function PublicMassesPage() {
                   </div>
 
                   <Disclosure open={Number(stipendPesos) > 0}>
-                    <DisclosureTrigger className="sr-only">Stipend Payment Channel</DisclosureTrigger>
+                    <DisclosureTrigger className="sr-only">Stipend Transfer Instructions</DisclosureTrigger>
                     <DisclosureContent>
-                      <div className="mt-4 border-t border-parchment pt-4">
-                        <label htmlFor="mass-channel" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                          Payment Channel
-                        </label>
-                        <select
-                          id="mass-channel"
-                          value={paymentMethod}
-                          onChange={(e) => setPaymentMethod(e.target.value as typeof paymentMethod)}
-                          className="w-full rounded-xl border px-4 py-3"
-                        >
-                          <option value="GCASH">GCash</option>
-                          <option value="MAYA">Maya</option>
-                          <option value="QRPH">QR Ph</option>
-                          <option value="CARD">Card</option>
-                        </select>
+                      <div className="mt-4 space-y-2 border-t border-parchment pt-4 text-xs leading-relaxed text-muted-stone">
+                        <p>
+                          Send optional stipends via{" "}
+                          <span className="font-semibold text-ink">
+                            GCash ({DIRECT_GIVING_CHANNELS.gcash.formattedNumber})
+                          </span>{" "}
+                          or our <span className="font-semibold text-ink">MariBank InstaPay / QR Ph</span> code on the{" "}
+                          <Link href="/give" className="font-semibold text-umber underline decoration-brass underline-offset-4">
+                            Online Donations
+                          </Link>{" "}
+                          page (choose <span className="font-medium text-ink">Mass Stipends &amp; Offerings</span>), or settle at the parish office.
+                        </p>
                       </div>
                     </DisclosureContent>
                   </Disclosure>
@@ -378,14 +374,14 @@ export default function PublicMassesPage() {
                     <p className="font-semibold">
                       Submitted. Tracking Code: <span className="font-mono">{result.trackingCode}</span>
                     </p>
-                    {result.checkoutUrl && (
-                      <a
-                        href={result.checkoutUrl}
+                    {result.hadStipend && (
+                      <Link
+                        href="/give"
                         className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-umber px-4 py-2 font-semibold text-walnut-ink"
                       >
-                        <span>Complete Stipend Payment</span>
+                        <span>Send Stipend via GCash / QR Ph</span>
                         <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                      </a>
+                      </Link>
                     )}
                   </div>
                 )}

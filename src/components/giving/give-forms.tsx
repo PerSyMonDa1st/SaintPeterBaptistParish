@@ -1,6 +1,15 @@
 "use client";
 
-import { ArrowUpRight, CheckCircle2, HeartHandshake } from "lucide-react";
+import {
+  ArrowUpRight,
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  HeartHandshake,
+  Smartphone,
+} from "lucide-react";
+import Image from "next/image";
 import { useEffect, useState } from "react";
 import {
   AnimatedBackground,
@@ -9,6 +18,7 @@ import {
   TransitionPanel,
 } from "@/components/motion-primitives";
 import { Card } from "@/components/ui/card";
+import { DIRECT_GIVING_CHANNELS } from "@/lib/giving-channels";
 import { cn } from "@/lib/utils";
 
 const MAX_ATTACHMENT_MB = Number(process.env.NEXT_PUBLIC_MAX_ATTACHMENT_MB) || 10;
@@ -22,27 +32,26 @@ interface FundOption {
 }
 
 const MODE_OPTIONS = [
-  { key: "ONLINE", label: "GCash / Maya / QR Ph / Card" },
-  { key: "BANK", label: "Manual Bank Transfer" },
+  { key: "BANK", label: "GCash / QR Ph / Bank Transfer" },
   { key: "PLEDGE", label: "Recurring Pledge" },
 ] as const;
 
 export function GiveForms() {
   const [funds, setFunds] = useState<FundOption[]>([]);
-  const [mode, setMode] = useState<"ONLINE" | "BANK" | "PLEDGE">("ONLINE");
+  const [mode, setMode] = useState<"BANK" | "PLEDGE">("BANK");
   const [fundId, setFundId] = useState("");
   const [donorName, setDonorName] = useState("");
   const [donorEmail, setDonorEmail] = useState("");
   const [donorPhone, setDonorPhone] = useState("");
   const [isAnonymous, setIsAnonymous] = useState(false);
   const [amountPesos, setAmountPesos] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState<"GCASH" | "MAYA" | "QRPH" | "CARD">("GCASH");
   const [bankRef, setBankRef] = useState("");
   const [proofFile, setProofFile] = useState<File | null>(null);
+  const [copiedGcash, setCopiedGcash] = useState(false);
   const [frequency, setFrequency] = useState<"WEEKLY" | "MONTHLY" | "QUARTERLY" | "ANNUAL">("MONTHLY");
   const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState("");
-  const [result, setResult] = useState<{ trackingCode: string; checkoutUrl?: string; status: string } | null>(null);
+  const [result, setResult] = useState<{ trackingCode: string; status: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -57,6 +66,16 @@ export function GiveForms() {
       .catch(() => {});
   }, []);
 
+  async function copyGcashNumber() {
+    try {
+      await navigator.clipboard.writeText(DIRECT_GIVING_CHANNELS.gcash.number);
+      setCopiedGcash(true);
+      setTimeout(() => setCopiedGcash(false), 2000);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -69,35 +88,8 @@ export function GiveForms() {
 
     setSubmitting(true);
     try {
-      if (mode === "ONLINE") {
-        const res = await fetch("/api/public/donations/checkout", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            fundId,
-            donorName: isAnonymous ? "Anonymous" : donorName,
-            donorEmail: donorEmail || null,
-            donorPhone: donorPhone || null,
-            isAnonymous,
-            amountCentavos: centavos,
-            paymentMethod,
-            notes: notes || null,
-          }),
-        });
-        const data = (await res.json()) as {
-          trackingCode?: string;
-          checkoutUrl?: string;
-          status?: string;
-          error?: string;
-        };
-        if (!res.ok) throw new Error(data.error ?? "Checkout failed");
-        setResult({
-          trackingCode: data.trackingCode!,
-          checkoutUrl: data.checkoutUrl,
-          status: data.status!,
-        });
-      } else if (mode === "BANK") {
-        if (!proofFile) throw new Error("Please attach your bank transfer screenshot or PDF.");
+      if (mode === "BANK") {
+        if (!proofFile) throw new Error("Please attach your transfer screenshot or PDF.");
         if (proofFile.size > MAX_ATTACHMENT_BYTES) {
           throw new Error(
             `Proof file exceeds the ${MAX_ATTACHMENT_MB} MB upload limit. Please compress or choose a smaller file.`
@@ -151,7 +143,7 @@ export function GiveForms() {
     <Card
       eyebrow="Online Offering Form"
       title="Give Online to San Pedro Bautista Parish"
-      subtitle="No account required. Choose GCash, Maya, QR Ph, Card, Bank Transfer, or a Recurring Pledge."
+      subtitle="No account required. Send via GCash or scan our MariBank InstaPay / QR Ph code, upload your receipt screenshot, or set up a Recurring Pledge."
     >
       <div
         role="tablist"
@@ -161,7 +153,7 @@ export function GiveForms() {
         <AnimatedBackground
           value={mode}
           onValueChange={(next) => {
-            if (next === "ONLINE" || next === "BANK" || next === "PLEDGE") {
+            if (next === "BANK" || next === "PLEDGE") {
               setMode(next);
             }
           }}
@@ -273,49 +265,103 @@ export function GiveForms() {
         )}
 
         <TransitionPanel activeIndex={modeIndex}>
-          <div className="rounded-2xl border border-parchment bg-limestone p-5">
-            <label htmlFor="give-channel" className="mb-2 block text-xs font-semibold text-ink-secondary">
-              Payment Channel
-            </label>
-            <select
-              id="give-channel"
-              value={paymentMethod}
-              onChange={(e) => setPaymentMethod(e.target.value as typeof paymentMethod)}
-              className="w-full rounded-xl border px-4 py-3"
-            >
-              <option value="GCASH">GCash</option>
-              <option value="MAYA">Maya</option>
-              <option value="QRPH">QR Ph</option>
-              <option value="CARD">Credit / Debit Card</option>
-            </select>
-          </div>
-
-          <div className="grid gap-5 rounded-2xl border border-parchment bg-limestone p-5 sm:grid-cols-2">
+          <div className="space-y-5 rounded-2xl border border-parchment bg-limestone p-5">
             <div>
-              <label htmlFor="give-bank-ref" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                Bank Reference No.
-              </label>
-              <input
-                id="give-bank-ref"
-                type="text"
-                value={bankRef}
-                onChange={(e) => setBankRef(e.target.value)}
-                className="w-full rounded-xl border px-4 py-3"
-                placeholder="InstaPay / PESONet Ref"
-              />
+              <div className="text-xs font-semibold text-ink-secondary">
+                Direct Transfer Channels
+              </div>
+              <p className="mt-1 text-xs text-muted-stone">
+                Send your offering via GCash or scan/save the MariBank InstaPay QR code below, then attach your proof of payment.
+              </p>
             </div>
-            <div>
-              <label htmlFor="give-proof" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                Proof of Payment (JPG/PNG/WebP/PDF, max {MAX_ATTACHMENT_MB}MB)
-              </label>
-              <input
-                id="give-proof"
-                type="file"
-                required={mode === "BANK"}
-                accept="image/jpeg,image/png,image/webp,application/pdf"
-                onChange={(e) => setProofFile(e.target.files?.[0] ?? null)}
-                className="mt-1 w-full text-xs text-muted-stone file:mr-3 file:rounded-full file:border file:border-chiseled file:bg-paper file:px-4 file:py-2 file:text-xs file:font-semibold file:text-umber"
-              />
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="flex flex-col justify-between gap-3 rounded-2xl border border-chiseled bg-paper p-4">
+                <div className="space-y-2">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-umber">
+                    <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{DIRECT_GIVING_CHANNELS.gcash.label}</span>
+                  </div>
+                  <div className="tabular-nums font-mono text-xl font-semibold tracking-tight text-ink">
+                    {DIRECT_GIVING_CHANNELS.gcash.formattedNumber}
+                  </div>
+                  <p className="text-xs leading-relaxed text-muted-stone">
+                    Send your offering via GCash Express Send, then enter the reference number and attach your screenshot below.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={copyGcashNumber}
+                  className="inline-flex w-fit items-center gap-1.5 rounded-full border border-chiseled bg-limestone px-3.5 py-2 text-xs font-semibold text-umber transition-colors hover:border-brass hover:bg-travertine"
+                >
+                  {copiedGcash ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-olive" aria-hidden="true" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Copy GCash Number</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="flex flex-col items-center gap-3 rounded-2xl border border-chiseled bg-paper p-4 text-center">
+                <div className="text-xs font-semibold text-umber">
+                  {DIRECT_GIVING_CHANNELS.maribankQr.label}
+                </div>
+                <div className="overflow-hidden rounded-xl border border-parchment bg-white p-2 shadow-2xs">
+                  <Image
+                    src={DIRECT_GIVING_CHANNELS.maribankQr.imagePath}
+                    alt="MariBank InstaPay QR code for San Pedro Bautista Parish donations"
+                    width={184}
+                    height={184}
+                    className="h-44 w-44 object-contain"
+                  />
+                </div>
+                <a
+                  href={DIRECT_GIVING_CHANNELS.maribankQr.imagePath}
+                  download={DIRECT_GIVING_CHANNELS.maribankQr.downloadFilename}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-chiseled bg-limestone px-3.5 py-1.5 text-xs font-semibold text-umber transition-colors hover:border-brass hover:bg-travertine"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Save QR Image</span>
+                </a>
+                <p className="text-[11px] leading-relaxed text-muted-stone">
+                  Scan or save QR to transfer from MariBank, GCash, Maya, BDO, BPI, LandBank, or any InstaPay bank app.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid gap-5 border-t border-parchment pt-5 sm:grid-cols-2">
+              <div>
+                <label htmlFor="give-bank-ref" className="mb-2 block text-xs font-semibold text-ink-secondary">
+                  Transfer / GCash Reference No.
+                </label>
+                <input
+                  id="give-bank-ref"
+                  type="text"
+                  value={bankRef}
+                  onChange={(e) => setBankRef(e.target.value)}
+                  className="w-full rounded-xl border px-4 py-3"
+                  placeholder="GCash / InstaPay Ref No."
+                />
+              </div>
+              <div>
+                <label htmlFor="give-proof" className="mb-2 block text-xs font-semibold text-ink-secondary">
+                  Proof of Payment (JPG/PNG/WebP/PDF, max {MAX_ATTACHMENT_MB}MB)
+                </label>
+                <input
+                  id="give-proof"
+                  type="file"
+                  required={mode === "BANK"}
+                  accept="image/jpeg,image/png,image/webp,application/pdf"
+                  onChange={(e) => setProofFile(e.target.files?.[0] ?? null)}
+                  className="mt-1 w-full text-xs text-muted-stone file:mr-3 file:rounded-full file:border file:border-chiseled file:bg-paper file:px-4 file:py-2 file:text-xs file:font-semibold file:text-umber"
+                />
+              </div>
             </div>
           </div>
 
@@ -392,14 +438,6 @@ export function GiveForms() {
               Tracking Code: <span className="font-mono font-semibold">{result.trackingCode}</span>
             </p>
             <div className="flex flex-wrap gap-3 pt-1">
-              {result.checkoutUrl && (
-                <a
-                  href={result.checkoutUrl}
-                  className="whitespace-nowrap rounded-full bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
-                >
-                  Proceed to Payment Checkout
-                </a>
-              )}
               <a
                 href={`/track?code=${encodeURIComponent(result.trackingCode)}`}
                 className="whitespace-nowrap rounded-full border border-olive bg-paper px-4 py-2 text-xs font-semibold text-olive transition-colors hover:bg-limestone"
@@ -437,9 +475,9 @@ export function GiveForms() {
               <span>
                 {submitting
                   ? "Submitting..."
-                  : mode === "ONLINE"
-                    ? "Proceed to Checkout"
-                    : "Submit Contribution"}
+                  : mode === "BANK"
+                    ? "Submit Donation"
+                    : "Submit Pledge"}
               </span>
               <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
             </button>
