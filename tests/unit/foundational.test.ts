@@ -6,6 +6,7 @@ import { hasCapability } from "@/lib/auth/rbac";
 import { buildSessionCookieOptions } from "@/lib/auth/session";
 import { getEnv, resetEnvCacheForTest } from "@/lib/env";
 import { generateTrackingCode, uuidv7 } from "@/lib/ids";
+import { isEmailDeliveryConfigured, renderEmailTemplate } from "@/lib/notifications/providers";
 import { PayMongoAdapter } from "@/lib/payments/paymongo";
 import { XenditAdapter } from "@/lib/payments/xendit";
 import {
@@ -467,6 +468,62 @@ describe("Phase 2 Foundational Invariants", () => {
       const testEvent = adapter.verifyAndParseWebhook(rawBody, testHeaders);
       expect(testEvent.paid).toBe(true);
       expect(testEvent.donationId).toBe(donationId);
+    } finally {
+      for (const k of keys) {
+        if (prev[k] === undefined) delete env[k];
+        else env[k] = prev[k];
+      }
+      resetEnvCacheForTest();
+    }
+  });
+
+  it("detects email provider configuration and escapes HTML in notification templates", () => {
+    const env = process.env as Record<string, string | undefined>;
+    const keys = [
+      "EMAIL_PROVIDER",
+      "SMTP_HOST",
+      "SMTP_PORT",
+      "SMTP_USER",
+      "SMTP_PASS",
+      "RESEND_API_KEY",
+    ] as const;
+    const prev = Object.fromEntries(keys.map((k) => [k, env[k]]));
+
+    try {
+      env.EMAIL_PROVIDER = "smtp";
+      env.SMTP_HOST = "localhost";
+      delete env.SMTP_USER;
+      delete env.SMTP_PASS;
+      resetEnvCacheForTest();
+      expect(isEmailDeliveryConfigured()).toBe(false);
+
+      env.SMTP_HOST = "smtp.gmail.com";
+      env.SMTP_PORT = "465";
+      env.SMTP_USER = "parish@gmail.com";
+      env.SMTP_PASS = "abcd1234efgh5678";
+      resetEnvCacheForTest();
+      expect(isEmailDeliveryConfigured()).toBe(true);
+
+      env.EMAIL_PROVIDER = "resend";
+      env.RESEND_API_KEY = "re_replace";
+      resetEnvCacheForTest();
+      expect(isEmailDeliveryConfigured()).toBe(false);
+
+      env.RESEND_API_KEY = "re_live_1234567890";
+      resetEnvCacheForTest();
+      expect(isEmailDeliveryConfigured()).toBe(true);
+
+      const rendered = renderEmailTemplate("BOOKING_STATUS_UPDATED", {
+        title: "Sacrament <script>",
+        trackingCode: "SPBP-123",
+        status: "APPROVED",
+        note: "See <b>office</b>",
+      });
+      expect(rendered.html).toContain("&lt;script&gt;");
+      expect(rendered.html).toContain("&lt;b&gt;office&lt;/b&gt;");
+      expect(rendered.html).not.toContain("<script>");
+      expect(rendered.text).toContain("SPBP-123");
+      expect(rendered.text).toContain("See <b>office</b>");
     } finally {
       for (const k of keys) {
         if (prev[k] === undefined) delete env[k];

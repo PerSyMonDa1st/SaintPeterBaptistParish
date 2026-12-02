@@ -4,6 +4,7 @@ import type { NodeOrigin } from "@/db/schema/common";
 import { getEnv } from "@/lib/env";
 import { uuidv7 } from "@/lib/ids";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
+import { scheduleNotificationDispatch } from "./schedule";
 
 export interface EnqueueNotificationInput {
   recipient: string | null | undefined;
@@ -67,6 +68,10 @@ export async function enqueueNotification(
       createdAt: createdAt.toISOString(),
     },
   });
+
+  if (channel === "EMAIL") {
+    scheduleNotificationDispatch();
+  }
 
   return id;
 }

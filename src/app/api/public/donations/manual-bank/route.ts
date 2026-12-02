@@ -107,7 +107,7 @@ export async function POST(req: NextRequest) {
         entityId: donationId,
         eventVersion: "v1",
         templateVars: {
-          title: "Bank Transfer Donation (Pending Verification)",
+          title: "GCash / QR Ph / Bank Transfer Donation (Pending Verification)",
           trackingCode,
         },
         originNode: env.NODE_ORIGIN,

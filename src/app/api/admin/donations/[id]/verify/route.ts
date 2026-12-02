@@ -139,7 +139,7 @@ export async function POST(
         entityId: donation.id,
         eventVersion: "rejected",
         templateVars: {
-          title: "Bank Transfer Donation",
+          title: "GCash / QR Ph / Bank Transfer Donation",
           trackingCode: donation.trackingCode,
           status: "REJECTED",
           note: body.reason ?? "",

@@ -6,6 +6,7 @@ import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
+import { scheduleNotificationDispatch } from "@/lib/notifications/schedule";
 import { isValidUuid } from "@/lib/time-slots";
 
 export async function POST(
@@ -63,6 +64,8 @@ export async function POST(
 
       return row;
     });
+
+    scheduleNotificationDispatch(5);
 
     return jsonOk({ notification: updated });
   } catch (err) {
