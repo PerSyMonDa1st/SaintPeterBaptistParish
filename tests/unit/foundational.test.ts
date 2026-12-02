@@ -497,11 +497,15 @@ describe("Phase 2 Foundational Invariants", () => {
       resetEnvCacheForTest();
       expect(isEmailDeliveryConfigured()).toBe(false);
 
-      env.SMTP_HOST = "smtp.gmail.com";
-      env.SMTP_PORT = "465";
+      env.EMAIL_PROVIDER = "\tsmtp ";
+      env.SMTP_HOST = " smtp.gmail.com\t";
+      env.SMTP_PORT = " 465 ";
       env.SMTP_USER = "parish@gmail.com";
       env.SMTP_PASS = "abcd1234efgh5678";
       resetEnvCacheForTest();
+      expect(getEnv().EMAIL_PROVIDER).toBe("smtp");
+      expect(getEnv().SMTP_HOST).toBe("smtp.gmail.com");
+      expect(getEnv().SMTP_PORT).toBe(465);
       expect(isEmailDeliveryConfigured()).toBe(true);
 
       env.EMAIL_PROVIDER = "resend";

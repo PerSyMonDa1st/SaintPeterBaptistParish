@@ -130,7 +130,13 @@ let cachedEnv: AppEnv | null = null;
 
 export function getEnv(): AppEnv {
   if (!cachedEnv) {
-    const parsed = envSchema.parse(process.env);
+    const normalizedEnv = Object.fromEntries(
+      Object.entries(process.env).map(([key, value]) => [
+        key,
+        typeof value === "string" ? value.trim() : value,
+      ])
+    );
+    const parsed = envSchema.parse(normalizedEnv);
     assertProductionEnvSafe(parsed);
     cachedEnv = parsed;
   }
