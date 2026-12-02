@@ -18,10 +18,45 @@ const plusJakarta = Plus_Jakarta_Sans({
   display: "swap",
 });
 
+function resolveMetadataBase(): URL {
+  const raw = process.env.APP_BASE_URL?.trim();
+  if (raw) {
+    try {
+      return new URL(raw);
+    } catch {
+      // Fall back to localhost when APP_BASE_URL is invalid
+    }
+  }
+  return new URL("http://localhost:3000");
+}
+
+const SITE_TITLE = "San Pedro Bautista Parish | Old Moriones, Ocampo, Camarines Sur";
+const SITE_DESCRIPTION =
+  "Mass schedules, live Mass, intentions, sacraments, ministries, parish news, and online donations for San Pedro Bautista Parish in Old Moriones, Ocampo, Camarines Sur.";
+
 export const metadata: Metadata = {
-  title: "San Pedro Bautista Parish | Old Moriones, Ocampo, Camarines Sur",
-  description:
-    "Mass schedules, live Mass, intentions, sacraments, ministries, parish news, and online donations for San Pedro Bautista Parish in Old Moriones, Ocampo, Camarines Sur.",
+  metadataBase: resolveMetadataBase(),
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
+  openGraph: {
+    type: "website",
+    locale: "en_PH",
+    siteName: "San Pedro Bautista Parish",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: [
+      {
+        url: "/images/hero-sanctuary.jpg",
+        alt: "Sunlit sanctuary interior of San Pedro Bautista Parish",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: ["/images/hero-sanctuary.jpg"],
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
