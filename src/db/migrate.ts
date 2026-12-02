@@ -3,7 +3,9 @@ import path from "node:path";
 import { Pool } from "pg";
 import { getEnv } from "@/lib/env";
 
-export async function runMigrations(connectionString = getEnv().DATABASE_URL): Promise<string[]> {
+export async function runMigrations(
+  connectionString = getEnv().DATABASE_URL_UNPOOLED ?? getEnv().DATABASE_URL
+): Promise<string[]> {
   const pool = new Pool({ connectionString });
   const client = await pool.connect();
   const applied: string[] = [];

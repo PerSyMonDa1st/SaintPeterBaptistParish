@@ -373,4 +373,47 @@ describe("Phase 2 Foundational Invariants", () => {
       resetEnvCacheForTest();
     }
   });
+
+  it("maps Neon AWS_* object-storage env vars and DATABASE_URL_UNPOOLED cleanly", () => {
+    const env = process.env as Record<string, string | undefined>;
+    const keys = [
+      "DATABASE_URL_UNPOOLED",
+      "AWS_ENDPOINT_URL_S3",
+      "AWS_REGION",
+      "AWS_ACCESS_KEY_ID",
+      "AWS_SECRET_ACCESS_KEY",
+      "S3_ENDPOINT",
+      "S3_REGION",
+      "S3_BUCKET",
+      "S3_ACCESS_KEY",
+      "S3_SECRET_KEY",
+      "S3_AUTO_CREATE_BUCKET",
+    ] as const;
+    const prev = Object.fromEntries(keys.map((k) => [k, env[k]]));
+    try {
+      for (const k of keys) delete env[k];
+      env.DATABASE_URL_UNPOOLED = "postgres://user:pass@ep-direct.ap-southeast-1.aws.neon.tech/neondb?sslmode=require";
+      env.AWS_ENDPOINT_URL_S3 = "https://storage.ap-southeast-1.neon.tech";
+      env.AWS_REGION = "ap-southeast-1";
+      env.AWS_ACCESS_KEY_ID = "neon_key_id";
+      env.AWS_SECRET_ACCESS_KEY = "neon_secret_key";
+      resetEnvCacheForTest();
+
+      const parsed = getEnv();
+      expect(parsed.DATABASE_URL_UNPOOLED).toContain("ep-direct");
+      expect(parsed.S3_ENDPOINT).toBe("https://storage.ap-southeast-1.neon.tech");
+      expect(parsed.S3_REGION).toBe("ap-southeast-1");
+      expect(parsed.S3_BUCKET).toBe("uploads");
+      expect(parsed.S3_ACCESS_KEY).toBe("neon_key_id");
+      expect(parsed.S3_SECRET_KEY).toBe("neon_secret_key");
+      expect(parsed.S3_FORCE_PATH_STYLE).toBe(true);
+      expect(shouldAutoCreateBucket(parsed)).toBe(false);
+    } finally {
+      for (const k of keys) {
+        if (prev[k] === undefined) delete env[k];
+        else env[k] = prev[k];
+      }
+      resetEnvCacheForTest();
+    }
+  });
 });

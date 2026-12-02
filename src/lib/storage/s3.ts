@@ -13,7 +13,13 @@ let cachedS3: S3Client | null = null;
 let bucketEnsured = false;
 
 export function shouldAutoCreateBucket(env: AppEnv): boolean {
-  return env.S3_AUTO_CREATE_BUCKET ?? (env.NODE_ENV !== "production" || env.NODE_ORIGIN === "local");
+  if (env.S3_AUTO_CREATE_BUCKET !== undefined) {
+    return env.S3_AUTO_CREATE_BUCKET;
+  }
+  if (env.AWS_ENDPOINT_URL_S3) {
+    return false;
+  }
+  return env.NODE_ENV !== "production" || env.NODE_ORIGIN === "local";
 }
 
 export function getS3Client(): S3Client {

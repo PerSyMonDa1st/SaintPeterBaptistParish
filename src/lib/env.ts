@@ -26,13 +26,19 @@ const envSchema = z.object({
   PARISH_NAME: z.string().min(1).default("San Pedro Bautista Parish"),
 
   DATABASE_URL: z.string().min(1).default("postgres://spbp:spbp_dev_password@localhost:5433/spbp_cloud"),
+  DATABASE_URL_UNPOOLED: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
   PG_POOL_MAX: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(50).optional()),
 
-  S3_ENDPOINT: z.string().url().default("http://localhost:9000"),
-  S3_REGION: z.string().default("ap-southeast-1"),
-  S3_BUCKET: z.string().default("spbp-documents"),
-  S3_ACCESS_KEY: z.string().default("spbp_minio"),
-  S3_SECRET_KEY: z.string().default("spbp_minio_password"),
+  AWS_ENDPOINT_URL_S3: z.preprocess(emptyToUndefined, z.string().url().optional()),
+  AWS_REGION: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
+  AWS_ACCESS_KEY_ID: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
+  AWS_SECRET_ACCESS_KEY: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
+
+  S3_ENDPOINT: z.preprocess(emptyToUndefined, z.string().url().optional()),
+  S3_REGION: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
+  S3_BUCKET: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
+  S3_ACCESS_KEY: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
+  S3_SECRET_KEY: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
   S3_FORCE_PATH_STYLE: optionalBooleanEnv.transform((v) => v ?? true),
   S3_AUTO_CREATE_BUCKET: optionalBooleanEnv,
   MAX_ATTACHMENT_MB: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(50).optional()),
@@ -59,7 +65,14 @@ const envSchema = z.object({
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
   RESEND_API_KEY: z.string().optional(),
-});
+}).transform((raw) => ({
+  ...raw,
+  S3_ENDPOINT: raw.S3_ENDPOINT ?? raw.AWS_ENDPOINT_URL_S3 ?? "http://localhost:9000",
+  S3_REGION: raw.S3_REGION ?? raw.AWS_REGION ?? "ap-southeast-1",
+  S3_BUCKET: raw.S3_BUCKET ?? (raw.AWS_ENDPOINT_URL_S3 ? "uploads" : "spbp-documents"),
+  S3_ACCESS_KEY: raw.S3_ACCESS_KEY ?? raw.AWS_ACCESS_KEY_ID ?? "spbp_minio",
+  S3_SECRET_KEY: raw.S3_SECRET_KEY ?? raw.AWS_SECRET_ACCESS_KEY ?? "spbp_minio_password",
+}));
 
 export type AppEnv = z.infer<typeof envSchema>;
 

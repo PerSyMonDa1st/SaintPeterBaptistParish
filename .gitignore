@@ -32,3 +32,4 @@ playwright/.auth/
 tsconfig.tsbuildinfo
 .tmp/
 .hallmark/
+.neon
