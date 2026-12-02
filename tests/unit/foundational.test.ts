@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { NextRequest } from "next/server";
 import { describe, expect, it } from "vitest";
 import { GET as cronNotificationsGet } from "@/app/api/cron/notifications/route";
@@ -408,6 +409,64 @@ describe("Phase 2 Foundational Invariants", () => {
       expect(parsed.S3_SECRET_KEY).toBe("neon_secret_key");
       expect(parsed.S3_FORCE_PATH_STYLE).toBe(true);
       expect(shouldAutoCreateBucket(parsed)).toBe(false);
+    } finally {
+      for (const k of keys) {
+        if (prev[k] === undefined) delete env[k];
+        else env[k] = prev[k];
+      }
+      resetEnvCacheForTest();
+    }
+  });
+
+  it("verifies PayMongo webhook signatures using live (li) or test (te) signature fields", () => {
+    const env = process.env as Record<string, string | undefined>;
+    const keys = ["PAYMONGO_SECRET_KEY", "PAYMONGO_WEBHOOK_SECRET"] as const;
+    const prev = Object.fromEntries(keys.map((k) => [k, env[k]]));
+    const webhookSecret = "whsk_test_secret_value_123456";
+    const timestamp = "1733120000";
+    const donationId = uuidv7();
+    const rawBody = JSON.stringify({
+      data: {
+        id: "evt_paymongo_123",
+        attributes: {
+          type: "checkout_session.payment.paid",
+          data: {
+            id: "cs_paymongo_123",
+            attributes: {
+              metadata: { donationId },
+            },
+          },
+        },
+      },
+    });
+    const validSig = createHmac("sha256", webhookSecret)
+      .update(`${timestamp}.${rawBody}`)
+      .digest("hex");
+
+    try {
+      const adapter = new PayMongoAdapter();
+
+      env.PAYMONGO_SECRET_KEY = "sk_live_example_key";
+      env.PAYMONGO_WEBHOOK_SECRET = webhookSecret;
+      resetEnvCacheForTest();
+
+      const liveHeaders = new Headers({
+        "paymongo-signature": `t=${timestamp},te=deadbeef,li=${validSig}`,
+      });
+      const liveEvent = adapter.verifyAndParseWebhook(rawBody, liveHeaders);
+      expect(liveEvent.paid).toBe(true);
+      expect(liveEvent.donationId).toBe(donationId);
+      expect(liveEvent.externalPaymentRef).toBe("cs_paymongo_123");
+
+      env.PAYMONGO_SECRET_KEY = "sk_test_example_key";
+      resetEnvCacheForTest();
+
+      const testHeaders = new Headers({
+        "paymongo-signature": `t=${timestamp},te=${validSig},li=deadbeef`,
+      });
+      const testEvent = adapter.verifyAndParseWebhook(rawBody, testHeaders);
+      expect(testEvent.paid).toBe(true);
+      expect(testEvent.donationId).toBe(donationId);
     } finally {
       for (const k of keys) {
         if (prev[k] === undefined) delete env[k];

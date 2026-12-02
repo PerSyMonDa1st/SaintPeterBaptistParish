@@ -68,6 +68,10 @@ export class PayMongoAdapter implements PaymentGateway {
             show_description: true,
             show_line_items: true,
             description: input.description,
+            billing: {
+              name: input.donorName,
+              ...(input.donorEmail ? { email: input.donorEmail } : {}),
+            },
             line_items: [
               {
                 currency: "PHP",
@@ -87,7 +91,17 @@ export class PayMongoAdapter implements PaymentGateway {
     });
 
     if (!res.ok) {
-      throw new HttpError(502, `PayMongo checkout error (${res.status})`);
+      let detail = "";
+      try {
+        const errJson = (await res.json()) as { errors?: Array<{ detail?: string }> };
+        detail = errJson.errors?.[0]?.detail ? `: ${errJson.errors[0].detail}` : "";
+      } catch {
+        // Ignore non-JSON error bodies
+      }
+      throw new HttpError(
+        res.status >= 400 && res.status < 500 ? 400 : 502,
+        `PayMongo checkout error (${res.status})${detail}`
+      );
     }
 
     const json = (await res.json()) as {
@@ -102,7 +116,8 @@ export class PayMongoAdapter implements PaymentGateway {
 
   verifyAndParseWebhook(rawBody: string, headers: Headers): VerifiedWebhookEvent {
     const sigHeader = headers.get("paymongo-signature");
-    const secret = getEnv().PAYMONGO_WEBHOOK_SECRET;
+    const env = getEnv();
+    const secret = env.PAYMONGO_WEBHOOK_SECRET;
     if (!secret || !sigHeader) {
       throw new HttpError(401, "Missing PayMongo webhook signature or secret");
     }
@@ -114,7 +129,8 @@ export class PayMongoAdapter implements PaymentGateway {
       })
     );
     const timestamp = parts.t;
-    const providedSig = parts.te || parts.li;
+    const isLiveKey = Boolean(env.PAYMONGO_SECRET_KEY?.trim().startsWith("sk_live_"));
+    const providedSig = isLiveKey ? parts.li || parts.te : parts.te || parts.li;
     if (!timestamp || !providedSig) {
       throw new HttpError(401, "Malformed PayMongo-Signature header");
     }
