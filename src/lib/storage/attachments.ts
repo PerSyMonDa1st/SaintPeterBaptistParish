@@ -10,7 +10,7 @@ import {
   decryptBufferEnvelope,
   detectAllowedMimeFromMagicBytes,
   encryptBufferEnvelope,
-  MAX_ATTACHMENT_BYTES,
+  getMaxAttachmentBytes,
   sha256Hex,
 } from "./crypto";
 import { getObjectBytes, putObjectBytes } from "./s3";
@@ -34,8 +34,9 @@ export async function validateAndStoreAttachment(
   if (input.file.size <= 0) {
     throw new HttpError(400, "Uploaded file is empty.");
   }
-  if (input.file.size > MAX_ATTACHMENT_BYTES) {
-    throw new HttpError(400, "File exceeds maximum allowed size of 10 MB.");
+  const maxBytes = getMaxAttachmentBytes();
+  if (input.file.size > maxBytes) {
+    throw new HttpError(400, `File exceeds maximum allowed size of ${Math.round(maxBytes / (1024 * 1024))} MB.`);
   }
 
   const rawBuffer = Buffer.from(await input.file.arrayBuffer());

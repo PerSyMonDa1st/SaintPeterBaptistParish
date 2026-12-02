@@ -3,6 +3,22 @@ import { getEnv } from "@/lib/env";
 
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB
 
+/**
+ * Returns the effective max upload size in bytes.
+ * Vercel Serverless Functions cap request bodies at 4.5 MB, so default to 4 MB there
+ * unless explicitly overridden via MAX_ATTACHMENT_MB.
+ */
+export function getMaxAttachmentBytes(): number {
+  const configuredMb = getEnv().MAX_ATTACHMENT_MB;
+  if (configuredMb !== undefined) {
+    return configuredMb * 1024 * 1024;
+  }
+  if (Boolean(process.env.VERCEL)) {
+    return 4 * 1024 * 1024;
+  }
+  return MAX_ATTACHMENT_BYTES;
+}
+
 export const ALLOWED_MIME_TYPES = [
   "image/jpeg",
   "image/png",

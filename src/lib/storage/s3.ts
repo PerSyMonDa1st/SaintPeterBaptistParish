@@ -7,10 +7,14 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { getEnv } from "@/lib/env";
+import { getEnv, type AppEnv } from "@/lib/env";
 
 let cachedS3: S3Client | null = null;
 let bucketEnsured = false;
+
+export function shouldAutoCreateBucket(env: AppEnv): boolean {
+  return env.S3_AUTO_CREATE_BUCKET ?? (env.NODE_ENV !== "production" || env.NODE_ORIGIN === "local");
+}
 
 export function getS3Client(): S3Client {
   if (!cachedS3) {
@@ -30,8 +34,13 @@ export function getS3Client(): S3Client {
 
 export async function ensureBucketExists(): Promise<void> {
   if (bucketEnsured) return;
+  const env = getEnv();
+  if (!shouldAutoCreateBucket(env)) {
+    bucketEnsured = true;
+    return;
+  }
   const s3 = getS3Client();
-  const bucket = getEnv().S3_BUCKET;
+  const bucket = env.S3_BUCKET;
   try {
     await s3.send(new HeadBucketCommand({ Bucket: bucket }));
   } catch {

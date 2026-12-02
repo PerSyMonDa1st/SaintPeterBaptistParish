@@ -17,6 +17,8 @@ import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
 const SACRAMENTS = ["BAPTISM", "MARRIAGE", "CONFIRMATION", "FUNERAL", "ANOINTING"] as const;
+const MAX_ATTACHMENT_MB = Number(process.env.NEXT_PUBLIC_MAX_ATTACHMENT_MB) || 10;
+const MAX_ATTACHMENT_BYTES = MAX_ATTACHMENT_MB * 1024 * 1024;
 
 const SACRAMENT_LABELS: Record<(typeof SACRAMENTS)[number], string> = {
   BAPTISM: "Baptism",
@@ -53,6 +55,14 @@ export default function PublicSacramentsPage() {
     e.preventDefault();
     setError(null);
     setTrackingCode(null);
+
+    if (file && file.size > MAX_ATTACHMENT_BYTES) {
+      setError(
+        `Selected file exceeds the ${MAX_ATTACHMENT_MB} MB upload limit. Please compress or choose a smaller file.`
+      );
+      return;
+    }
+
     setSubmitting(true);
 
     try {
@@ -294,7 +304,7 @@ export default function PublicSacramentsPage() {
 
                 <div className="rounded-2xl border border-parchment bg-limestone p-5">
                   <label htmlFor="sac-doc" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                    Upload Requirement Document (PSA Birth Cert / Valid ID: JPG, PNG, WebP, PDF, max 10MB)
+                    Upload Requirement Document (PSA Birth Cert / Valid ID: JPG, PNG, WebP, PDF, max {MAX_ATTACHMENT_MB}MB)
                   </label>
                   <input
                     id="sac-doc"

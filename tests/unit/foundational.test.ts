@@ -1,4 +1,6 @@
+import { NextRequest } from "next/server";
 import { describe, expect, it } from "vitest";
+import { GET as cronNotificationsGet } from "@/app/api/cron/notifications/route";
 import { hasCapability } from "@/lib/auth/rbac";
 import { buildSessionCookieOptions } from "@/lib/auth/session";
 import { getEnv, resetEnvCacheForTest } from "@/lib/env";
@@ -9,7 +11,9 @@ import {
   decryptBufferEnvelope,
   detectAllowedMimeFromMagicBytes,
   encryptBufferEnvelope,
+  getMaxAttachmentBytes,
 } from "@/lib/storage/crypto";
+import { shouldAutoCreateBucket } from "@/lib/storage/s3";
 import {
   phtDateBoundaryToUtc,
   phtLocalToUtc,
@@ -223,6 +227,144 @@ describe("Phase 2 Foundational Invariants", () => {
       await expect(xendit.createCheckoutSession(sampleReq)).rejects.toThrow(
         /not configured for production/
       );
+    } finally {
+      for (const k of keys) {
+        if (prev[k] === undefined) delete env[k];
+        else env[k] = prev[k];
+      }
+      resetEnvCacheForTest();
+    }
+  });
+
+  it("parses boolean env strings accurately and defaults S3 bucket auto-create safely", () => {
+    const env = process.env as Record<string, string | undefined>;
+    const keys = [
+      "NODE_ENV",
+      "NODE_ORIGIN",
+      "APP_BASE_URL",
+      "DATABASE_URL",
+      "S3_SECRET_KEY",
+      "FILE_ENCRYPTION_KEY",
+      "QR_SIGNING_SECRET",
+      "SYNC_SHARED_SECRET",
+      "S3_FORCE_PATH_STYLE",
+      "S3_AUTO_CREATE_BUCKET",
+    ] as const;
+    const prev = Object.fromEntries(keys.map((k) => [k, env[k]]));
+    try {
+      delete env.S3_FORCE_PATH_STYLE;
+      delete env.S3_AUTO_CREATE_BUCKET;
+      resetEnvCacheForTest();
+      let parsed = getEnv();
+      expect(parsed.S3_FORCE_PATH_STYLE).toBe(true);
+      expect(parsed.S3_AUTO_CREATE_BUCKET).toBeUndefined();
+      expect(shouldAutoCreateBucket(parsed)).toBe(true);
+
+      env.S3_FORCE_PATH_STYLE = "false";
+      env.S3_AUTO_CREATE_BUCKET = "0";
+      resetEnvCacheForTest();
+      parsed = getEnv();
+      expect(parsed.S3_FORCE_PATH_STYLE).toBe(false);
+      expect(parsed.S3_AUTO_CREATE_BUCKET).toBe(false);
+      expect(shouldAutoCreateBucket(parsed)).toBe(false);
+
+      env.S3_FORCE_PATH_STYLE = "0";
+      env.S3_AUTO_CREATE_BUCKET = "true";
+      resetEnvCacheForTest();
+      parsed = getEnv();
+      expect(parsed.S3_FORCE_PATH_STYLE).toBe(false);
+      expect(parsed.S3_AUTO_CREATE_BUCKET).toBe(true);
+      expect(shouldAutoCreateBucket(parsed)).toBe(true);
+
+      delete env.S3_AUTO_CREATE_BUCKET;
+      env.NODE_ENV = "production";
+      env.NODE_ORIGIN = "cloud";
+      env.APP_BASE_URL = "https://parish.example.com";
+      env.DATABASE_URL = "postgres://spbp:StrongProdPass99!@db.internal:5432/spbp_prod";
+      env.S3_SECRET_KEY = "StrongProdMinioSecret99!";
+      env.FILE_ENCRYPTION_KEY = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+      env.QR_SIGNING_SECRET = "prod-qr-secret-value-over-16-chars";
+      env.SYNC_SHARED_SECRET = "prod-sync-secret-value-over-16-chars";
+      resetEnvCacheForTest();
+      parsed = getEnv();
+      expect(shouldAutoCreateBucket(parsed)).toBe(false);
+    } finally {
+      for (const k of keys) {
+        if (prev[k] === undefined) delete env[k];
+        else env[k] = prev[k];
+      }
+      resetEnvCacheForTest();
+    }
+  });
+
+  it("caps upload size to 4 MB on Vercel unless MAX_ATTACHMENT_MB overrides it", () => {
+    const env = process.env as Record<string, string | undefined>;
+    const keys = ["VERCEL", "MAX_ATTACHMENT_MB"] as const;
+    const prev = Object.fromEntries(keys.map((k) => [k, env[k]]));
+    try {
+      delete env.VERCEL;
+      delete env.MAX_ATTACHMENT_MB;
+      resetEnvCacheForTest();
+      expect(getMaxAttachmentBytes()).toBe(10 * 1024 * 1024);
+
+      env.VERCEL = "1";
+      resetEnvCacheForTest();
+      expect(getMaxAttachmentBytes()).toBe(4 * 1024 * 1024);
+
+      env.MAX_ATTACHMENT_MB = "8";
+      resetEnvCacheForTest();
+      expect(getMaxAttachmentBytes()).toBe(8 * 1024 * 1024);
+    } finally {
+      for (const k of keys) {
+        if (prev[k] === undefined) delete env[k];
+        else env[k] = prev[k];
+      }
+      resetEnvCacheForTest();
+    }
+  });
+
+  it("rejects placeholder CRON_SECRET in production and guards /api/cron/notifications", async () => {
+    const env = process.env as Record<string, string | undefined>;
+    const keys = [
+      "NODE_ENV",
+      "NODE_ORIGIN",
+      "APP_BASE_URL",
+      "DATABASE_URL",
+      "S3_SECRET_KEY",
+      "FILE_ENCRYPTION_KEY",
+      "QR_SIGNING_SECRET",
+      "SYNC_SHARED_SECRET",
+      "CRON_SECRET",
+    ] as const;
+    const prev = Object.fromEntries(keys.map((k) => [k, env[k]]));
+    try {
+      delete env.CRON_SECRET;
+      resetEnvCacheForTest();
+      const missingSecretRes = await cronNotificationsGet(
+        new NextRequest("http://localhost:3000/api/cron/notifications")
+      );
+      expect(missingSecretRes.status).toBe(503);
+
+      env.CRON_SECRET = "valid-cron-secret-value-over-16";
+      resetEnvCacheForTest();
+      const unauthorizedRes = await cronNotificationsGet(
+        new NextRequest("http://localhost:3000/api/cron/notifications", {
+          headers: { authorization: "Bearer wrong-token" },
+        })
+      );
+      expect(unauthorizedRes.status).toBe(401);
+
+      env.NODE_ENV = "production";
+      env.NODE_ORIGIN = "cloud";
+      env.APP_BASE_URL = "https://parish.example.com";
+      env.DATABASE_URL = "postgres://spbp:StrongProdPass99!@db.internal:5432/spbp_prod";
+      env.S3_SECRET_KEY = "StrongProdMinioSecret99!";
+      env.FILE_ENCRYPTION_KEY = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+      env.QR_SIGNING_SECRET = "prod-qr-secret-value-over-16-chars";
+      env.SYNC_SHARED_SECRET = "prod-sync-secret-value-over-16-chars";
+      env.CRON_SECRET = "replace-with-64-char-random-secret";
+      resetEnvCacheForTest();
+      expect(() => getEnv()).toThrow(/CRON_SECRET/);
     } finally {
       for (const k of keys) {
         if (prev[k] === undefined) delete env[k];

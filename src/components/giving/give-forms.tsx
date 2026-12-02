@@ -11,6 +11,9 @@ import {
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
+const MAX_ATTACHMENT_MB = Number(process.env.NEXT_PUBLIC_MAX_ATTACHMENT_MB) || 10;
+const MAX_ATTACHMENT_BYTES = MAX_ATTACHMENT_MB * 1024 * 1024;
+
 interface FundOption {
   id: string;
   code: string;
@@ -97,6 +100,11 @@ export function GiveForms() {
         });
       } else if (mode === "BANK") {
         if (!proofFile) throw new Error("Please attach your bank transfer screenshot or PDF.");
+        if (proofFile.size > MAX_ATTACHMENT_BYTES) {
+          throw new Error(
+            `Proof file exceeds the ${MAX_ATTACHMENT_MB} MB upload limit. Please compress or choose a smaller file.`
+          );
+        }
         const fd = new FormData();
         fd.set("fundId", fundId);
         fd.set("donorName", isAnonymous ? "Anonymous" : donorName);
@@ -327,7 +335,7 @@ export function GiveForms() {
             </div>
             <div>
               <label htmlFor="give-proof" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                Proof of Payment (JPG/PNG/WebP/PDF, max 10MB)
+                Proof of Payment (JPG/PNG/WebP/PDF, max {MAX_ATTACHMENT_MB}MB)
               </label>
               <input
                 id="give-proof"

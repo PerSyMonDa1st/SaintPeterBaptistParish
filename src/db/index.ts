@@ -34,9 +34,13 @@ declare global {
 
 export function getPool(): Pool {
   if (!globalThis.__spbpPool) {
+    const env = getEnv();
+    const isServerless = Boolean(process.env.VERCEL);
+    const max = env.PG_POOL_MAX ?? (isServerless ? 3 : 15);
     globalThis.__spbpPool = new Pool({
-      connectionString: getEnv().DATABASE_URL,
-      max: 15,
+      connectionString: env.DATABASE_URL,
+      max,
+      ...(isServerless ? { idleTimeoutMillis: 10_000, connectionTimeoutMillis: 10_000 } : {}),
     });
   }
   return globalThis.__spbpPool;

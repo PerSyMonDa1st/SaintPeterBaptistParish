@@ -5,6 +5,19 @@ export const DEV_DEFAULT_FILE_ENCRYPTION_KEY =
 export const DEV_DEFAULT_QR_SIGNING_SECRET = "dev-qr-signing-secret-change-in-production";
 export const DEV_DEFAULT_SYNC_SHARED_SECRET = "dev-sync-shared-secret-change-in-production";
 
+const emptyToUndefined = (val: unknown) => (val === "" ? undefined : val);
+
+const optionalBooleanEnv = z.preprocess((val) => {
+  if (val === undefined || val === "") return undefined;
+  if (typeof val === "boolean") return val;
+  if (typeof val === "string") {
+    const normalized = val.trim().toLowerCase();
+    if (["true", "1", "yes", "on"].includes(normalized)) return true;
+    if (["false", "0", "no", "off"].includes(normalized)) return false;
+  }
+  return val;
+}, z.boolean().optional());
+
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   NODE_ORIGIN: z.enum(["local", "cloud"]).default("cloud"),
@@ -13,13 +26,16 @@ const envSchema = z.object({
   PARISH_NAME: z.string().min(1).default("San Pedro Bautista Parish"),
 
   DATABASE_URL: z.string().min(1).default("postgres://spbp:spbp_dev_password@localhost:5433/spbp_cloud"),
+  PG_POOL_MAX: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(50).optional()),
 
   S3_ENDPOINT: z.string().url().default("http://localhost:9000"),
   S3_REGION: z.string().default("ap-southeast-1"),
   S3_BUCKET: z.string().default("spbp-documents"),
   S3_ACCESS_KEY: z.string().default("spbp_minio"),
   S3_SECRET_KEY: z.string().default("spbp_minio_password"),
-  S3_FORCE_PATH_STYLE: z.coerce.boolean().default(true),
+  S3_FORCE_PATH_STYLE: optionalBooleanEnv.transform((v) => v ?? true),
+  S3_AUTO_CREATE_BUCKET: optionalBooleanEnv,
+  MAX_ATTACHMENT_MB: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(50).optional()),
 
   FILE_ENCRYPTION_KEY: z
     .string()
@@ -28,6 +44,7 @@ const envSchema = z.object({
   QR_SIGNING_SECRET: z.string().min(16).default(DEV_DEFAULT_QR_SIGNING_SECRET),
   SYNC_SHARED_SECRET: z.string().min(16).default(DEV_DEFAULT_SYNC_SHARED_SECRET),
   CLOUD_SYNC_BASE_URL: z.string().url().optional(),
+  CRON_SECRET: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
 
   PAYMENT_PROVIDER: z.enum(["paymongo", "xendit"]).default("paymongo"),
   PAYMONGO_SECRET_KEY: z.string().optional(),
@@ -86,6 +103,9 @@ export function assertProductionEnvSafe(env: AppEnv): void {
   }
   if (env.NODE_ORIGIN === "cloud" && !env.APP_BASE_URL.startsWith("https://")) {
     failures.push("APP_BASE_URL must use https:// when NODE_ORIGIN=cloud in production");
+  }
+  if (env.CRON_SECRET && env.CRON_SECRET.startsWith("replace-with-")) {
+    failures.push("CRON_SECRET must be set to a unique production secret");
   }
 
   if (failures.length > 0) {
