@@ -1,0 +1,41 @@
+import type { NodeOrigin } from "@/db/schema/common";
+
+const STATUS_PRECEDENCE: Record<string, number> = {
+  VOIDED: 100,
+  REVOKED: 100,
+  CANCELLED: 90,
+  DECLINED: 90,
+  REJECTED: 90,
+  FAILED: 85,
+  COMPLETED: 80,
+  OFFERED: 80,
+  DEPOSITED: 75,
+  APPROVED: 70,
+  CONFIRMED: 70,
+  MISSING_REQUIREMENTS: 50,
+  PENDING_VERIFICATION: 40,
+  RECORDED: 30,
+  PENDING_PAYMENT: 30,
+  PENDING_APPROVAL: 20,
+};
+
+export function resolveStatusPrecedence(localStatus: string, remoteStatus: string): string {
+  const localRank = STATUS_PRECEDENCE[localStatus] ?? 0;
+  const remoteRank = STATUS_PRECEDENCE[remoteStatus] ?? 0;
+  return remoteRank > localRank ? remoteStatus : localStatus;
+}
+
+export function resolveMutableLww(
+  local: { version: number; updatedAt: Date; originNode: NodeOrigin },
+  remote: { version: number; updatedAt: Date; originNode: NodeOrigin }
+): "local" | "remote" {
+  if (remote.version !== local.version) {
+    return remote.version > local.version ? "remote" : "local";
+  }
+  const localMs = local.updatedAt.getTime();
+  const remoteMs = remote.updatedAt.getTime();
+  if (remoteMs !== localMs) {
+    return remoteMs > localMs ? "remote" : "local";
+  }
+  return local.originNode === "local" ? "local" : "remote";
+}

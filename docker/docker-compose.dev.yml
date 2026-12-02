@@ -1,0 +1,63 @@
+services:
+  pg-cloud:
+    image: postgres:16-alpine
+    container_name: spbp-pg-cloud
+    environment:
+      POSTGRES_USER: spbp
+      POSTGRES_PASSWORD: spbp_dev_password
+      POSTGRES_DB: spbp_cloud
+    ports:
+      - "5433:5432"
+    volumes:
+      - spbp_pg_cloud_data:/var/lib/postgresql/data
+
+  pg-local:
+    image: postgres:16-alpine
+    container_name: spbp-pg-local
+    environment:
+      POSTGRES_USER: spbp
+      POSTGRES_PASSWORD: spbp_dev_password
+      POSTGRES_DB: spbp_local
+    ports:
+      - "5434:5432"
+    volumes:
+      - spbp_pg_local_data:/var/lib/postgresql/data
+
+  minio-cloud:
+    image: minio/minio:latest
+    container_name: spbp-minio-cloud
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: spbp_minio
+      MINIO_ROOT_PASSWORD: spbp_minio_password
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - spbp_minio_cloud_data:/data
+
+  minio-local:
+    image: minio/minio:latest
+    container_name: spbp-minio-local
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: spbp_minio
+      MINIO_ROOT_PASSWORD: spbp_minio_password
+    ports:
+      - "9002:9000"
+      - "9003:9001"
+    volumes:
+      - spbp_minio_local_data:/data
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: spbp-mailpit
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+volumes:
+  spbp_pg_cloud_data:
+  spbp_pg_local_data:
+  spbp_minio_cloud_data:
+  spbp_minio_local_data:

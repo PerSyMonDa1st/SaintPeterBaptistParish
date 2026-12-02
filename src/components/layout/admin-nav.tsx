@@ -1,0 +1,178 @@
+"use client";
+
+import {
+  BookOpen,
+  Building2,
+  CalendarClock,
+  ChevronDown,
+  Coins,
+  FileSpreadsheet,
+  HeartHandshake,
+  LayoutDashboard,
+  Newspaper,
+  Radio,
+  RefreshCw,
+  ScrollText,
+  ShieldCheck,
+  UserCog,
+  Users,
+  type LucideIcon,
+} from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useState } from "react";
+import {
+  AnimatedBackground,
+  Disclosure,
+  DisclosureContent,
+  DisclosureTrigger,
+} from "@/components/motion-primitives";
+import { cn } from "@/lib/utils";
+
+interface NavItem {
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  requiredAny?: string[];
+}
+
+const ADMIN_GROUPS: Array<{ label: string; items: NavItem[] }> = [
+  {
+    label: "Overview",
+    items: [{ href: "/admin", label: "Dashboard", icon: LayoutDashboard }],
+  },
+  {
+    label: "Finance & Donations",
+    items: [
+      { href: "/admin/giving", label: "Giving & Cash OR", icon: HeartHandshake, requiredAny: ["giving:read"] },
+      { href: "/admin/offertory", label: "Offertory Count", icon: Coins, requiredAny: ["offertory:read"] },
+      {
+        href: "/admin/finance",
+        label: "Finance & Reports",
+        icon: FileSpreadsheet,
+        requiredAny: ["finance:reports", "receipts:read", "finance:expenses"],
+      },
+    ],
+  },
+  {
+    label: "Pastoral & Liturgical",
+    items: [
+      { href: "/admin/sacraments", label: "Sacraments", icon: ScrollText, requiredAny: ["sacraments:manage"] },
+      {
+        href: "/admin/sacraments/registers",
+        label: "Registers",
+        icon: BookOpen,
+        requiredAny: ["sacraments:register_cert"],
+      },
+      { href: "/admin/masses", label: "Masses & Sheets", icon: CalendarClock, requiredAny: ["masses:read"] },
+      { href: "/admin/livestreams", label: "Livestreams", icon: Radio, requiredAny: ["livestream:manage"] },
+      { href: "/admin/blogs", label: "Parish Journal", icon: Newspaper, requiredAny: ["blogs:manage"] },
+      { href: "/admin/facilities", label: "Facilities & Events", icon: Building2, requiredAny: ["facilities:read"] },
+    ],
+  },
+  {
+    label: "Directory & System",
+    items: [
+      {
+        href: "/admin/registry",
+        label: "Parishioners",
+        icon: Users,
+        requiredAny: ["registry:read", "registry:own_ministry"],
+      },
+      { href: "/admin/staff", label: "Staff", icon: UserCog, requiredAny: ["staff:read"] },
+      { href: "/admin/audit", label: "Audit Logs", icon: ShieldCheck, requiredAny: ["audit:all", "audit:finance"] },
+      { href: "/admin/sync", label: "Sync Monitor", icon: RefreshCw, requiredAny: ["sync:read"] },
+    ],
+  },
+];
+
+export function AdminNav({ capabilities }: { capabilities?: readonly string[] }) {
+  const pathname = usePathname();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const capSet = capabilities ? new Set(capabilities) : null;
+  const visibleGroups = ADMIN_GROUPS.map((group) => ({
+    label: group.label,
+    items: group.items.filter(
+      (item) => !capSet || !item.requiredAny || item.requiredAny.some((cap) => capSet.has(cap))
+    ),
+  })).filter((group) => group.items.length > 0);
+
+  const isActive = (href: string) =>
+    href === "/admin"
+      ? pathname === "/admin"
+      : pathname === href ||
+        (href !== "/admin/sacraments" && pathname.startsWith(`${href}/`));
+
+  const activeHref =
+    visibleGroups.flatMap((g) => g.items).find((item) => isActive(item.href))?.href ?? "/admin";
+
+  const renderGroupLinks = (items: NavItem[], onSelect?: () => void) => (
+    <div className="flex flex-col gap-0.5">
+      <AnimatedBackground
+        value={items.some((i) => i.href === activeHref) ? activeHref : ""}
+        className="rounded-xl bg-umber shadow-xs"
+        transition={{ type: "spring", bounce: 0.14, duration: 0.34 }}
+      >
+        {items.map((item) => {
+          const active = item.href === activeHref;
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.href}
+              data-id={item.href}
+              href={item.href}
+              onClick={onSelect}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "w-full justify-start rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors",
+                active ? "text-walnut-ink" : "text-ink hover:bg-paper hover:text-umber"
+              )}
+            >
+              <Icon className="h-4 w-4 shrink-0 opacity-85" aria-hidden="true" />
+              <span>{item.label}</span>
+            </Link>
+          );
+        })}
+      </AnimatedBackground>
+    </div>
+  );
+
+  return (
+    <>
+      <div className="lg:hidden">
+        <Disclosure open={mobileOpen} onOpenChange={setMobileOpen}>
+          <DisclosureTrigger className="inline-flex w-full items-center justify-between rounded-xl border border-chiseled bg-paper px-4 py-2.5 text-xs font-semibold text-ink transition-colors hover:bg-limestone">
+            <span>{mobileOpen ? "Hide navigation" : "Open staff navigation"}</span>
+            <ChevronDown
+              className={cn(
+                "h-4 w-4 text-muted-stone transition-transform duration-300",
+                mobileOpen && "rotate-180"
+              )}
+              aria-hidden="true"
+            />
+          </DisclosureTrigger>
+          <DisclosureContent>
+            <nav aria-label="Mobile admin navigation" className="mt-4 space-y-5">
+              {visibleGroups.map((group) => (
+                <div key={group.label} className="space-y-1.5">
+                  <div className="px-3 text-xs font-semibold text-muted-stone">{group.label}</div>
+                  {renderGroupLinks(group.items, () => setMobileOpen(false))}
+                </div>
+              ))}
+            </nav>
+          </DisclosureContent>
+        </Disclosure>
+      </div>
+
+      <nav aria-label="Admin navigation" className="hidden space-y-6 lg:block">
+        {visibleGroups.map((group) => (
+          <div key={group.label} className="space-y-1.5">
+            <div className="px-3 text-xs font-semibold text-muted-stone">{group.label}</div>
+            {renderGroupLinks(group.items)}
+          </div>
+        ))}
+      </nav>
+    </>
+  );
+}

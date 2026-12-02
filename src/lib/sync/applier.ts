@@ -1,0 +1,571 @@
+import { eq, sql } from "drizzle-orm";
+import type { DbTx } from "@/db";
+import { auditLogs, staffUsers } from "@/db/schema/auth";
+import { facilities, ministries } from "@/db/schema/base-lookup";
+import { blogPosts } from "@/db/schema/blogs";
+import type { NodeOrigin } from "@/db/schema/common";
+import { documentAttachments, notificationOutbox } from "@/db/schema/documents-notifications";
+import {
+  donations,
+  funds,
+  ledgerEntries,
+  massOffertoryCounts,
+  officialReceipts,
+  pledges,
+  receiptVoids,
+} from "@/db/schema/finance";
+import { syncConflicts, syncInboxApplied } from "@/db/schema/sync";
+import { uuidv7 } from "@/lib/ids";
+import { resolveMutableLww, resolveStatusPrecedence } from "./conflicts";
+
+export interface SyncEventEnvelope {
+  seqId: number;
+  eventId: string;
+  originNode: NodeOrigin;
+  entityType: string;
+  entityId: string;
+  operation: "UPSERT" | "APPEND" | "STATE_TRANSITION";
+  schemaVersion: number;
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+
+export type ExtraEntityApplier = (
+  tx: DbTx,
+  event: SyncEventEnvelope
+) => Promise<{ conflict?: boolean } | null>;
+
+const extraAppliers: ExtraEntityApplier[] = [];
+
+export function registerSyncEntityApplier(fn: ExtraEntityApplier): void {
+  extraAppliers.push(fn);
+}
+
+function asDate(v: unknown, fallback = new Date()): Date {
+  if (typeof v === "string" || v instanceof Date) {
+    const d = new Date(v);
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+  return fallback;
+}
+
+function asNullableDate(v: unknown): Date | null {
+  if (v === null || v === undefined || v === "") return null;
+  const d = new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+export async function recordSyncConflict(
+  tx: DbTx,
+  entityType: string,
+  entityId: string,
+  localSnapshot: Record<string, unknown>,
+  remoteSnapshot: Record<string, unknown>,
+  resolutionRule: string
+): Promise<void> {
+  await tx.insert(syncConflicts).values({
+    id: uuidv7(),
+    entityType,
+    entityId,
+    localSnapshot,
+    remoteSnapshot,
+    resolutionRule,
+  });
+}
+
+/** Applies a single remote outbox event idempotently without re-emitting to sync_outbox. */
+export async function applyRemoteSyncEvent(
+  tx: DbTx,
+  event: SyncEventEnvelope
+): Promise<{ status: "APPLIED" | "DUPLICATE_SKIPPED"; conflict: boolean }> {
+  const applied = await tx
+    .insert(syncInboxApplied)
+    .values({
+      eventId: event.eventId,
+      originNode: event.originNode,
+    })
+    .onConflictDoNothing({ target: syncInboxApplied.eventId })
+    .returning({ eventId: syncInboxApplied.eventId });
+
+  if (!applied[0]) {
+    return { status: "DUPLICATE_SKIPPED", conflict: false };
+  }
+
+  const p = event.payload;
+  let conflict = false;
+
+  switch (event.entityType) {
+    case "staff_users": {
+      const id = String(p.id ?? event.entityId);
+      await tx
+        .insert(staffUsers)
+        .values({
+          id,
+          email: String(p.email),
+          fullName: String(p.fullName),
+          passwordHash: String(p.passwordHash),
+          role: p.role as typeof staffUsers.$inferInsert.role,
+          ministryId: (p.ministryId as string | null) ?? null,
+          isActive: Boolean(p.isActive ?? true),
+          originNode: event.originNode,
+          updatedAt: asDate(p.updatedAt),
+          createdAt: asDate(p.createdAt),
+        })
+        .onConflictDoUpdate({
+          target: staffUsers.id,
+          set: {
+            email: String(p.email),
+            fullName: String(p.fullName),
+            passwordHash: String(p.passwordHash),
+            role: p.role as typeof staffUsers.$inferInsert.role,
+            ministryId: (p.ministryId as string | null) ?? null,
+            isActive: Boolean(p.isActive ?? true),
+            updatedAt: asDate(p.updatedAt),
+          },
+        });
+      break;
+    }
+
+    case "ministries": {
+      const id = String(p.id ?? event.entityId);
+      await tx
+        .insert(ministries)
+        .values({
+          id,
+          name: String(p.name),
+          category: String(p.category),
+          description: (p.description as string | null) ?? null,
+          isActive: Boolean(p.isActive ?? true),
+          originNode: event.originNode,
+          updatedAt: asDate(p.updatedAt),
+        })
+        .onConflictDoUpdate({
+          target: ministries.id,
+          set: {
+            name: String(p.name),
+            category: String(p.category),
+            description: (p.description as string | null) ?? null,
+            isActive: Boolean(p.isActive ?? true),
+            updatedAt: asDate(p.updatedAt),
+          },
+        });
+      break;
+    }
+
+    case "facilities": {
+      const id = String(p.id ?? event.entityId);
+      await tx
+        .insert(facilities)
+        .values({
+          id,
+          name: String(p.name),
+          capacity: typeof p.capacity === "number" ? p.capacity : null,
+          suggestedFeeCentavos: Number(p.suggestedFeeCentavos ?? 0),
+          isPublicBookable: Boolean(p.isPublicBookable ?? true),
+          isActive: Boolean(p.isActive ?? true),
+          originNode: event.originNode,
+          updatedAt: asDate(p.updatedAt),
+        })
+        .onConflictDoUpdate({
+          target: facilities.id,
+          set: {
+            name: String(p.name),
+            capacity: typeof p.capacity === "number" ? p.capacity : null,
+            suggestedFeeCentavos: Number(p.suggestedFeeCentavos ?? 0),
+            isPublicBookable: Boolean(p.isPublicBookable ?? true),
+            isActive: Boolean(p.isActive ?? true),
+            updatedAt: asDate(p.updatedAt),
+          },
+        });
+      break;
+    }
+
+    case "funds": {
+      const id = String(p.id ?? event.entityId);
+      await tx
+        .insert(funds)
+        .values({
+          id,
+          code: String(p.code),
+          name: String(p.name),
+          description: (p.description as string | null) ?? null,
+          isPublicGivingEnabled: Boolean(p.isPublicGivingEnabled ?? true),
+          isActive: Boolean(p.isActive ?? true),
+          originNode: event.originNode,
+          updatedAt: asDate(p.updatedAt),
+        })
+        .onConflictDoUpdate({
+          target: funds.id,
+          set: {
+            name: String(p.name),
+            description: (p.description as string | null) ?? null,
+            isPublicGivingEnabled: Boolean(p.isPublicGivingEnabled ?? true),
+            isActive: Boolean(p.isActive ?? true),
+            updatedAt: asDate(p.updatedAt),
+          },
+        });
+      break;
+    }
+
+    case "audit_logs": {
+      await tx
+        .insert(auditLogs)
+        .values({
+          id: String(p.id ?? event.entityId),
+          actorId: (p.actorId as string | null) ?? null,
+          actorRole: String(p.actorRole),
+          originNode: event.originNode,
+          action: String(p.action),
+          entityType: String(p.entityType),
+          entityId: String(p.entityId),
+          beforeState: (p.beforeState as Record<string, unknown> | null) ?? null,
+          afterState: (p.afterState as Record<string, unknown> | null) ?? null,
+          reason: (p.reason as string | null) ?? null,
+          createdAt: asDate(p.createdAt),
+        })
+        .onConflictDoNothing({ target: auditLogs.id });
+      break;
+    }
+
+    case "document_attachments": {
+      const id = String(p.id ?? event.entityId);
+      await tx
+        .insert(documentAttachments)
+        .values({
+          id,
+          ownerEntityType: String(p.ownerEntityType),
+          ownerEntityId: String(p.ownerEntityId),
+          documentLabel: String(p.documentLabel),
+          sensitivity: String(p.sensitivity),
+          storageKey: String(p.storageKey),
+          originalFilename: String(p.originalFilename),
+          mimeType: String(p.mimeType),
+          sizeBytes: Number(p.sizeBytes),
+          sha256Hex: String(p.sha256Hex),
+          wrappedDek: (p.wrappedDek as string | null) ?? null,
+          encryptionIv: (p.encryptionIv as string | null) ?? null,
+          encryptionTag: (p.encryptionTag as string | null) ?? null,
+          localSyncedAt: asNullableDate(p.localSyncedAt),
+          cloudSyncedAt: asNullableDate(p.cloudSyncedAt),
+          originNode: event.originNode,
+          createdAt: asDate(p.createdAt),
+        })
+        .onConflictDoUpdate({
+          target: documentAttachments.id,
+          set: {
+            localSyncedAt: sql`COALESCE(${documentAttachments.localSyncedAt}, excluded.local_synced_at)`,
+            cloudSyncedAt: sql`COALESCE(${documentAttachments.cloudSyncedAt}, excluded.cloud_synced_at)`,
+          },
+        });
+      break;
+    }
+
+    case "notification_outbox": {
+      await tx
+        .insert(notificationOutbox)
+        .values({
+          id: String(p.id ?? event.entityId),
+          dedupeKey: String(p.dedupeKey),
+          channel: String(p.channel ?? "EMAIL"),
+          recipient: String(p.recipient),
+          templateName: String(p.templateName),
+          templateVars: (p.templateVars as Record<string, unknown>) ?? {},
+          status: String(p.status ?? "PENDING"),
+          attemptCount: Number(p.attemptCount ?? 0),
+          originNode: event.originNode,
+          createdAt: asDate(p.createdAt),
+        })
+        .onConflictDoNothing({ target: notificationOutbox.dedupeKey });
+      break;
+    }
+
+    case "pledges": {
+      const id = String(p.id ?? event.entityId);
+      const existing = await tx.select().from(pledges).where(eq(pledges.id, id)).limit(1);
+      if (!existing[0]) {
+        await tx.insert(pledges).values({
+          id,
+          trackingCode: String(p.trackingCode),
+          parishionerId: (p.parishionerId as string | null) ?? null,
+          donorName: String(p.donorName),
+          donorEmail: (p.donorEmail as string | null) ?? null,
+          donorPhone: (p.donorPhone as string | null) ?? null,
+          fundId: String(p.fundId),
+          amountCentavos: Number(p.amountCentavos),
+          frequency: String(p.frequency),
+          status: String(p.status),
+          startDate: String(p.startDate),
+          endDate: (p.endDate as string | null) ?? null,
+          originNode: event.originNode,
+          updatedAt: asDate(p.updatedAt),
+          createdAt: asDate(p.createdAt),
+        });
+      } else {
+        const localStatus = existing[0].status;
+        const remoteStatus = String(p.status ?? localStatus);
+        const hasTerminal =
+          localStatus === "COMPLETED" ||
+          localStatus === "CANCELLED" ||
+          remoteStatus === "COMPLETED" ||
+          remoteStatus === "CANCELLED";
+
+        if (hasTerminal) {
+          const nextStatus = resolveStatusPrecedence(localStatus, remoteStatus);
+          await tx
+            .update(pledges)
+            .set({ status: nextStatus, updatedAt: asDate(p.updatedAt) })
+            .where(eq(pledges.id, id));
+        } else {
+          const winner = resolveMutableLww(
+            { version: 1, updatedAt: existing[0].updatedAt, originNode: existing[0].originNode },
+            { version: 1, updatedAt: asDate(p.updatedAt), originNode: event.originNode }
+          );
+          if (winner === "remote") {
+            await tx
+              .update(pledges)
+              .set({
+                donorName: p.donorName ? String(p.donorName) : existing[0].donorName,
+                donorEmail:
+                  p.donorEmail !== undefined ? ((p.donorEmail as string | null) ?? null) : existing[0].donorEmail,
+                donorPhone:
+                  p.donorPhone !== undefined ? ((p.donorPhone as string | null) ?? null) : existing[0].donorPhone,
+                fundId: p.fundId ? String(p.fundId) : existing[0].fundId,
+                amountCentavos:
+                  p.amountCentavos !== undefined ? Number(p.amountCentavos) : existing[0].amountCentavos,
+                frequency: p.frequency ? String(p.frequency) : existing[0].frequency,
+                status: remoteStatus,
+                startDate: p.startDate ? String(p.startDate) : existing[0].startDate,
+                endDate: p.endDate !== undefined ? ((p.endDate as string | null) ?? null) : existing[0].endDate,
+                originNode: event.originNode,
+                updatedAt: asDate(p.updatedAt),
+              })
+              .where(eq(pledges.id, id));
+          }
+        }
+      }
+      break;
+    }
+
+    case "donations": {
+      const id = String(p.id ?? event.entityId);
+      const existing = await tx.select().from(donations).where(eq(donations.id, id)).limit(1);
+      if (!existing[0]) {
+        await tx.insert(donations).values({
+          id,
+          trackingCode: String(p.trackingCode),
+          fundId: String(p.fundId),
+          pledgeId: (p.pledgeId as string | null) ?? null,
+          parishionerId: (p.parishionerId as string | null) ?? null,
+          donorName: String(p.donorName),
+          donorEmail: (p.donorEmail as string | null) ?? null,
+          donorPhone: (p.donorPhone as string | null) ?? null,
+          isAnonymous: Boolean(p.isAnonymous ?? false),
+          amountCentavos: Number(p.amountCentavos),
+          channel: String(p.channel),
+          status: String(p.status),
+          externalPaymentRef: (p.externalPaymentRef as string | null) ?? null,
+          proofAttachmentId: (p.proofAttachmentId as string | null) ?? null,
+          verifiedBy: (p.verifiedBy as string | null) ?? null,
+          verifiedAt: asNullableDate(p.verifiedAt),
+          notes: (p.notes as string | null) ?? null,
+          originNode: event.originNode,
+          updatedAt: asDate(p.updatedAt),
+          createdAt: asDate(p.createdAt),
+        });
+      } else {
+        const nextStatus = resolveStatusPrecedence(existing[0].status, String(p.status ?? existing[0].status));
+        await tx
+          .update(donations)
+          .set({
+            status: nextStatus,
+            verifiedBy: (p.verifiedBy as string | null) ?? existing[0].verifiedBy,
+            verifiedAt: asNullableDate(p.verifiedAt) ?? existing[0].verifiedAt,
+            updatedAt: asDate(p.updatedAt),
+          })
+          .where(eq(donations.id, id));
+      }
+      break;
+    }
+
+    case "mass_offertory_counts": {
+      const id = String(p.id ?? event.entityId);
+      const existing = await tx
+        .select()
+        .from(massOffertoryCounts)
+        .where(eq(massOffertoryCounts.id, id))
+        .limit(1);
+      if (!existing[0]) {
+        await tx.insert(massOffertoryCounts).values({
+          id,
+          massScheduleId: (p.massScheduleId as string | null) ?? null,
+          massDate: String(p.massDate),
+          massTimeLabel: String(p.massTimeLabel),
+          fundId: String(p.fundId),
+          denominations: (p.denominations as Record<string, number>) ?? {},
+          totalCentavos: Number(p.totalCentavos),
+          countedBy: String(p.countedBy),
+          witnessName: String(p.witnessName),
+          depositReference: (p.depositReference as string | null) ?? null,
+          status: String(p.status ?? "RECORDED"),
+          originNode: event.originNode,
+          createdAt: asDate(p.createdAt),
+        });
+      } else {
+        const nextStatus = resolveStatusPrecedence(
+          existing[0].status,
+          String(p.status ?? existing[0].status)
+        );
+        await tx
+          .update(massOffertoryCounts)
+          .set({
+            status: nextStatus,
+            depositReference:
+              p.depositReference !== undefined
+                ? ((p.depositReference as string | null) ?? existing[0].depositReference)
+                : existing[0].depositReference,
+          })
+          .where(eq(massOffertoryCounts.id, id));
+      }
+      break;
+    }
+
+    case "official_receipts": {
+      await tx
+        .insert(officialReceipts)
+        .values({
+          id: String(p.id ?? event.entityId),
+          orNumber: String(p.orNumber),
+          originNode: event.originNode,
+          verificationToken: String(p.verificationToken),
+          sourceType: String(p.sourceType),
+          sourceId: String(p.sourceId),
+          fundId: String(p.fundId),
+          payerName: String(p.payerName),
+          amountCentavos: Number(p.amountCentavos),
+          paymentMethod: String(p.paymentMethod),
+          issuedBy: (p.issuedBy as string | null) ?? null,
+          issuedAt: asDate(p.issuedAt),
+          status: String(p.status ?? "ISSUED"),
+        })
+        .onConflictDoNothing({ target: officialReceipts.id });
+      break;
+    }
+
+    case "receipt_voids": {
+      const receiptId = String(p.officialReceiptId);
+      await tx
+        .insert(receiptVoids)
+        .values({
+          id: String(p.id ?? event.entityId),
+          officialReceiptId: receiptId,
+          voidedBy: String(p.voidedBy),
+          reason: String(p.reason),
+          originNode: event.originNode,
+          voidedAt: asDate(p.voidedAt),
+        })
+        .onConflictDoNothing({ target: receiptVoids.id });
+      await tx
+        .update(officialReceipts)
+        .set({ status: "VOIDED" })
+        .where(eq(officialReceipts.id, receiptId));
+      break;
+    }
+
+    case "ledger_entries": {
+      await tx
+        .insert(ledgerEntries)
+        .values({
+          id: String(p.id ?? event.entityId),
+          entryDate: String(p.entryDate),
+          entryType: String(p.entryType),
+          category: String(p.category),
+          fundId: String(p.fundId),
+          paymentChannel: String(p.paymentChannel),
+          amountCentavos: Number(p.amountCentavos),
+          referenceType: (p.referenceType as string | null) ?? null,
+          referenceId: (p.referenceId as string | null) ?? null,
+          description: String(p.description),
+          recordedBy: (p.recordedBy as string | null) ?? null,
+          originNode: event.originNode,
+          createdAt: asDate(p.createdAt),
+        })
+        .onConflictDoNothing({ target: ledgerEntries.id });
+      break;
+    }
+
+    case "blog_posts": {
+      const id = String(p.id ?? event.entityId);
+      const existing = await tx.select().from(blogPosts).where(eq(blogPosts.id, id));
+      if (!existing[0]) {
+        await tx.insert(blogPosts).values({
+          id,
+          slug: String(p.slug),
+          title: String(p.title),
+          category: String(p.category),
+          excerpt: String(p.excerpt),
+          content: String(p.content),
+          coverImage: (p.coverImage as string | null) ?? null,
+          authorName: String(p.authorName),
+          status: String(p.status ?? "PUBLISHED"),
+          publishedAt: asNullableDate(p.publishedAt),
+          authorId: (p.authorId as string | null) ?? null,
+          originNode: event.originNode,
+          updatedAt: asDate(p.updatedAt),
+          createdAt: asDate(p.createdAt),
+        });
+      } else {
+        const winner = resolveMutableLww(
+          {
+            version: 1,
+            updatedAt: existing[0].updatedAt,
+            originNode: existing[0].originNode,
+          },
+          {
+            version: 1,
+            updatedAt: asDate(p.updatedAt),
+            originNode: event.originNode,
+          }
+        );
+        if (winner === "remote") {
+          await tx
+            .update(blogPosts)
+            .set({
+              slug: String(p.slug),
+              title: String(p.title),
+              category: String(p.category),
+              excerpt: String(p.excerpt),
+              content: String(p.content),
+              coverImage: (p.coverImage as string | null) ?? null,
+              authorName: String(p.authorName),
+              status: String(p.status ?? existing[0].status),
+              publishedAt: asNullableDate(p.publishedAt),
+              originNode: event.originNode,
+              updatedAt: asDate(p.updatedAt),
+            })
+            .where(eq(blogPosts.id, id));
+        }
+      }
+      break;
+    }
+
+    default: {
+      let handled = false;
+      for (const fn of extraAppliers) {
+        const res = await fn(tx, event);
+        if (res) {
+          handled = true;
+          if (res.conflict) conflict = true;
+          break;
+        }
+      }
+      if (!handled) {
+        // Forward-compatible: ignore unknown future entity types gracefully rather than blocking sync
+        console.warn(`[sync-applier] Unknown entityType ignored: ${event.entityType}`);
+      }
+    }
+  }
+
+  return { status: "APPLIED", conflict };
+}
+
+export { resolveMutableLww, resolveStatusPrecedence };

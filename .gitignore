@@ -1,0 +1,34 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Next.js
+.next/
+out/
+build/
+dist/
+
+# Environment
+.env
+.env.*
+!.env.cloud.example
+!.env.local-office.example
+!.env.test.example
+
+# Logs & OS
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Testing
+coverage/
+playwright-report/
+test-results/
+playwright/.auth/
+
+# TypeScript & Local data
+tsconfig.tsbuildinfo
+.tmp/
+.hallmark/

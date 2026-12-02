@@ -1,0 +1,228 @@
+"use client";
+
+import { Menu, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
+import { ParishEmblem } from "@/components/layout/parish-emblem";
+import { AnimatedBackground } from "@/components/motion-primitives";
+import { cn } from "@/lib/utils";
+
+const NAV_LINKS = [
+  { href: "/masses", label: "Masses" },
+  { href: "/sacraments", label: "Sacraments" },
+  { href: "/ministries", label: "Ministries" },
+  { href: "/bulletins", label: "Bulletins" },
+  { href: "/contact", label: "Contact" },
+];
+
+export function PublicHeader({ parishName }: { parishName: string }) {
+  const pathname = usePathname();
+  const isHome = pathname === "/";
+  const [scrolled, setScrolled] = useState(false);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 36);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
+    setOpen(false);
+  }, [pathname]);
+
+  const overHero = isHome && !scrolled && !open;
+
+  const isActive = (href: string) =>
+    pathname === href ||
+    pathname.startsWith(`${href}/`) ||
+    (href === "/bulletins" && (pathname === "/blogs" || pathname.startsWith("/blogs/")));
+
+  const activeNavHref = NAV_LINKS.find((l) => isActive(l.href))?.href ?? "";
+
+  return (
+    <header
+      className={cn(
+        "z-40 w-full transition-colors duration-300",
+        isHome ? "fixed inset-x-0 top-0" : "sticky top-0",
+        overHero
+          ? "border-b border-walnut-ink/10 bg-transparent text-walnut-ink"
+          : "border-b border-chiseled bg-paper text-ink shadow-xs"
+      )}
+    >
+      {overHero && (
+        <div
+          aria-hidden="true"
+          className="header-hero-scrim pointer-events-none absolute inset-x-0 top-0 -z-10 h-28"
+        />
+      )}
+
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
+        <Link
+          href="/"
+          className={cn(
+            "group flex shrink-0 items-center gap-3 transition-opacity hover:opacity-90",
+            overHero ? "text-walnut-ink" : "text-umber"
+          )}
+        >
+          <ParishEmblem className="h-7 w-7 shrink-0 transition-transform duration-300 group-hover:scale-105" />
+          <span
+            className={cn(
+              "whitespace-nowrap font-serif text-lg font-medium leading-none tracking-normal [font-optical-sizing:auto] [font-variant-ligatures:none] sm:text-xl",
+              overHero ? "text-walnut-ink" : "text-ink"
+            )}
+          >
+            {parishName || "San Pedro Bautista Parish"}
+          </span>
+        </Link>
+
+        <nav
+          aria-label="Primary navigation"
+          className="hidden items-center gap-1 lg:flex"
+        >
+          <AnimatedBackground
+            value={activeNavHref}
+            className={cn(
+              "rounded-md",
+              overHero ? "bg-walnut-ink/16" : "bg-travertine"
+            )}
+            transition={{ type: "spring", bounce: 0.14, duration: 0.36 }}
+          >
+            {NAV_LINKS.map((link) => {
+              const active = isActive(link.href);
+              return (
+                <Link
+                  key={link.href}
+                  data-id={link.href}
+                  href={link.href}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "whitespace-nowrap rounded-md px-3.5 py-2 text-[13px] font-medium tracking-[0.01em] transition-colors duration-200",
+                    overHero
+                      ? active
+                        ? "text-walnut-ink"
+                        : "text-walnut-ink/90 hover:text-walnut-ink"
+                      : active
+                        ? "text-umber"
+                        : "text-muted-stone hover:text-ink"
+                  )}
+                >
+                  {link.label}
+                </Link>
+              );
+            })}
+          </AnimatedBackground>
+        </nav>
+
+        <div className="flex shrink-0 items-center gap-3">
+          <Link
+            href="/admin"
+            className={cn(
+              "hidden whitespace-nowrap text-xs font-medium tracking-[0.01em] transition-colors lg:inline-flex",
+              overHero
+                ? "text-walnut-ink/85 hover:text-walnut-ink"
+                : "text-muted-stone hover:text-umber"
+            )}
+          >
+            Staff Portal
+          </Link>
+
+          <Link
+            href="/give"
+            className={cn(
+              "hidden items-center whitespace-nowrap rounded-md border px-4 py-1.5 text-xs font-medium tracking-[0.01em] transition-colors duration-200 lg:inline-flex",
+              overHero
+                ? "border-walnut-ink/45 bg-ink/50 text-walnut-ink hover:border-walnut-ink/80 hover:bg-walnut-ink/15"
+                : isActive("/give")
+                  ? "border-umber bg-umber text-walnut-ink"
+                  : "border-chiseled bg-limestone text-umber hover:border-umber hover:bg-travertine"
+            )}
+          >
+            <span>Donate</span>
+          </Link>
+
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls="public-mobile-menu"
+            onClick={() => setOpen((prev) => !prev)}
+            className={cn(
+              "inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md border px-3.5 py-1.5 text-xs font-semibold transition-colors lg:hidden",
+              overHero
+                ? "border-walnut-ink/25 bg-ink/80 text-walnut-ink hover:bg-ink"
+                : "border-chiseled bg-paper text-ink hover:bg-travertine"
+            )}
+          >
+            <span>{open ? "Close" : "Menu"}</span>
+            {open ? (
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <Menu className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      </div>
+
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            id="public-mobile-menu"
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+            className="border-t border-chiseled bg-paper px-5 pb-6 pt-4 text-ink shadow-xl lg:hidden"
+          >
+            <nav aria-label="Mobile navigation" className="mx-auto flex max-w-6xl flex-col">
+              {[{ href: "/", label: "Home" }, ...NAV_LINKS].map((link) => {
+                const active = link.href === "/" ? pathname === "/" : isActive(link.href);
+                return (
+                  <Link
+                    key={link.href}
+                    href={link.href}
+                    onClick={() => setOpen(false)}
+                    aria-current={active ? "page" : undefined}
+                    className={cn(
+                      "flex items-center justify-between border-b border-parchment py-3.5 font-serif text-lg transition-colors",
+                      active ? "font-medium text-umber" : "text-ink hover:text-umber"
+                    )}
+                  >
+                    <span>{link.label}</span>
+                    {active && <span className="h-1.5 w-1.5 rounded-full bg-brass" aria-hidden="true" />}
+                  </Link>
+                );
+              })}
+
+              <div className="mt-5 grid grid-cols-2 gap-2.5">
+                <Link
+                  href="/live"
+                  onClick={() => setOpen(false)}
+                  className="inline-flex items-center justify-center whitespace-nowrap rounded-md bg-umber px-4 py-3 text-xs font-semibold text-walnut-ink"
+                >
+                  <span>Watch Live Mass</span>
+                </Link>
+                <Link
+                  href="/give"
+                  onClick={() => setOpen(false)}
+                  className="inline-flex items-center justify-center whitespace-nowrap rounded-md border border-chiseled bg-limestone px-4 py-3 text-xs font-semibold text-umber"
+                >
+                  Donate Online
+                </Link>
+              </div>
+              <Link
+                href="/admin"
+                onClick={() => setOpen(false)}
+                className="mt-3 text-center text-xs font-medium text-muted-stone transition-colors hover:text-umber"
+              >
+                Staff Portal
+              </Link>
+            </nav>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </header>
+  );
+}

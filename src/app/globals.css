@@ -1,0 +1,185 @@
+/* Hallmark · editorial · 2026-12-01 · redesign: motion-primitives */
+/* Hallmark · dropped ParishEmblem · tokenized inline hex class on action prop to text-umber */
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-sans), ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-serif: var(--font-serif), ui-serif, Georgia, Cambria, "Times New Roman", serif;
+  --color-limestone: #F6F3EC;
+  --color-travertine: #EFECE3;
+  --color-paper: #FDFCF9;
+  --color-parchment: #EAE5D9;
+  --color-chiseled: #DFD9CC;
+  --color-ink: #1E1A16;
+  --color-ink-secondary: #3D352E;
+  --color-muted-stone: #5F564D;
+  --color-ash-stone: #7A7065;
+  --color-umber: #4E2A1B;
+  --color-umber-hover: #3A1E13;
+  --color-brass: #9E6E2B;
+  --color-brass-soft: #B6833A;
+  --color-brass-wash: #F7EFE2;
+  --color-brass-deep: #734E18;
+  --color-olive: #2F5A46;
+  --color-olive-wash: #EAF1ED;
+  --color-crimson: #A8242C;
+  --color-crimson-wash: #F9EAEB;
+  --color-crimson-deep: #7B1820;
+  --color-walnut-ink: #FBF9F4;
+  --color-walnut-body: #E8E1D5;
+  --color-walnut-arch: #E5D4B8;
+  --color-walnut-muted: #B8AB99;
+  --color-walnut-dim: #9D9181;
+  --color-walnut-edge: #46372C;
+}
+
+:root {
+  --bg: var(--color-limestone);
+  --fg: var(--color-ink);
+  --accent: var(--color-umber);
+  --paper: var(--color-paper);
+  --border: var(--color-chiseled);
+  --ring: var(--color-brass);
+  --grain-dot: rgba(78, 42, 27, 0.045);
+  --aura-brass: rgba(182, 131, 58, 0.22);
+  --aura-warm: rgba(158, 110, 43, 0.18);
+  --focus-tint: rgba(78, 42, 27, 0.08);
+  --scrim-hero-left: rgba(20, 15, 11, 0.84);
+  --scrim-hero-mid: rgba(20, 15, 11, 0.44);
+  --scrim-hero-right: rgba(20, 15, 11, 0.14);
+  --scrim-hero-top: rgba(20, 15, 11, 0.56);
+  --scrim-header-top: rgba(0, 0, 0, 0.65);
+  --scrim-hero-bottom: rgba(20, 15, 11, 0.78);
+  --scrim-card-bottom: rgba(18, 13, 9, 0.9);
+  --scrim-card-mid: rgba(18, 13, 9, 0.46);
+  --scrim-closing-top: rgba(22, 17, 13, 0.72);
+  --scrim-closing-bottom: rgba(22, 17, 13, 0.88);
+}
+
+html {
+  overflow-x: clip;
+}
+
+body {
+  background-color: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  overflow-x: clip;
+}
+
+/* Photographic editorial scrims */
+.header-hero-scrim {
+  background: linear-gradient(to bottom, var(--scrim-header-top) 0%, rgba(0, 0, 0, 0) 100%);
+}
+
+.hero-editorial-scrim {
+  background:
+    linear-gradient(180deg, var(--scrim-hero-top) 0%, transparent 28%, transparent 56%, var(--scrim-hero-bottom) 100%),
+    linear-gradient(95deg, var(--scrim-hero-left) 0%, var(--scrim-hero-mid) 52%, var(--scrim-hero-right) 100%);
+}
+
+.photo-card-scrim {
+  background: linear-gradient(180deg, transparent 32%, var(--scrim-card-mid) 62%, var(--scrim-card-bottom) 100%);
+}
+
+.closing-sanctuary-scrim {
+  background:
+    radial-gradient(ellipse 70% 55% at 50% 10%, var(--aura-warm), transparent 72%),
+    linear-gradient(180deg, var(--scrim-closing-top) 0%, var(--scrim-closing-bottom) 100%);
+}
+
+/* Legacy helpers retained for secondary pages until Phase 2 cascade */
+@keyframes heroRise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.hero-stagger-1 {
+  animation: heroRise 780ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.hero-stagger-2 {
+  animation: heroRise 840ms cubic-bezier(0.22, 1, 0.36, 1) 110ms both;
+}
+
+.scrolltide-reveal {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity 720ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 760ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.js .scrolltide-reveal:not(.is-visible) {
+  opacity: 0;
+  transform: translate3d(0, 24px, 0);
+}
+
+.scrolltide-reveal.is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.sanctuary-grain {
+  background-image: radial-gradient(var(--grain-dot) 0.75px, transparent 0.75px);
+  background-size: 16px 16px;
+}
+
+.sanctuary-hero-aura {
+  background-image: radial-gradient(ellipse 70% 55% at 88% 12%, var(--aura-brass), transparent 70%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .scrolltide-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
+:where(a, button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+:where(a, button, summary):active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+:where(button, input, select, textarea):disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+select,
+textarea {
+  background-color: var(--paper);
+  color: var(--fg);
+  border-color: var(--border);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus,
+select:focus,
+textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-tint);
+  outline: none;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

@@ -1,0 +1,728 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
+import { Card, StatusBadge } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { formatPhtDateTime } from "@/lib/time";
+
+interface UnresolvedConflict {
+  id: string;
+  entityType: string;
+  entityId: string;
+  localSnapshot: Record<string, unknown>;
+  remoteSnapshot: Record<string, unknown>;
+  resolutionRule: string;
+  createdAt: string;
+}
+
+interface ResolvedConflict {
+  id: string;
+  entityType: string;
+  entityId: string;
+  resolutionRule: string;
+  resolvedBy: string | null;
+  resolvedByName: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+}
+
+interface SyncStatusData {
+  nodeOrigin: string;
+  nodeId: string;
+  checkpoint: {
+    lastPushedSeqId: number;
+    lastPulledSeqId: number;
+    lastSyncedAt: string | null;
+    lastError: string | null;
+  } | null;
+  pendingOutboxCount: number;
+  pendingBlobCount: number;
+  unresolvedConflicts: UnresolvedConflict[];
+  recentResolvedConflicts?: ResolvedConflict[];
+  canTrigger?: boolean;
+  canResolve?: boolean;
+}
+
+interface NotificationRow {
+  id: string;
+  dedupeKey: string;
+  channel: string;
+  recipient: string;
+  templateName: string;
+  templateVars: Record<string, unknown>;
+  status: string;
+  attemptCount: number;
+  lastError: string | null;
+  sentAt: string | null;
+  originNode: string;
+  createdAt: string;
+}
+
+interface NotificationCounts {
+  pending: number;
+  sending: number;
+  sent: number;
+  failedPermanent: number;
+  total: number;
+}
+
+function shortUuid(id: string): string {
+  return id.length > 13 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id;
+}
+
+function getDiffKeys(
+  localSnap: Record<string, unknown>,
+  remoteSnap: Record<string, unknown>
+): Set<string> {
+  const keys = new Set([...Object.keys(localSnap ?? {}), ...Object.keys(remoteSnap ?? {})]);
+  const diffs = new Set<string>();
+  for (const key of keys) {
+    if (JSON.stringify(localSnap?.[key]) !== JSON.stringify(remoteSnap?.[key])) {
+      diffs.add(key);
+    }
+  }
+  return diffs;
+}
+
+function renderSnapshotEntries(
+  snap: Record<string, unknown>,
+  diffKeys: Set<string>,
+  highlightClass: string
+) {
+  const entries = Object.entries(snap ?? {});
+  if (entries.length === 0) {
+    return <p className="text-xs text-muted-stone">Empty snapshot</p>;
+  }
+  return (
+    <dl className="space-y-1.5 text-[11px]">
+      {entries.map(([key, val]) => {
+        const isDiff = diffKeys.has(key);
+        const formatted = typeof val === "string" ? val : JSON.stringify(val);
+        return (
+          <div
+            key={key}
+            className={`rounded-lg px-2 py-1 ${isDiff ? highlightClass : "bg-paper"}`}
+          >
+            <dt className="font-mono font-semibold text-ink-secondary">{key}</dt>
+            <dd className="break-all font-mono text-ink">{formatted}</dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
+export default function AdminSyncPage() {
+  const router = useRouter();
+
+  const [data, setData] = useState<SyncStatusData | null>(null);
+  const [loadingSync, setLoadingSync] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+
+  const [notifications, setNotifications] = useState<NotificationRow[]>([]);
+  const [notifCounts, setNotifCounts] = useState<NotificationCounts>({
+    pending: 0,
+    sending: 0,
+    sent: 0,
+    failedPermanent: 0,
+    total: 0,
+  });
+  const [canRetryNotif, setCanRetryNotif] = useState(false);
+  const [loadingNotif, setLoadingNotif] = useState(true);
+  const [processingNotif, setProcessingNotif] = useState(false);
+
+  // Notification filters
+  const [statusInput, setStatusInput] = useState("ALL");
+  const [searchInput, setSearchInput] = useState("");
+  const [appliedNotifFilter, setAppliedNotifFilter] = useState({ status: "ALL", q: "" });
+
+  // Page banners
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Confirm dialogs
+  const [resolvingConflict, setResolvingConflict] = useState<UnresolvedConflict | null>(null);
+  const [resolveBusy, setResolveBusy] = useState(false);
+  const [resolveError, setResolveError] = useState<string | null>(null);
+
+  const [retryingNotif, setRetryingNotif] = useState<NotificationRow | null>(null);
+  const [retryBusy, setRetryBusy] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
+
+  const loadSyncStatus = useCallback(async () => {
+    setLoadingSync(true);
+    try {
+      const res = await fetch("/api/admin/sync/status");
+      if (res.status === 401) {
+        router.replace("/admin/login");
+        return;
+      }
+      const json = (await res.json().catch(() => ({}))) as SyncStatusData & { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error ?? "Failed to load sync status.");
+      }
+      setData(json);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load sync status.");
+    } finally {
+      setLoadingSync(false);
+    }
+  }, [router]);
+
+  const loadNotifications = useCallback(async () => {
+    setLoadingNotif(true);
+    try {
+      const params = new URLSearchParams();
+      if (appliedNotifFilter.status && appliedNotifFilter.status !== "ALL") {
+        params.set("status", appliedNotifFilter.status);
+      }
+      if (appliedNotifFilter.q) {
+        params.set("q", appliedNotifFilter.q);
+      }
+      const url = `/api/admin/notifications${params.toString() ? `?${params.toString()}` : ""}`;
+      const res = await fetch(url);
+      if (res.status === 401) {
+        router.replace("/admin/login");
+        return;
+      }
+      const json = (await res.json().catch(() => ({}))) as {
+        notifications?: NotificationRow[];
+        counts?: NotificationCounts;
+        canRetry?: boolean;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(json.error ?? "Failed to load notification outbox.");
+      }
+      setNotifications(json.notifications ?? []);
+      setNotifCounts(
+        json.counts ?? { pending: 0, sending: 0, sent: 0, failedPermanent: 0, total: 0 }
+      );
+      setCanRetryNotif(Boolean(json.canRetry));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load notification outbox.");
+    } finally {
+      setLoadingNotif(false);
+    }
+  }, [appliedNotifFilter, router]);
+
+  useEffect(() => {
+    void loadSyncStatus();
+  }, [loadSyncStatus]);
+
+  useEffect(() => {
+    void loadNotifications();
+  }, [loadNotifications]);
+
+  async function triggerSync() {
+    setSyncing(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/admin/sync/trigger", { method: "POST" });
+      if (res.status === 401) {
+        router.replace("/admin/login");
+        return;
+      }
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        summary?: {
+          pushedEvents?: number;
+          pulledEvents?: number;
+          uploadedBlobs?: number;
+          downloadedBlobs?: number;
+          conflictsDetected?: number;
+        };
+      };
+      if (!res.ok) throw new Error(json.error ?? "Sync trigger failed");
+      const s = json.summary ?? {};
+      setNotice(
+        `Sync complete: pushed ${s.pushedEvents ?? 0} event(s), pulled ${s.pulledEvents ?? 0} event(s), uploaded ${s.uploadedBlobs ?? 0} blob(s), downloaded ${s.downloadedBlobs ?? 0} blob(s), ${s.conflictsDetected ?? 0} conflict(s) detected.`
+      );
+      await Promise.all([loadSyncStatus(), loadNotifications()]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Sync failed");
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  async function confirmResolveConflict() {
+    if (!resolvingConflict) return;
+    setResolveBusy(true);
+    setResolveError(null);
+    try {
+      const res = await fetch(`/api/admin/sync/conflicts/${resolvingConflict.id}/resolve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (res.status === 401) {
+        router.replace("/admin/login");
+        return;
+      }
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error ?? "Failed to mark conflict as reviewed.");
+      }
+      const resolvedEntity = resolvingConflict.entityType;
+      setResolvingConflict(null);
+      setNotice(`Conflict for ${resolvedEntity} marked as reviewed.`);
+      await loadSyncStatus();
+    } catch (err) {
+      setResolveError(err instanceof Error ? err.message : "Failed to mark conflict as reviewed.");
+    } finally {
+      setResolveBusy(false);
+    }
+  }
+
+  async function confirmRetryNotification() {
+    if (!retryingNotif) return;
+    setRetryBusy(true);
+    setRetryError(null);
+    try {
+      const res = await fetch(`/api/admin/notifications/${retryingNotif.id}/retry`, {
+        method: "POST",
+      });
+      if (res.status === 401) {
+        router.replace("/admin/login");
+        return;
+      }
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error ?? "Failed to queue notification retry.");
+      }
+      const recipient = retryingNotif.recipient;
+      setRetryingNotif(null);
+      setNotice(`Notification for ${recipient} re-queued for delivery.`);
+      await loadNotifications();
+    } catch (err) {
+      setRetryError(err instanceof Error ? err.message : "Failed to queue notification retry.");
+    } finally {
+      setRetryBusy(false);
+    }
+  }
+
+  async function processPendingNotifications() {
+    setProcessingNotif(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/admin/notifications", { method: "POST" });
+      if (res.status === 401) {
+        router.replace("/admin/login");
+        return;
+      }
+      const json = (await res.json().catch(() => ({}))) as {
+        sent?: number;
+        failed?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(json.error ?? "Failed to process pending notifications.");
+      }
+      setNotice(
+        `Outbox cycle complete: ${json.sent ?? 0} sent, ${json.failed ?? 0} failed.`
+      );
+      await loadNotifications();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to process pending notifications.");
+    } finally {
+      setProcessingNotif(false);
+    }
+  }
+
+  function applyNotificationFilters(e: React.FormEvent) {
+    e.preventDefault();
+    setAppliedNotifFilter({
+      status: statusInput,
+      q: searchInput.trim(),
+    });
+  }
+
+  function clearNotificationFilters() {
+    setStatusInput("ALL");
+    setSearchInput("");
+    setAppliedNotifFilter({ status: "ALL", q: "" });
+  }
+
+  const monitorSubtitle = loadingSync
+    ? "Loading..."
+    : data
+      ? `Active node: ${data.nodeId} (${data.nodeOrigin})`
+      : "Sync status unavailable";
+
+  return (
+    <div className="space-y-6">
+      {error && (
+        <p
+          role="alert"
+          className="rounded-2xl border border-crimson/25 bg-crimson-wash px-4 py-3 text-xs text-crimson-deep"
+        >
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p
+          role="status"
+          className="rounded-2xl border border-olive/25 bg-olive-wash px-4 py-3 text-xs text-olive"
+        >
+          {notice}
+        </p>
+      )}
+
+      <Card
+        title="Local & Cloud Synchronization Monitor"
+        subtitle={monitorSubtitle}
+        action={
+          data?.nodeOrigin === "local" && data.canTrigger ? (
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={() => void triggerSync()}
+              className="whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
+            >
+              {syncing ? "Syncing..." : "Sync Now"}
+            </button>
+          ) : undefined
+        }
+      >
+        {data && (
+          <div className="space-y-4 text-sm">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-xl border border-chiseled bg-limestone p-4">
+                <div className="text-xs font-medium text-muted-stone">Last Synced (PHT)</div>
+                <div className="tabular-nums mt-1.5 text-sm font-semibold text-ink">
+                  {data.checkpoint?.lastSyncedAt
+                    ? formatPhtDateTime(data.checkpoint.lastSyncedAt)
+                    : "Never"}
+                </div>
+              </div>
+              <div className="rounded-xl border border-chiseled bg-limestone p-4">
+                <div className="text-xs font-medium text-muted-stone">Pending Outbox Records</div>
+                <div className="tabular-nums mt-1.5 font-serif text-2xl font-medium text-ink">
+                  {data.pendingOutboxCount}
+                </div>
+              </div>
+              <div className="rounded-xl border border-chiseled bg-limestone p-4">
+                <div className="text-xs font-medium text-muted-stone">Pending Encrypted Blobs</div>
+                <div className="tabular-nums mt-1.5 font-serif text-2xl font-medium text-ink">
+                  {data.pendingBlobCount}
+                </div>
+              </div>
+              <div className="rounded-xl border border-chiseled bg-limestone p-4">
+                <div className="text-xs font-medium text-muted-stone">Unresolved Conflicts</div>
+                <div className="tabular-nums mt-1.5 font-serif text-2xl font-medium text-ink">
+                  {data.unresolvedConflicts.length}
+                </div>
+              </div>
+            </div>
+
+            {data.checkpoint?.lastError && (
+              <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3.5 text-xs text-crimson-deep">
+                Last Sync Error: {data.checkpoint.lastError}
+              </p>
+            )}
+          </div>
+        )}
+      </Card>
+
+      <Card
+        title="Sync Conflict Review Queue"
+        subtitle="Compare local vs. remote state snapshots before marking a conflict as reviewed."
+      >
+        {loadingSync ? (
+          <div className="rounded-xl border border-dashed border-chiseled bg-limestone p-6 text-center text-sm text-muted-stone">
+            Loading synchronization conflicts...
+          </div>
+        ) : data && data.unresolvedConflicts.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-chiseled bg-limestone p-6 text-center text-sm text-muted-stone">
+            No unresolved synchronization conflicts.
+          </div>
+        ) : (
+          <ul className="space-y-4 text-sm">
+            {data?.unresolvedConflicts.map((c) => {
+              const diffKeys = getDiffKeys(c.localSnapshot, c.remoteSnapshot);
+              return (
+                <li
+                  key={c.id}
+                  className="rounded-2xl border border-chiseled bg-limestone p-4 sm:p-5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="font-mono text-xs font-semibold text-umber">
+                        {c.entityType}
+                      </span>
+                      <span className="font-mono text-xs text-muted-stone">
+                        {shortUuid(c.entityId)}
+                      </span>
+                      <StatusBadge status={c.resolutionRule} />
+                      <span className="tabular-nums text-xs text-muted-stone">
+                        {formatPhtDateTime(c.createdAt)}
+                      </span>
+                    </div>
+                    {data.canResolve && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResolveError(null);
+                          setResolvingConflict(c);
+                        }}
+                        className="whitespace-nowrap rounded-lg bg-umber px-3.5 py-1.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
+                      >
+                        Mark Reviewed
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-xl border border-chiseled bg-travertine p-3">
+                      <div className="mb-2 text-xs font-semibold text-ink-secondary">
+                        Local Snapshot
+                      </div>
+                      {renderSnapshotEntries(
+                        c.localSnapshot,
+                        diffKeys,
+                        "border border-brass/30 bg-brass-wash"
+                      )}
+                    </div>
+                    <div className="rounded-xl border border-chiseled bg-travertine p-3">
+                      <div className="mb-2 text-xs font-semibold text-ink-secondary">
+                        Remote Snapshot
+                      </div>
+                      {renderSnapshotEntries(
+                        c.remoteSnapshot,
+                        diffKeys,
+                        "border border-crimson/25 bg-crimson-wash"
+                      )}
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Card>
+
+      <Card
+        title="Notification Outbox"
+        subtitle="Track transactional parish emails and retry FAILED_PERMANENT deliveries."
+        action={
+          canRetryNotif && notifCounts.pending > 0 ? (
+            <button
+              type="button"
+              disabled={processingNotif}
+              onClick={() => void processPendingNotifications()}
+              className="whitespace-nowrap rounded-xl border border-chiseled bg-paper px-3.5 py-2 text-xs font-semibold text-ink transition-colors hover:bg-travertine disabled:opacity-60"
+            >
+              {processingNotif ? "Processing..." : "Process Pending"}
+            </button>
+          ) : undefined
+        }
+      >
+        <div className="mb-5 grid gap-3 sm:grid-cols-4">
+          <div className="rounded-xl border border-chiseled bg-limestone p-3.5">
+            <div className="text-xs font-medium text-muted-stone">Pending</div>
+            <div className="tabular-nums mt-1 font-serif text-xl text-ink">
+              {notifCounts.pending}
+            </div>
+          </div>
+          <div className="rounded-xl border border-chiseled bg-limestone p-3.5">
+            <div className="text-xs font-medium text-muted-stone">Failed Permanent</div>
+            <div className="tabular-nums mt-1 font-serif text-xl text-crimson-deep">
+              {notifCounts.failedPermanent}
+            </div>
+          </div>
+          <div className="rounded-xl border border-chiseled bg-limestone p-3.5">
+            <div className="text-xs font-medium text-muted-stone">Sent</div>
+            <div className="tabular-nums mt-1 font-serif text-xl text-olive">
+              {notifCounts.sent}
+            </div>
+          </div>
+          <div className="rounded-xl border border-chiseled bg-limestone p-3.5">
+            <div className="text-xs font-medium text-muted-stone">Total Queued</div>
+            <div className="tabular-nums mt-1 font-serif text-xl text-ink">
+              {notifCounts.total}
+            </div>
+          </div>
+        </div>
+
+        <form
+          onSubmit={applyNotificationFilters}
+          className="mb-5 flex flex-wrap items-end gap-3 rounded-2xl border border-chiseled bg-limestone p-4"
+        >
+          <div className="min-w-[170px] flex-1">
+            <label
+              htmlFor="notif-status-filter"
+              className="mb-1 block text-xs font-semibold text-ink-secondary"
+            >
+              Delivery Status
+            </label>
+            <select
+              id="notif-status-filter"
+              value={statusInput}
+              onChange={(e) => setStatusInput(e.target.value)}
+              className="w-full rounded-xl border border-chiseled bg-paper px-3 py-2 text-xs text-ink"
+            >
+              <option value="ALL">All Statuses</option>
+              <option value="FAILED_PERMANENT">Failed Permanent</option>
+              <option value="PENDING">Pending</option>
+              <option value="SENDING">Sending</option>
+              <option value="SENT">Sent</option>
+            </select>
+          </div>
+          <div className="min-w-[200px] flex-[2]">
+            <label
+              htmlFor="notif-search"
+              className="mb-1 block text-xs font-semibold text-ink-secondary"
+            >
+              Search Recipient, Template, or Error
+            </label>
+            <input
+              id="notif-search"
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="e.g. donor@email.com or SMTP"
+              className="w-full rounded-xl border border-chiseled bg-paper px-3 py-2 text-xs text-ink"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              disabled={loadingNotif}
+              className="whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
+            >
+              Filter
+            </button>
+            <button
+              type="button"
+              onClick={clearNotificationFilters}
+              disabled={loadingNotif}
+              className="whitespace-nowrap rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink transition-colors hover:bg-travertine disabled:opacity-60"
+            >
+              Clear
+            </button>
+          </div>
+        </form>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-chiseled text-muted-stone">
+              <tr>
+                <th className="py-3 pr-4 font-semibold">Time (PHT)</th>
+                <th className="py-3 pr-4 font-semibold">Channel</th>
+                <th className="py-3 pr-4 font-semibold">Recipient</th>
+                <th className="py-3 pr-4 font-semibold">Template</th>
+                <th className="py-3 pr-4 font-semibold">Status</th>
+                <th className="py-3 pr-4 font-semibold">Attempts</th>
+                <th className="py-3 pr-4 font-semibold">Last Error</th>
+                <th className="py-3 font-semibold">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-parchment">
+              {loadingNotif ? (
+                <tr>
+                  <td colSpan={8} className="py-8 text-center text-muted-stone">
+                    Loading notification outbox...
+                  </td>
+                </tr>
+              ) : notifications.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-8 text-center text-muted-stone">
+                    No notifications match the current filter.
+                  </td>
+                </tr>
+              ) : (
+                notifications.map((n) => {
+                  const showRetry =
+                    canRetryNotif &&
+                    (n.status === "FAILED_PERMANENT" ||
+                      (n.status === "PENDING" && n.attemptCount > 0));
+                  return (
+                    <tr key={n.id} className="transition-colors hover:bg-limestone">
+                      <td className="tabular-nums whitespace-nowrap py-3 pr-4 text-ink">
+                        {formatPhtDateTime(n.createdAt)}
+                      </td>
+                      <td className="py-3 pr-4 text-muted-stone">{n.channel}</td>
+                      <td className="py-3 pr-4 font-medium text-ink">{n.recipient}</td>
+                      <td className="py-3 pr-4 font-mono text-umber">{n.templateName}</td>
+                      <td className="py-3 pr-4">
+                        <StatusBadge status={n.status} />
+                      </td>
+                      <td className="tabular-nums py-3 pr-4 text-ink-secondary">
+                        {n.attemptCount}
+                      </td>
+                      <td className="max-w-xs break-words py-3 pr-4 text-crimson-deep">
+                        {n.lastError && n.lastError.trim() ? n.lastError : "—"}
+                      </td>
+                      <td className="py-3">
+                        {showRetry ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRetryError(null);
+                              setRetryingNotif(n);
+                            }}
+                            className="whitespace-nowrap rounded-lg bg-umber px-3 py-1.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
+                          >
+                            Retry
+                          </button>
+                        ) : (
+                          <span className="text-muted-stone">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      <ConfirmDialog
+        open={Boolean(resolvingConflict)}
+        title="Mark Sync Conflict as Reviewed"
+        description={
+          resolvingConflict
+            ? `Confirm you reviewed local vs. remote snapshots for ${resolvingConflict.entityType} (${resolvingConflict.entityId}) resolved by ${resolvingConflict.resolutionRule}. This dismisses it from the unresolved queue.`
+            : ""
+        }
+        confirmLabel="Confirm Reviewed"
+        tone="primary"
+        busy={resolveBusy}
+        error={resolveError}
+        onCancel={() => {
+          if (!resolveBusy) {
+            setResolvingConflict(null);
+            setResolveError(null);
+          }
+        }}
+        onConfirm={confirmResolveConflict}
+      />
+
+      <ConfirmDialog
+        open={Boolean(retryingNotif)}
+        title="Retry Notification Delivery"
+        description={
+          retryingNotif
+            ? `Reset ${retryingNotif.templateName} notification to ${retryingNotif.recipient} back to PENDING (0 attempts)?${retryingNotif.lastError ? ` Previous error: ${retryingNotif.lastError}` : ""}`
+            : ""
+        }
+        confirmLabel="Confirm Retry"
+        tone="primary"
+        busy={retryBusy}
+        error={retryError}
+        onCancel={() => {
+          if (!retryBusy) {
+            setRetryingNotif(null);
+            setRetryError(null);
+          }
+        }}
+        onConfirm={confirmRetryNotification}
+      />
+    </div>
+  );
+}

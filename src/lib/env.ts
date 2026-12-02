@@ -1,0 +1,109 @@
+import { z } from "zod";
+
+export const DEV_DEFAULT_FILE_ENCRYPTION_KEY =
+  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+export const DEV_DEFAULT_QR_SIGNING_SECRET = "dev-qr-signing-secret-change-in-production";
+export const DEV_DEFAULT_SYNC_SHARED_SECRET = "dev-sync-shared-secret-change-in-production";
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  NODE_ORIGIN: z.enum(["local", "cloud"]).default("cloud"),
+  NODE_ID: z.string().min(1).default("spbp-cloud-primary"),
+  APP_BASE_URL: z.string().url().default("http://localhost:3000"),
+  PARISH_NAME: z.string().min(1).default("San Pedro Bautista Parish"),
+
+  DATABASE_URL: z.string().min(1).default("postgres://spbp:spbp_dev_password@localhost:5433/spbp_cloud"),
+
+  S3_ENDPOINT: z.string().url().default("http://localhost:9000"),
+  S3_REGION: z.string().default("ap-southeast-1"),
+  S3_BUCKET: z.string().default("spbp-documents"),
+  S3_ACCESS_KEY: z.string().default("spbp_minio"),
+  S3_SECRET_KEY: z.string().default("spbp_minio_password"),
+  S3_FORCE_PATH_STYLE: z.coerce.boolean().default(true),
+
+  FILE_ENCRYPTION_KEY: z
+    .string()
+    .regex(/^[0-9a-fA-F]{64}$/, "FILE_ENCRYPTION_KEY must be a 64-char hex 256-bit key")
+    .default(DEV_DEFAULT_FILE_ENCRYPTION_KEY),
+  QR_SIGNING_SECRET: z.string().min(16).default(DEV_DEFAULT_QR_SIGNING_SECRET),
+  SYNC_SHARED_SECRET: z.string().min(16).default(DEV_DEFAULT_SYNC_SHARED_SECRET),
+  CLOUD_SYNC_BASE_URL: z.string().url().optional(),
+
+  PAYMENT_PROVIDER: z.enum(["paymongo", "xendit"]).default("paymongo"),
+  PAYMONGO_SECRET_KEY: z.string().optional(),
+  PAYMONGO_WEBHOOK_SECRET: z.string().optional(),
+  XENDIT_SECRET_KEY: z.string().optional(),
+  XENDIT_WEBHOOK_TOKEN: z.string().optional(),
+
+  EMAIL_PROVIDER: z.enum(["smtp", "resend"]).default("smtp"),
+  EMAIL_FROM: z.string().default("SPBP Parish Office <no-reply@spbp.local>"),
+  SMTP_HOST: z.string().default("localhost"),
+  SMTP_PORT: z.coerce.number().int().positive().default(1025),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  RESEND_API_KEY: z.string().optional(),
+});
+
+export type AppEnv = z.infer<typeof envSchema>;
+
+export function assertProductionEnvSafe(env: AppEnv): void {
+  if (
+    env.NODE_ENV !== "production" ||
+    process.env.NEXT_PHASE === "phase-production-build" ||
+    process.env.ALLOW_INSECURE_DEV_DEFAULTS === "true"
+  ) {
+    return;
+  }
+
+  const failures: string[] = [];
+
+  if (env.FILE_ENCRYPTION_KEY.toLowerCase() === DEV_DEFAULT_FILE_ENCRYPTION_KEY) {
+    failures.push("FILE_ENCRYPTION_KEY must not use the default development key");
+  }
+  if (
+    env.QR_SIGNING_SECRET === DEV_DEFAULT_QR_SIGNING_SECRET ||
+    env.QR_SIGNING_SECRET.startsWith("replace-with-")
+  ) {
+    failures.push("QR_SIGNING_SECRET must be set to a unique production secret");
+  }
+  if (
+    env.SYNC_SHARED_SECRET === DEV_DEFAULT_SYNC_SHARED_SECRET ||
+    env.SYNC_SHARED_SECRET.startsWith("replace-with-")
+  ) {
+    failures.push("SYNC_SHARED_SECRET must be set to a unique production secret");
+  }
+  if (
+    env.DATABASE_URL.includes("spbp_dev_password") ||
+    env.DATABASE_URL.includes("change_me_pg_password")
+  ) {
+    failures.push("DATABASE_URL must not use default development credentials");
+  }
+  if (
+    env.S3_SECRET_KEY === "spbp_minio_password" ||
+    env.S3_SECRET_KEY === "change_me_minio_secret"
+  ) {
+    failures.push("S3_SECRET_KEY must not use default MinIO development credentials");
+  }
+  if (env.NODE_ORIGIN === "cloud" && !env.APP_BASE_URL.startsWith("https://")) {
+    failures.push("APP_BASE_URL must use https:// when NODE_ORIGIN=cloud in production");
+  }
+
+  if (failures.length > 0) {
+    throw new Error(`Unsafe production configuration: ${failures.join("; ")}`);
+  }
+}
+
+let cachedEnv: AppEnv | null = null;
+
+export function getEnv(): AppEnv {
+  if (!cachedEnv) {
+    const parsed = envSchema.parse(process.env);
+    assertProductionEnvSafe(parsed);
+    cachedEnv = parsed;
+  }
+  return cachedEnv;
+}
+
+export function resetEnvCacheForTest(): void {
+  cachedEnv = null;
+}
