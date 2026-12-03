@@ -237,22 +237,13 @@ export function HeroSanctuary({
             </motion.div>
           )}
 
-          <motion.p
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            className="font-serif text-base italic tracking-[0.01em] text-walnut-arch sm:text-lg"
-          >
-            Old Moriones, Ocampo, Camarines Sur
-          </motion.p>
-
           <TextEffect
             as="h1"
             per="word"
             preset="fade-in-blur"
             delay={0.02}
             speedReveal={1.4}
-            className="mt-3 font-serif text-[clamp(2.35rem,4.05vw,3.65rem)] font-normal leading-[1.04] tracking-[-0.025em] text-walnut-ink"
+            className="font-serif text-[clamp(2.35rem,4.05vw,3.65rem)] font-normal leading-[1.04] tracking-[-0.025em] text-walnut-ink"
           >
             Welcome to San Pedro Bautista Parish
           </TextEffect>
