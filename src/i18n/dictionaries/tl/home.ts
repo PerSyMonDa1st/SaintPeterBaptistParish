@@ -130,7 +130,7 @@ export const tlHome: DeepString<typeof enHome> = {
     facilities: {
       eyebrow: "Simbahan at Bulwagan ng Parokya",
       title: "Mga Kaganapan at Bulwagan",
-      body: "Tingnan ang mga paparating na kaganapan ng parokya at magpareserba ng Main Church, Parish Hall, o Adoration Chapel.",
+      body: "Tingnan ang mga paparating na kaganapan ng parokya at magpareserba ng Punong Simbahan, Bulwagan ng Parokya, o Kapilya ng Adorasyon.",
       cta: "Tingnan ang kalendaryo at magpareserba",
       note: "Sinusuri ng kawani ng opisina",
     },

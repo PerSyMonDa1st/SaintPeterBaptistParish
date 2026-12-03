@@ -15,6 +15,7 @@ import {
 import { Card } from "@/components/ui/card";
 import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
+import { localizeMassScheduleTitle } from "@/i18n/content-overlays";
 import { useLocale } from "@/i18n/context";
 import { formatDayOfWeek, formatMassLanguage, interpolate } from "@/i18n/format";
 import { getCached, setCached } from "@/lib/client-cache";
@@ -239,7 +240,8 @@ export default function PublicMassesPage() {
                                 : s.specialDate}
                             </div>
                             <div className="mt-0.5 text-xs text-muted-stone">
-                              {s.title} ({formatMassLanguage(s.language, locale)})
+                              {localizeMassScheduleTitle(s.title, locale)} (
+                              {formatMassLanguage(s.language, locale)})
                             </div>
                           </div>
                           <span

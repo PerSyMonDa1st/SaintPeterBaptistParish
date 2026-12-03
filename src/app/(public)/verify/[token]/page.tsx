@@ -5,6 +5,7 @@ import { ParishEmblem } from "@/components/layout/parish-emblem";
 import { PublicPageHero } from "@/components/layout/public-page-hero";
 import { InView } from "@/components/motion-primitives";
 import { Card, StatusBadge } from "@/components/ui/card";
+import { localizeFundName } from "@/i18n/content-overlays";
 import { formatStatusLabel } from "@/i18n/format";
 import { getServerI18n } from "@/i18n/server";
 import { lookupVerificationToken } from "@/lib/verify-lookup";
@@ -111,10 +112,12 @@ export default async function VerifyDocumentPage({
                     </div>
                   )}
                   {Object.entries(result.summary).map(([k, v]) => {
-                    const displayValue =
-                      k === "sacramentType" && typeof v === "string"
-                        ? (sacramentLabels[v.toUpperCase()] ?? v)
-                        : String(v);
+                    let displayValue = String(v);
+                    if (k === "sacramentType" && typeof v === "string") {
+                      displayValue = sacramentLabels[v.toUpperCase()] ?? v;
+                    } else if (k === "fundName" && typeof v === "string") {
+                      displayValue = localizeFundName(v, locale);
+                    }
                     return (
                       <div key={k} className="flex items-center justify-between py-4">
                         <dt className="font-medium capitalize text-muted-stone">

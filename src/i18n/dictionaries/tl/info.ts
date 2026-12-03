@@ -34,7 +34,7 @@ export const tlInfo: DeepString<typeof enInfo> = {
       archdiocese: "Arkidiyosesis ng Caceres",
       vicariate: "Bikaryato ni Santa Clara ng Assisi",
       patronLabel: "Patron",
-      patronValue: "San Pedro Bautista (St. Peter Baptist)",
+      patronValue: "San Pedro Bautista",
       feastDayLabel: "Kapistahan",
       feastDayValue: "Pebrero 6",
       establishedLabel: "Petsa ng Pagkakatatag",
@@ -249,7 +249,7 @@ export const tlInfo: DeepString<typeof enInfo> = {
           label: "Mga Bulwagan at Kaganapan",
           title: "Mga Kaganapan at Bulwagan",
           description:
-            "Tingnan ang paparating na kalendaryo ng parokya o magpareserba ng Main Church, Parish Hall, o Adoration Chapel.",
+            "Tingnan ang paparating na kalendaryo ng parokya o magpareserba ng Punong Simbahan, Bulwagan ng Parokya, o Kapilya ng Adorasyon.",
           cta: "Tingnan ang Kaganapan at Pasilidad",
         },
         track: {

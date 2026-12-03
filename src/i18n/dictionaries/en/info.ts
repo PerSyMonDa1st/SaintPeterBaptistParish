@@ -1,22 +1,22 @@
 export const enInfo = {
   about: {
     metadata: {
-      title: "About San Pedro Bautista Parish — Old Moriones, Ocampo",
+      title: "About St. Peter Baptist Parish — Old Moriones, Ocampo",
       description:
-        "Discover the history, patron saint, pastoral leadership, and Catholic community of San Pedro Bautista Parish in Barangay Old Moriones, Ocampo, Camarines Sur.",
+        "Discover the history, patron saint, pastoral leadership, and Catholic community of St. Peter Baptist Parish in Barangay Old Moriones, Ocampo, Camarines Sur.",
     },
     hero: {
       eyebrow: "Our Parish Story",
-      title: "About San Pedro Bautista Parish",
+      title: "About St. Peter Baptist Parish",
       description:
         "Rooted in Franciscan witness at the foot of Mt. Isarog, serving the Catholic faithful of Old Moriones and neighboring barangays in Ocampo, Camarines Sur since 1996.",
-      imageAlt: "Interior nave and sanctuary of San Pedro Bautista Parish in Old Moriones",
+      imageAlt: "Interior nave and sanctuary of St. Peter Baptist Parish in Old Moriones",
     },
     heritage: {
       eyebrow: "Roman Catholic Archdiocese of Caceres",
       title: "A House of Prayer in Old Moriones, Ocampo",
       paragraph1:
-        "Established on August 30, 1996 under the Archdiocese of Caceres, San Pedro Bautista Parish gathers families across Barangay Old Moriones and surrounding communities in Ocampo, Camarines Sur. Situated near the slopes of Mount Isarog within the Vicariate of St. Clare of Assisi, the church welcomes both local households and returning parishioners from across the Philippines and abroad.",
+        "Established on August 30, 1996 under the Archdiocese of Caceres, St. Peter Baptist Parish gathers families across Barangay Old Moriones and surrounding communities in Ocampo, Camarines Sur. Situated near the slopes of Mount Isarog within the Vicariate of St. Clare of Assisi, the church welcomes both local households and returning parishioners from across the Philippines and abroad.",
       paragraph2:
         "From Sunday Eucharistic celebrations, baptisms, and marriages to Saturday Caritas food tables and homebound communion visits, parish life centers on steady pastoral care—supported both at the parish office desk and online without requiring any parishioner account.",
       activeMinistriesTitle: "Active Parish Ministries",
@@ -31,7 +31,7 @@ export const enInfo = {
       archdiocese: "Archdiocese of Caceres",
       vicariate: "Vicariate of St. Clare of Assisi",
       patronLabel: "Patron Saint",
-      patronValue: "San Pedro Bautista (St. Peter Baptist)",
+      patronValue: "St. Peter Baptist (San Pedro Bautista)",
       feastDayLabel: "Feast Day",
       feastDayValue: "February 6",
       establishedLabel: "Date Established",
@@ -44,7 +44,7 @@ export const enInfo = {
     patron: {
       imageAlt: "Sanctuary altar and candles prepared for liturgy",
       eyebrow: "Feast Day · February 6",
-      title: "Our Patron: San Pedro Bautista",
+      title: "Our Patron: St. Peter Baptist",
       paragraph1:
         "Fray Pedro Bautista y Blázquez, OFM (1542–1597) was a Spanish Franciscan missionary who served deeply across Luzon and the Bicol region—preaching, caring for the sick, and helping build Christian communities—before giving his life as one of the Twenty-Six Martyrs of Nagasaki in 1597.",
       paragraph2:
@@ -54,7 +54,7 @@ export const enInfo = {
       eyebrow: "Pastoral Leadership",
       title: "Shepherds of the Parish",
       subtitle:
-        "Priests currently serving San Pedro Bautista Parish, alongside our archival roll of former pastors.",
+        "Priests currently serving St. Peter Baptist Parish, alongside our archival roll of former pastors.",
       viewAllCta: "View Current & Past Assigned Priests",
       emptyPrefix: "Clergy profiles are being updated by the parish office. Visit the ",
       emptyLink: "Assigned Priests directory",
@@ -71,16 +71,16 @@ export const enInfo = {
   },
   priests: {
     metadata: {
-      title: "Assigned Priests — San Pedro Bautista Parish",
+      title: "Assigned Priests — St. Peter Baptist Parish",
       description:
-        "Directory of priests currently assigned and historically assigned to San Pedro Bautista Parish in Old Moriones, Ocampo, Camarines Sur.",
+        "Directory of priests currently assigned and historically assigned to St. Peter Baptist Parish in Old Moriones, Ocampo, Camarines Sur.",
     },
     hero: {
       eyebrow: "Clergy & Pastoral Succession",
       title: "Assigned Priests of the Parish",
       description:
-        "Honoring the priests currently serving San Pedro Bautista Parish and those who have shepherded Old Moriones, Ocampo since our establishment in 1996.",
-      imageAlt: "Evening candlelight inside the chapel of San Pedro Bautista Parish",
+        "Honoring the priests currently serving St. Peter Baptist Parish and those who have shepherded Old Moriones, Ocampo since our establishment in 1996.",
+      imageAlt: "Evening candlelight inside the chapel of St. Peter Baptist Parish",
     },
     presentLabel: "Present",
     current: {
@@ -98,7 +98,7 @@ export const enInfo = {
       eyebrow: "Archival Succession Roll",
       title: "Past Assigned Priests",
       subtitle:
-        "With gratitude for the pastors, parochial vicars, and administrators who previously served San Pedro Bautista Parish since August 30, 1996.",
+        "With gratitude for the pastors, parochial vicars, and administrators who previously served St. Peter Baptist Parish since August 30, 1996.",
       establishedBadge: "Est. 1996",
       emptyTitle: "Historical Clergy Roll Being Compiled",
       emptyBody:
@@ -114,16 +114,16 @@ export const enInfo = {
   },
   ministries: {
     metadata: {
-      title: "Parish Ministries — San Pedro Bautista Parish",
+      title: "Parish Ministries — St. Peter Baptist Parish",
       description:
-        "Meet the choirs, Caritas volunteers, youth groups, and catechists serving San Pedro Bautista Parish in Old Moriones, Ocampo.",
+        "Meet the choirs, Caritas volunteers, youth groups, and catechists serving St. Peter Baptist Parish in Old Moriones, Ocampo.",
     },
     hero: {
       eyebrow: "Fellowship & Service",
       title: "Parish Ministries & Organizations",
       description:
-        "Meet the choirs, Caritas volunteers, youth groups, and catechists serving San Pedro Bautista Parish in Old Moriones, Ocampo each week.",
-      imageAlt: "Sunlit stone cloister arcade of San Pedro Bautista Parish",
+        "Meet the choirs, Caritas volunteers, youth groups, and catechists serving St. Peter Baptist Parish in Old Moriones, Ocampo each week.",
+      imageAlt: "Sunlit stone cloister arcade of St. Peter Baptist Parish",
     },
     tabs: {
       ariaLabel: "Filter ministries by category",
@@ -140,7 +140,7 @@ export const enInfo = {
     registeredMembers: "{count} registered",
     openForVolunteers: "Open for volunteers",
     defaultDescription:
-      "Active parish group serving the community of San Pedro Bautista Parish in Old Moriones, Ocampo.",
+      "Active parish group serving the community of St. Peter Baptist Parish in Old Moriones, Ocampo.",
     volunteerInquire: "Volunteer or inquire",
     howToJoinTitle: "How to join or coordinate",
     howToJoinBody:
@@ -156,7 +156,7 @@ export const enInfo = {
   },
   bulletins: {
     metadata: {
-      title: "Parish Bulletins — San Pedro Bautista Parish",
+      title: "Parish Bulletins — St. Peter Baptist Parish",
       description:
         "Weekly parish bulletins, messages from our priests, sacramental guides, and community updates from Old Moriones, Ocampo.",
     },
@@ -191,20 +191,20 @@ export const enInfo = {
   },
   contact: {
     metadata: {
-      title: "Contact & Visit — San Pedro Bautista Parish",
+      title: "Contact & Visit — St. Peter Baptist Parish",
       description:
-        "Find San Pedro Bautista Parish in Barangay Old Moriones, Ocampo, Camarines Sur, check walk-in office services, or follow up on an online request.",
+        "Find St. Peter Baptist Parish in Barangay Old Moriones, Ocampo, Camarines Sur, check walk-in office services, or follow up on an online request.",
     },
     hero: {
       eyebrow: "Parish Office & Location",
       title: "Contact & Visit the Parish",
       description:
-        "Find San Pedro Bautista Parish in Barangay Old Moriones, Ocampo, Camarines Sur, check walk-in office services, or follow up on an online request.",
-      imageAlt: "Sunlit stone cloister and courtyard of San Pedro Bautista Parish",
+        "Find St. Peter Baptist Parish in Barangay Old Moriones, Ocampo, Camarines Sur, check walk-in office services, or follow up on an online request.",
+      imageAlt: "Sunlit stone cloister and courtyard of St. Peter Baptist Parish",
     },
     locationCard: {
       eyebrow: "Location & Walk-In Desk",
-      title: "San Pedro Bautista Parish",
+      title: "St. Peter Baptist Parish",
       subtitle: "Roman Catholic Archdiocese of Caceres · Vicariate of St. Clare of Assisi",
       addressLabel: "Parish Address",
       addressValue: "Barangay Old Moriones, Ocampo, Camarines Sur, 4419, Philippines",
@@ -228,7 +228,7 @@ export const enInfo = {
       eyebrow: "Interactive Parish Map",
       location: "Old Moriones, Ocampo, Camarines Sur",
       provinceBadge: "Camarines Sur",
-      iframeTitle: "Map of San Pedro Bautista Parish in Old Moriones, Ocampo, Camarines Sur",
+      iframeTitle: "Map of St. Peter Baptist Parish in Old Moriones, Ocampo, Camarines Sur",
     },
     servicesSection: {
       eyebrow: "Online & Walk-In Desk",

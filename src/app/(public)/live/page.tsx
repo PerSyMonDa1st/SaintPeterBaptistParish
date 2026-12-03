@@ -16,6 +16,7 @@ import {
 import { Card, StatusBadge } from "@/components/ui/card";
 import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
+import { localizeBroadcastPlatform } from "@/i18n/content-overlays";
 import { useLocale } from "@/i18n/context";
 import { formatLocalizedDate, formatStatusLabel, interpolate } from "@/i18n/format";
 import { getCached, setCached } from "@/lib/client-cache";
@@ -172,7 +173,7 @@ export default function LiveStreamHubPage() {
             subtitle={
               liveNow
                 ? `${interpolate(t.live.player.streamingPrefix, {
-                    platform: liveNow.platform,
+                    platform: localizeBroadcastPlatform(liveNow.platform),
                   })}${
                     liveNow.celebrantName
                       ? interpolate(t.live.player.celebrantSuffix, {
@@ -339,7 +340,8 @@ export default function LiveStreamHubPage() {
                       <div className="min-w-0">
                         <div className="font-serif text-base font-medium text-ink">{a.title}</div>
                         <div className="mt-0.5 text-xs text-muted-stone">
-                          {a.platform} ({formatLocalizedDate(a.scheduledStartAt, locale, "short")})
+                          {localizeBroadcastPlatform(a.platform)} (
+                          {formatLocalizedDate(a.scheduledStartAt, locale, "short")})
                         </div>
                       </div>
                       <a

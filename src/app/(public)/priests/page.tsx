@@ -6,6 +6,7 @@ import { PublicPageHero } from "@/components/layout/public-page-hero";
 import { InView } from "@/components/motion-primitives";
 import { getDb } from "@/db";
 import { parishPriests, type ClergyRole, type PriestAssignmentStatus } from "@/db/schema/priests";
+import { localizePriestBio, localizePriestTermStart } from "@/i18n/content-overlays";
 import { interpolate } from "@/i18n/format";
 import { getServerI18n } from "@/i18n/server";
 import {
@@ -41,7 +42,7 @@ interface PublicPriestRecord {
 }
 
 export default async function PriestsPage() {
-  const { t } = await getServerI18n();
+  const { locale, t } = await getServerI18n();
   const clergyRoleLabels = t.common.clergyRoles as Record<string, string>;
   let currentPriests: PublicPriestRecord[] = [];
   let pastPriests: PublicPriestRecord[] = [];
@@ -102,12 +103,15 @@ export default async function PriestsPage() {
                     priest.honorific,
                     "PARISH_PRIEST"
                   );
-                  const termLabel = formatPriestTerm(
-                    priest.termStart,
-                    priest.termEnd,
-                    priest.assignmentStatus,
-                    t.priests.presentLabel
-                  );
+                  const termLabel = /^current assignment$/i.test(priest.termStart.trim())
+                    ? localizePriestTermStart(priest.termStart, locale)
+                    : formatPriestTerm(
+                        priest.termStart,
+                        priest.termEnd,
+                        priest.assignmentStatus,
+                        t.priests.presentLabel
+                      );
+                  const localizedBio = localizePriestBio(priest.bio, locale);
 
                   return (
                     <article
@@ -166,8 +170,8 @@ export default async function PriestsPage() {
                           </blockquote>
                         )}
 
-                        {priest.bio && (
-                          <p className="text-sm leading-relaxed text-ink-secondary">{priest.bio}</p>
+                        {localizedBio && (
+                          <p className="text-sm leading-relaxed text-ink-secondary">{localizedBio}</p>
                         )}
                       </div>
                     </article>
@@ -216,12 +220,15 @@ export default async function PriestsPage() {
                     priest.honorific,
                     "PARISH_PRIEST"
                   );
-                  const termLabel = formatPriestTerm(
-                    priest.termStart,
-                    priest.termEnd,
-                    priest.assignmentStatus,
-                    t.priests.presentLabel
-                  );
+                  const termLabel = /^current assignment$/i.test(priest.termStart.trim())
+                    ? localizePriestTermStart(priest.termStart, locale)
+                    : formatPriestTerm(
+                        priest.termStart,
+                        priest.termEnd,
+                        priest.assignmentStatus,
+                        t.priests.presentLabel
+                      );
+                  const localizedBio = localizePriestBio(priest.bio, locale);
 
                   return (
                     <li
@@ -273,8 +280,8 @@ export default async function PriestsPage() {
                           {priest.motto && (
                             <p className="font-serif text-xs italic text-umber">“{priest.motto}”</p>
                           )}
-                          {priest.bio && (
-                            <p className="text-sm leading-relaxed text-muted-stone">{priest.bio}</p>
+                          {localizedBio && (
+                            <p className="text-sm leading-relaxed text-muted-stone">{localizedBio}</p>
                           )}
                         </div>
                       </div>

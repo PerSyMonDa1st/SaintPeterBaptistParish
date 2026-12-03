@@ -10,6 +10,7 @@ import { getDb } from "@/db";
 import { ministries } from "@/db/schema/base-lookup";
 import { massSchedules } from "@/db/schema/masses";
 import { parishPriests, type ClergyRole } from "@/db/schema/priests";
+import { localizePriestBio, localizePriestTermStart } from "@/i18n/content-overlays";
 import { getServerI18n } from "@/i18n/server";
 import {
   formatPriestTerm,
@@ -40,7 +41,7 @@ interface AboutPriestPreview {
 }
 
 export default async function AboutPage() {
-  const { t } = await getServerI18n();
+  const { locale, t } = await getServerI18n();
   const clergyRoleLabels = t.common.clergyRoles as Record<string, string>;
   let currentPriests: AboutPriestPreview[] = [];
   let activeMinistryCount = 0;
@@ -276,6 +277,15 @@ export default async function AboutPage() {
                     priest.honorific,
                     "PARISH_PRIEST"
                   );
+                  const localizedBio = localizePriestBio(priest.bio, locale);
+                  const termLabel = /^current assignment$/i.test(priest.termStart.trim())
+                    ? localizePriestTermStart(priest.termStart, locale)
+                    : formatPriestTerm(
+                        priest.termStart,
+                        priest.termEnd,
+                        "CURRENT",
+                        t.priests.presentLabel
+                      );
                   return (
                     <article
                       key={priest.id}
@@ -302,18 +312,11 @@ export default async function AboutPage() {
                             clergyRole={priest.clergyRole}
                             label={clergyRoleLabels[priest.clergyRole]}
                           />
-                          <span className="text-xs text-muted-stone">
-                            {formatPriestTerm(
-                              priest.termStart,
-                              priest.termEnd,
-                              "CURRENT",
-                              t.priests.presentLabel
-                            )}
-                          </span>
+                          <span className="text-xs text-muted-stone">{termLabel}</span>
                         </div>
                         <h3 className="font-serif text-2xl font-normal text-ink">{displayName}</h3>
-                        {priest.bio && (
-                          <p className="text-sm leading-relaxed text-muted-stone">{priest.bio}</p>
+                        {localizedBio && (
+                          <p className="text-sm leading-relaxed text-muted-stone">{localizedBio}</p>
                         )}
                       </div>
                     </article>

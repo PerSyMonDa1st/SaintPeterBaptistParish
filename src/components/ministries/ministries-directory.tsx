@@ -14,7 +14,8 @@ import {
   MorphingDialogTrigger,
   TransitionPanel,
 } from "@/components/motion-primitives";
-import { useTranslations } from "@/i18n/context";
+import { localizeMinistry } from "@/i18n/content-overlays";
+import { useLocale } from "@/i18n/context";
 import { interpolate } from "@/i18n/format";
 import { cn } from "@/lib/utils";
 
@@ -31,7 +32,7 @@ export function MinistriesDirectory({
 }: {
   ministries: PublicMinistryItem[];
 }) {
-  const t = useTranslations();
+  const { locale, t } = useLocale();
   const [category, setCategory] = useState<string>("ALL");
 
   const categoryTabs = useMemo(
@@ -130,7 +131,9 @@ export function MinistriesDirectory({
                 className="grid gap-6 md:grid-cols-2"
                 itemClassName="flex"
               >
-                {list.map((m) => (
+                {list.map((rawMinistry) => {
+                  const m = localizeMinistry(rawMinistry, locale);
+                  return (
                   <article
                     key={m.id}
                     className="flex w-full flex-col justify-between rounded-2xl border border-chiseled bg-paper p-7 shadow-xs transition-colors hover:border-brass sm:p-8"
@@ -215,7 +218,8 @@ export function MinistriesDirectory({
                       </Link>
                     </div>
                   </article>
-                ))}
+                  );
+                })}
               </AnimatedGroup>
             )}
           </div>

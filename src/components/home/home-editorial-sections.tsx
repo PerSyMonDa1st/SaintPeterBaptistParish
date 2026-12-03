@@ -52,6 +52,11 @@ import {
   formatTime24To12h,
   interpolate,
 } from "@/i18n/format";
+import {
+  localizeBlogPost,
+  localizeMassScheduleTitle,
+  localizeMinistry,
+} from "@/i18n/content-overlays";
 import { cn } from "@/lib/utils";
 
 export interface HomeLiveSession {
@@ -482,7 +487,9 @@ export function MassScheduleSpread({ schedules }: { schedules: HomeMassSchedule[
                                 </span>
                               )}
                             </div>
-                            <p className="text-sm text-muted-stone">{s.title}</p>
+                            <p className="text-sm text-muted-stone">
+                              {localizeMassScheduleTitle(s.title, locale)}
+                            </p>
                           </div>
 
                           <div className="tabular-nums font-serif text-2xl font-normal text-umber transition-transform duration-300 group-hover:translate-x-1 sm:text-3xl">
@@ -570,7 +577,9 @@ export function ParishJournalAndMinistriesSpread({
             className="mt-10 grid gap-8 md:grid-cols-3"
             itemClassName="flex"
           >
-            {posts.map((post) => (
+            {posts.map((rawPost) => {
+              const post = localizeBlogPost(rawPost, locale);
+              return (
               <Link
                 key={post.id}
                 href={`/bulletins/${post.slug}`}
@@ -606,7 +615,8 @@ export function ParishJournalAndMinistriesSpread({
                   <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </div>
               </Link>
-            ))}
+              );
+            })}
           </AnimatedGroup>
         )}
 
@@ -634,7 +644,9 @@ export function ParishJournalAndMinistriesSpread({
               </div>
 
               <div className="divide-y divide-chiseled border-y border-chiseled lg:col-span-7">
-                {ministries.map((m) => (
+                {ministries.map((rawMinistry) => {
+                  const m = localizeMinistry(rawMinistry, locale);
+                  return (
                   <Link
                     key={m.id}
                     href="/ministries"
@@ -654,7 +666,8 @@ export function ParishJournalAndMinistriesSpread({
                       {ministryCategoryLabels[m.category] ?? m.category}
                     </span>
                   </Link>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>

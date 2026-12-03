@@ -130,7 +130,7 @@ export const bclHome: DeepString<typeof enHome> = {
     facilities: {
       eyebrow: "Simbahan asin Bulwagan kan Parokya",
       title: "Mga Okasyon asin Bulwagan",
-      body: "Hilingon an mga madatong na okasyon kan parokya asin magpareserba kan Main Church, Parish Hall, o Adoration Chapel.",
+      body: "Hilingon an mga madatong na okasyon kan parokya asin magpareserba kan Pangenot na Simbahan, Bulwagan kan Parokya, o Kapilya nin Adorasyon.",
       cta: "Hilingon an kalendaryo asin magpareserba",
       note: "Sinusuri kan kawani sa opisina",
     },

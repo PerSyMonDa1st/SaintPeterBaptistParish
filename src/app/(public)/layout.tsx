@@ -5,17 +5,15 @@ import { PublicHeader } from "@/components/layout/public-header";
 import { ScrollProgress } from "@/components/motion-primitives";
 import { LocaleProvider } from "@/i18n/context";
 import { getServerI18n } from "@/i18n/server";
-import { getEnv } from "@/lib/env";
 
 export default async function PublicLayout({ children }: { children: React.ReactNode }) {
-  const parishName = getEnv().PARISH_NAME;
   const { locale, t } = await getServerI18n();
 
   return (
     <LocaleProvider initialLocale={locale}>
       <div className="flex min-h-screen flex-col bg-limestone text-ink">
         <ScrollProgress />
-        <PublicHeader parishName={parishName} />
+        <PublicHeader />
 
         <main className="w-full flex-1">{children}</main>
 
@@ -26,7 +24,7 @@ export default async function PublicLayout({ children }: { children: React.React
                 <div className="flex items-center gap-3 text-walnut-ink">
                   <ParishEmblem className="h-11 w-11 shrink-0" />
                   <span className="font-serif text-2xl font-normal tracking-[-0.02em]">
-                    {parishName}
+                    {t.common.siteName}
                   </span>
                 </div>
                 <p className="max-w-sm text-sm leading-relaxed text-walnut-body/85">
@@ -144,7 +142,7 @@ export default async function PublicLayout({ children }: { children: React.React
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-4 pt-7 text-xs text-walnut-dim">
-              <span>{parishName}</span>
+              <span>{t.common.siteName}</span>
               <span>{t.common.footer.noSignupNote}</span>
             </div>
           </div>

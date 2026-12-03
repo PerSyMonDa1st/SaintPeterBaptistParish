@@ -9,6 +9,7 @@ import {
   AnimatedGroup,
   InView,
 } from "@/components/motion-primitives";
+import { localizeBlogPost } from "@/i18n/content-overlays";
 import { useLocale } from "@/i18n/context";
 import { formatLocalizedDate, interpolate } from "@/i18n/format";
 import { cn } from "@/lib/utils";
@@ -52,8 +53,9 @@ export function BlogIndex({ posts }: { posts: PublicBlogPostItem[] }) {
     return posts.filter((p) => p.category === selectedCategory);
   }, [posts, selectedCategory]);
 
-  const leadPost = filteredPosts[0] ?? null;
-  const gridPosts = filteredPosts.slice(1);
+  const rawLeadPost = filteredPosts[0] ?? null;
+  const leadPost = rawLeadPost ? localizeBlogPost(rawLeadPost, locale) : null;
+  const gridPosts = filteredPosts.slice(1).map((p) => localizeBlogPost(p, locale));
 
   return (
     <div className="space-y-12">

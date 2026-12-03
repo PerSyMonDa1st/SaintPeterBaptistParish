@@ -13,7 +13,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { useTranslations } from "@/i18n/context";
 import { cn } from "@/lib/utils";
 
-export function PublicHeader({ parishName }: { parishName: string }) {
+export function PublicHeader(props?: { parishName?: string }) {
+  void props;
   const pathname = usePathname();
   const { pendingPath } = useNavigationPending();
   const t = useTranslations();
@@ -95,7 +96,7 @@ export function PublicHeader({ parishName }: { parishName: string }) {
               overHero ? "text-walnut-ink" : "text-ink"
             )}
           >
-            {parishName || t.common.siteName}
+            {t.common.siteName}
           </span>
         </Link>
 

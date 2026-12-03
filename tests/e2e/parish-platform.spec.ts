@@ -6,10 +6,10 @@ const LOCAL_URL = process.env.E2E_LOCAL_URL || "http://localhost:3001";
 test.describe("SPBP Parish Platform E2E Scenarios", () => {
   test("Scenario A/D/E: Public giving, live stream hub, tracking & admin RBAC gates", async ({ page }) => {
     await page.goto(CLOUD_URL);
-    await expect(page.getByRole("heading", { name: "Welcome to San Pedro Bautista Parish" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Welcome to St. Peter Baptist Parish" })).toBeVisible();
 
     await page.goto(`${CLOUD_URL}/give`);
-    await expect(page.getByText("Give Online to San Pedro Bautista Parish")).toBeVisible();
+    await expect(page.getByText("Give Online to St. Peter Baptist Parish")).toBeVisible();
 
     await page.goto(`${CLOUD_URL}/live`);
     await expect(page.getByText("Parish Live Stream Hub")).toBeVisible();

@@ -61,6 +61,14 @@ export default function TrackRequestPage() {
     }
   }, [lookup]);
 
+  useEffect(() => {
+    if (result?.trackingCode) {
+      void lookup(result.trackingCode);
+    }
+    // Re-fetch already displayed lookup card when the visitor switches language
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locale]);
+
   return (
     <div>
       <PublicPageHero

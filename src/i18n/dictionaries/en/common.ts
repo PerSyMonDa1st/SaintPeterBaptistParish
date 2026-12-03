@@ -1,10 +1,10 @@
 export const enCommon = {
-  siteName: "San Pedro Bautista Parish",
+  siteName: "St. Peter Baptist Parish",
   metadata: {
-    title: "San Pedro Bautista Parish | Old Moriones, Ocampo, Camarines Sur",
+    title: "St. Peter Baptist Parish | Old Moriones, Ocampo, Camarines Sur",
     description:
-      "Mass schedules, live Mass, intentions, sacraments, ministries, parish news, and online donations for San Pedro Bautista Parish in Old Moriones, Ocampo, Camarines Sur.",
-    ogImageAlt: "Sunlit sanctuary interior of San Pedro Bautista Parish",
+      "Mass schedules, live Mass, intentions, sacraments, ministries, parish news, and online donations for St. Peter Baptist Parish in Old Moriones, Ocampo, Camarines Sur.",
+    ogImageAlt: "Sunlit sanctuary interior of St. Peter Baptist Parish",
   },
   languageSwitcher: {
     label: "Select language",
@@ -30,7 +30,7 @@ export const enCommon = {
   },
   footer: {
     tagline:
-      "Official parish website of San Pedro Bautista Parish in Old Moriones, Ocampo, Camarines Sur.",
+      "Official parish website of St. Peter Baptist Parish in Old Moriones, Ocampo, Camarines Sur.",
     archdiocese: "Archdiocese of Caceres",
     archdioceseLogoAlt: "Archdiocese of Caceres coat of arms",
     locationTime: "Old Moriones, Ocampo, Camarines Sur · Philippine Time (PHT)",
@@ -57,7 +57,7 @@ export const enCommon = {
     noSignupNote: "No account sign-up required for parishioners",
   },
   loadingPage: "Loading page...",
-  defaultHeroImageAlt: "San Pedro Bautista Parish sanctuary interior",
+  defaultHeroImageAlt: "St. Peter Baptist Parish sanctuary interior",
   weekdays: [
     "Sunday",
     "Monday",

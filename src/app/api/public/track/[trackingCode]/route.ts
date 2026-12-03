@@ -6,27 +6,42 @@ import { facilityReservations } from "@/db/schema/facilities-registry";
 import { donations, funds, officialReceipts, pledges } from "@/db/schema/finance";
 import { massIntentions } from "@/db/schema/masses";
 import { sacramentalRequests } from "@/db/schema/sacraments";
+import {
+  LOCALE_COOKIE_NAME,
+  formatStatusLabel,
+  getDictionary,
+  interpolate,
+  localizeFacilityName,
+  localizeFundName,
+  resolveLocale,
+} from "@/i18n";
 import { formatPhp } from "@/lib/finance/centavos";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ trackingCode: string }> }
 ) {
   try {
+    const locale = resolveLocale(req.cookies.get(LOCALE_COOKIE_NAME)?.value);
+    const t = getDictionary(locale);
     const { trackingCode } = await context.params;
     const code = trackingCode.trim().toUpperCase();
     const db = getDb();
 
     const donationRows = await db
-      .select({ donation: donations, fundName: funds.name })
+      .select({ donation: donations, fundName: funds.name, fundCode: funds.code })
       .from(donations)
       .innerJoin(funds, eq(donations.fundId, funds.id))
       .where(eq(donations.trackingCode, code))
       .limit(1);
 
     if (donationRows[0]) {
-      const { donation, fundName } = donationRows[0];
+      const { donation, fundName, fundCode } = donationRows[0];
+      const localizedFundName = localizeFundName(fundName, locale, fundCode);
+      const channelLabels = t.trackApi.channels as Record<string, string>;
+      const channelLabel =
+        channelLabels[donation.channel] ?? donation.channel.replace(/_/g, " ");
       const receiptRows = await db
         .select()
         .from(officialReceipts)
@@ -35,12 +50,17 @@ export async function GET(
       return jsonOk({
         entityType: "DONATION",
         trackingCode: donation.trackingCode,
-        title: `${fundName} Donation (${formatPhp(donation.amountCentavos)})`,
+        title: interpolate(t.trackApi.donationTitle, {
+          fundName: localizedFundName,
+          amount: formatPhp(donation.amountCentavos),
+        }),
         status: donation.status,
         publicStatusNote:
           donation.status === "CONFIRMED"
-            ? `Confirmed via ${donation.channel.replace(/_/g, " ")}.`
-            : `Current status: ${donation.status}`,
+            ? interpolate(t.trackApi.donationConfirmedNote, { channel: channelLabel })
+            : interpolate(t.trackApi.currentStatusNote, {
+                status: formatStatusLabel(donation.status, locale),
+              }),
         submittedAt: donation.createdAt.toISOString(),
         updatedAt: donation.updatedAt.toISOString(),
         receiptPdfUrl: receiptRows[0]
@@ -50,20 +70,29 @@ export async function GET(
     }
 
     const pledgeRows = await db
-      .select({ pledge: pledges, fundName: funds.name })
+      .select({ pledge: pledges, fundName: funds.name, fundCode: funds.code })
       .from(pledges)
       .innerJoin(funds, eq(pledges.fundId, funds.id))
       .where(eq(pledges.trackingCode, code))
       .limit(1);
 
     if (pledgeRows[0]) {
-      const { pledge, fundName } = pledgeRows[0];
+      const { pledge, fundName, fundCode } = pledgeRows[0];
+      const localizedFundName = localizeFundName(fundName, locale, fundCode);
+      const freqLabels = t.give.form.frequencies as Record<string, string>;
+      const freqLabel = freqLabels[pledge.frequency] ?? pledge.frequency;
       return jsonOk({
         entityType: "PLEDGE",
         trackingCode: pledge.trackingCode,
-        title: `${pledge.frequency} Pledge to ${fundName} (${formatPhp(pledge.amountCentavos)})`,
+        title: interpolate(t.trackApi.pledgeTitle, {
+          frequency: freqLabel,
+          fundName: localizedFundName,
+          amount: formatPhp(pledge.amountCentavos),
+        }),
         status: pledge.status,
-        publicStatusNote: `Starts ${pledge.startDate}.`,
+        publicStatusNote: interpolate(t.trackApi.pledgeStartsNote, {
+          startDate: pledge.startDate,
+        }),
         submittedAt: pledge.createdAt.toISOString(),
         updatedAt: pledge.updatedAt.toISOString(),
         receiptPdfUrl: null,
@@ -77,12 +106,23 @@ export async function GET(
       .limit(1);
     if (sacRows[0]) {
       const s = sacRows[0];
+      const sacLabels = t.common.sacraments as Record<string, string>;
+      const sacLabel = sacLabels[s.sacramentType] ?? s.sacramentType;
       return jsonOk({
         entityType: "SACRAMENTAL_REQUEST",
         trackingCode: s.trackingCode,
-        title: `${s.sacramentType} ${s.requestKind === "BOOKING" ? "Booking" : "Certificate Request"}`,
+        title: interpolate(
+          s.requestKind === "BOOKING"
+            ? t.trackApi.sacramentBookingTitle
+            : t.trackApi.sacramentCertificateTitle,
+          { sacrament: sacLabel }
+        ),
         status: s.status,
-        publicStatusNote: s.publicStatusNote ?? `Current status: ${s.status}`,
+        publicStatusNote:
+          s.publicStatusNote ??
+          interpolate(t.trackApi.currentStatusNote, {
+            status: formatStatusLabel(s.status, locale),
+          }),
         submittedAt: s.createdAt.toISOString(),
         updatedAt: s.updatedAt.toISOString(),
         receiptPdfUrl: null,
@@ -123,12 +163,20 @@ export async function GET(
           .limit(1);
         hasReceipt = Boolean(directReceiptRows[0]);
       }
+      const intentionCategories = t.masses.intentionCard.categories as Record<string, string>;
+      const intentionLabel = intentionCategories[m.intentionType] ?? m.intentionType;
       return jsonOk({
         entityType: "MASS_INTENTION",
         trackingCode: m.trackingCode,
-        title: `${m.intentionType} Mass Intention (${m.targetMassDate})`,
+        title: interpolate(t.trackApi.massIntentionTitle, {
+          intentionType: intentionLabel,
+          date: m.targetMassDate,
+        }),
         status: m.status,
-        publicStatusNote: `Scheduled for ${m.targetMassDate} ${m.targetMassTime.slice(0, 5)} PHT.`,
+        publicStatusNote: interpolate(t.trackApi.massIntentionScheduledNote, {
+          date: m.targetMassDate,
+          time: m.targetMassTime.slice(0, 5),
+        }),
         submittedAt: m.createdAt.toISOString(),
         updatedAt: m.updatedAt.toISOString(),
         receiptPdfUrl: hasReceipt
@@ -148,16 +196,20 @@ export async function GET(
       return jsonOk({
         entityType: "FACILITY_RESERVATION",
         trackingCode: r.trackingCode,
-        title: `${facName} Reservation`,
+        title: interpolate(t.trackApi.facilityReservationTitle, {
+          facilityName: localizeFacilityName(facName, locale),
+        }),
         status: r.status,
-        publicStatusNote: `Purpose: ${r.purpose}`,
+        publicStatusNote: interpolate(t.trackApi.facilityPurposeNote, {
+          purpose: r.purpose,
+        }),
         submittedAt: r.createdAt.toISOString(),
         updatedAt: r.updatedAt.toISOString(),
         receiptPdfUrl: null,
       });
     }
 
-    throw new HttpError(404, "No request found for that tracking code");
+    throw new HttpError(404, t.trackApi.notFound);
   } catch (err) {
     return jsonError(err);
   }

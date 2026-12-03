@@ -1,7 +1,7 @@
 export const enServices = {
   give: {
     metadata: {
-      title: "Online Donations & Pledges — San Pedro Bautista Parish",
+      title: "Online Donations & Pledges — St. Peter Baptist Parish",
       description:
         "Support parish ministries, church maintenance, and Caritas outreach via GCash, MariBank InstaPay / QR Ph, or recurring pledges with Official Parish Receipts.",
     },
@@ -10,7 +10,7 @@ export const enServices = {
       title: "Donations & Parish Giving",
       description:
         "Support parish ministries, church maintenance, and Caritas outreach via GCash, MariBank InstaPay / QR Ph, or recurring pledges with Official Parish Receipts.",
-      imageAlt: "Sunlit stone cloister arcade of San Pedro Bautista Parish",
+      imageAlt: "Sunlit stone cloister arcade of St. Peter Baptist Parish",
     },
     sidebar: {
       badge: "Verified Parish Registry",
@@ -53,7 +53,7 @@ export const enServices = {
     ],
     form: {
       eyebrow: "Online Offering Form",
-      title: "Give Online to San Pedro Bautista Parish",
+      title: "Give Online to St. Peter Baptist Parish",
       subtitle:
         "No account required. Send via GCash or scan our MariBank InstaPay / QR Ph code, upload your receipt screenshot, or set up a Recurring Pledge.",
       modeAriaLabel: "Giving mode",
@@ -79,7 +79,7 @@ export const enServices = {
       copyGcash: "Copy GCash Number",
       copied: "Copied",
       maribankQrLabel: "MariBank · InstaPay / QR Ph",
-      maribankQrAlt: "MariBank InstaPay QR code for San Pedro Bautista Parish donations",
+      maribankQrAlt: "MariBank InstaPay QR code for St. Peter Baptist Parish donations",
       saveQr: "Save QR Image",
       maribankHelp:
         "Scan or save QR to transfer from MariBank, GCash, Maya, BDO, BPI, LandBank, or any InstaPay bank app.",
@@ -124,7 +124,7 @@ export const enServices = {
   },
   masses: {
     metadata: {
-      title: "Mass Schedules & Intentions — San Pedro Bautista Parish",
+      title: "Mass Schedules & Intentions — St. Peter Baptist Parish",
       description:
         "Check weekly Mass times in Philippine Time (PHT) and offer thanksgiving, soul, healing, or special Mass intentions online.",
     },
@@ -133,7 +133,7 @@ export const enServices = {
       title: "Mass Schedules & Intentions",
       description:
         "Check weekly Mass times in Philippine Time (PHT) and offer thanksgiving, soul, healing, or special Mass intentions online.",
-      imageAlt: "Altar candles prepared for Mass at San Pedro Bautista Parish",
+      imageAlt: "Altar candles prepared for Mass at St. Peter Baptist Parish",
     },
     scheduleCard: {
       eyebrow: "Select a Mass",
@@ -197,7 +197,7 @@ export const enServices = {
   },
   live: {
     metadata: {
-      title: "Parish Live Stream Hub — San Pedro Bautista Parish",
+      title: "Parish Live Stream Hub — St. Peter Baptist Parish",
       description:
         "Join our live YouTube and Facebook Mass broadcasts, send a prayer intention, or share an offering during Mass.",
     },
@@ -206,7 +206,7 @@ export const enServices = {
       title: "Parish Live Stream Hub",
       description:
         "Join our live YouTube and Facebook Mass broadcasts, send a prayer intention, or share an offering during Mass.",
-      imageAlt: "Lit beeswax altar candles inside San Pedro Bautista Parish",
+      imageAlt: "Lit beeswax altar candles inside St. Peter Baptist Parish",
       viewSchedulesCta: "View Mass Schedules",
       showDonateCta: "Quick Donate During Mass",
       hideDonateCta: "Hide Quick Donate",
@@ -261,7 +261,7 @@ export const enServices = {
   },
   sacraments: {
     metadata: {
-      title: "Sacraments & Certificates — San Pedro Bautista Parish",
+      title: "Sacraments & Certificates — St. Peter Baptist Parish",
       description:
         "Book Baptism, Marriage, Confirmation, Funeral, or Anointing, or request certified church certificates online.",
     },
@@ -270,7 +270,7 @@ export const enServices = {
       title: "Sacramental Bookings & Certificate Requests",
       description:
         "Online requests are reviewed and confirmed by the Parish Office. Uploaded IDs and PSA documents are kept private and secure.",
-      imageAlt: "Sanctuary interior of San Pedro Bautista Parish",
+      imageAlt: "Sanctuary interior of St. Peter Baptist Parish",
     },
     form: {
       eyebrow: "Sacramental Request Form",
@@ -325,7 +325,7 @@ export const enServices = {
   },
   facilities: {
     metadata: {
-      title: "Events & Facility Reservations — San Pedro Bautista Parish",
+      title: "Events & Facility Reservations — St. Peter Baptist Parish",
       description:
         "View upcoming community events and request parish halls, chapels, or meeting spaces with zero double-booking conflicts.",
     },
@@ -334,7 +334,7 @@ export const enServices = {
       title: "Parish Events & Facility Reservations",
       description:
         "View upcoming community events and request parish halls, chapels, or meeting spaces with zero double-booking conflicts.",
-      imageAlt: "Sunlit stone cloister and courtyard of San Pedro Bautista Parish",
+      imageAlt: "Sunlit stone cloister and courtyard of St. Peter Baptist Parish",
     },
     eventsCard: {
       eyebrow: "Calendar",
@@ -383,7 +383,7 @@ export const enServices = {
   },
   track: {
     metadata: {
-      title: "Track Request or Receipt — San Pedro Bautista Parish",
+      title: "Track Request or Receipt — St. Peter Baptist Parish",
       description:
         "Enter the tracking code shown after submission or sent to your email to check approval progress and download Official Receipts.",
     },
@@ -392,7 +392,7 @@ export const enServices = {
       title: "Track Your Parish Request or Donation",
       description:
         "Enter the tracking code shown after submission or sent to your email to check approval progress and download Official Receipts.",
-      imageAlt: "Candlelit side chapel inside San Pedro Bautista Parish",
+      imageAlt: "Candlelit side chapel inside St. Peter Baptist Parish",
     },
     lookupCard: {
       eyebrow: "Public Status Check",
@@ -430,15 +430,15 @@ export const enServices = {
   },
   verify: {
     metadata: {
-      title: "Document QR Verification — San Pedro Bautista Parish",
+      title: "Document QR Verification — St. Peter Baptist Parish",
       description:
-        "Confirm the authenticity and current validity of San Pedro Bautista Parish Official Receipts and Sacramental Certificates.",
+        "Confirm the authenticity and current validity of St. Peter Baptist Parish Official Receipts and Sacramental Certificates.",
     },
     hero: {
       eyebrow: "Document Verification",
       title: "Parish Document QR Verification",
       description:
-        "Confirm the authenticity and current validity of San Pedro Bautista Parish Official Receipts and Sacramental Certificates.",
+        "Confirm the authenticity and current validity of St. Peter Baptist Parish Official Receipts and Sacramental Certificates.",
       imageAlt: "Candlelit sanctuary chapel at dusk",
     },
     card: {
@@ -471,6 +471,27 @@ export const enServices = {
       title: "Official Parish Records",
       body: "Official Receipts and Sacramental Certificates reflect live void or revocation status directly from the parish ledger.",
       trackLink: "Look up a request tracking code",
+    },
+  },
+  trackApi: {
+    notFound: "No request found for that tracking code",
+    donationTitle: "{fundName} Donation ({amount})",
+    donationConfirmedNote: "Confirmed via {channel}.",
+    currentStatusNote: "Current status: {status}",
+    pledgeTitle: "{frequency} Pledge to {fundName} ({amount})",
+    pledgeStartsNote: "Starts {startDate}.",
+    sacramentBookingTitle: "{sacrament} Booking",
+    sacramentCertificateTitle: "{sacrament} Certificate Request",
+    massIntentionTitle: "{intentionType} Mass Intention ({date})",
+    massIntentionScheduledNote: "Scheduled for {date} {time} PHT.",
+    facilityReservationTitle: "{facilityName} Reservation",
+    facilityPurposeNote: "Purpose: {purpose}",
+    channels: {
+      GCASH: "GCash",
+      PAYMAYA: "Maya",
+      CARD: "Card",
+      MANUAL_BANK_TRANSFER: "GCash / Bank Transfer",
+      WALK_IN_CASH: "Walk-in Cash",
     },
   },
 } as const;

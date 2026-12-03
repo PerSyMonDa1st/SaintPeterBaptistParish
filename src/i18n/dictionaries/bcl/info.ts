@@ -34,7 +34,7 @@ export const bclInfo: DeepString<typeof enInfo> = {
       archdiocese: "Arkidiyosesis nin Caceres",
       vicariate: "Bikaryato ni Santa Clara nin Assisi",
       patronLabel: "Patron",
-      patronValue: "San Pedro Bautista (St. Peter Baptist)",
+      patronValue: "San Pedro Bautista",
       feastDayLabel: "Piesta",
       feastDayValue: "Pebrero 6",
       establishedLabel: "Petsa kan Pagkatugdas",
@@ -249,7 +249,7 @@ export const bclInfo: DeepString<typeof enInfo> = {
           label: "Mga Bulwagan asin Okasyon",
           title: "Mga Okasyon asin Bulwagan",
           description:
-            "Hilingon an madatong na kalendaryo kan parokya o magpareserba kan Main Church, Parish Hall, o Adoration Chapel.",
+            "Hilingon an madatong na kalendaryo kan parokya o magpareserba kan Pangenot na Simbahan, Bulwagan kan Parokya, o Kapilya nin Adorasyon.",
           cta: "Hilingon an Okasyon asin Pasilidad",
         },
         track: {

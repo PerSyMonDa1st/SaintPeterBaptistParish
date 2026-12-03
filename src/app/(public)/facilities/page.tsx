@@ -7,6 +7,7 @@ import { AnimatedGroup, InView, Magnetic } from "@/components/motion-primitives"
 import { Card } from "@/components/ui/card";
 import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
+import { localizeFacilityName } from "@/i18n/content-overlays";
 import { useLocale } from "@/i18n/context";
 import { formatLocalizedDateTime, formatLocalizedTime12h, interpolate } from "@/i18n/format";
 import { getCached, setCached } from "@/lib/client-cache";
@@ -187,7 +188,9 @@ export default function PublicFacilitiesPage() {
                   <ul className="mt-4 divide-y divide-chiseled text-sm">
                     {facilities.map((f) => (
                       <li key={f.id} className="flex items-center justify-between gap-3 py-3">
-                        <span className="font-medium text-ink">{f.name}</span>
+                        <span className="font-medium text-ink">
+                          {localizeFacilityName(f.name, locale)}
+                        </span>
                         <span className="tabular-nums text-xs text-muted-stone">
                           {f.capacity
                             ? interpolate(t.facilities.spacesCard.capacityLimit, {
@@ -227,7 +230,7 @@ export default function PublicFacilitiesPage() {
                     ) : (
                       facilities.map((f) => (
                         <option key={f.id} value={f.id}>
-                          {f.name}{" "}
+                          {localizeFacilityName(f.name, locale)}{" "}
                           {f.capacity
                             ? interpolate(t.facilities.formCard.capacityOption, {
                                 capacity: f.capacity,

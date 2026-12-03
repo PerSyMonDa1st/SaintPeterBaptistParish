@@ -20,6 +20,7 @@ import {
 import { Card } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
+import { localizeFund } from "@/i18n/content-overlays";
 import { useLocale } from "@/i18n/context";
 import { formatStatusLabel, interpolate } from "@/i18n/format";
 import { getCached, setCached } from "@/lib/client-cache";
@@ -161,7 +162,8 @@ export function GiveForms() {
 
   const modeIndex = modeOptions.findIndex((opt) => opt.key === mode);
   const numericAmount = Number.isFinite(Number(amountPesos)) && Number(amountPesos) > 0 ? Number(amountPesos) : 0;
-  const selectedFund = funds.find((f) => f.id === fundId);
+  const localizedFunds = funds.map((f) => localizeFund(f, locale));
+  const selectedFund = localizedFunds.find((f) => f.id === fundId);
 
   return (
     <Card
@@ -219,10 +221,10 @@ export function GiveForms() {
               disabled={loadingFunds && funds.length === 0}
               className="w-full rounded-xl border px-4 py-3"
             >
-              {loadingFunds && funds.length === 0 ? (
+              {loadingFunds && localizedFunds.length === 0 ? (
                 <option value="">{t.give.form.loadingFunds}</option>
               ) : (
-                funds.map((f) => (
+                localizedFunds.map((f) => (
                   <option key={f.id} value={f.id}>
                     {f.name} ({f.code})
                   </option>

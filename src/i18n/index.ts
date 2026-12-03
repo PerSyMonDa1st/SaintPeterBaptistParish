@@ -15,5 +15,6 @@ export function getDictionary(locale: Locale): Dictionary {
 }
 
 export * from "./config";
+export * from "./content-overlays";
 export * from "./format";
 export type { DeepString, Dictionary } from "./types";

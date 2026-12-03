@@ -56,12 +56,12 @@ export const tlServices: DeepString<typeof enServices> = {
     ],
     form: {
       eyebrow: "Pormularyo ng Online na Handog",
-      title: "Give Online to San Pedro Bautista Parish",
+      title: "Magbigay Online sa Parokya ni San Pedro Bautista",
       subtitle:
         "Walang kailangang account. Magpadala gamit ang GCash o i-scan ang aming MariBank InstaPay / QR Ph code, i-upload ang screenshot ng resibo, o magtakda ng Paulit-ulit na Pangako.",
       modeAriaLabel: "Paraan ng pagbibigay",
       modes: {
-        BANK: "GCash / QR Ph / Bank Transfer",
+        BANK: "GCash / QR Ph / Paglipat sa Bangko",
         PLEDGE: "Paulit-ulit na Pangako",
       },
       fundLabel: "Pondo ng Parokya",
@@ -87,7 +87,7 @@ export const tlServices: DeepString<typeof enServices> = {
       maribankHelp:
         "I-scan o i-save ang QR upang maglipat mula sa MariBank, GCash, Maya, BDO, BPI, LandBank, o alinmang InstaPay bank app.",
       bankRefLabel: "Reference No. ng Paglilipat / GCash",
-      bankRefPlaceholder: "GCash / InstaPay Ref No.",
+      bankRefPlaceholder: "Ref. No. ng GCash / InstaPay",
       proofLabel: "Patunay ng Pagbabayad (JPG/PNG/WebP/PDF, hanggang {maxMb}MB)",
       frequencyLabel: "Dalas",
       frequencies: {
@@ -182,7 +182,7 @@ export const tlServices: DeepString<typeof enServices> = {
       stipendBetween2: " code sa pahina ng ",
       stipendLink: "Mga Online na Donasyon",
       stipendAfterLink: " (piliin ang ",
-      stipendFundName: "Mass Stipends & Offerings",
+      stipendFundName: "Mga Stipend at Handog sa Misa",
       stipendEnd: "), o bayaran sa opisina ng parokya.",
       submittedPrefix: "Naipasa. Tracking Code:",
       sendStipendCta: "Magpadala ng Stipend sa GCash / QR Ph",
@@ -474,6 +474,27 @@ export const tlServices: DeepString<typeof enServices> = {
       title: "Mga Opisyal na Talaan ng Parokya",
       body: "Ang mga Opisyal na Resibo at Sertipikong Sakramental ay direktang nagpapakita ng kasalukuyang estado mula sa talaan ng parokya.",
       trackLink: "Maghanap gamit ang tracking code",
+    },
+  },
+  trackApi: {
+    notFound: "Walang nahanap na kahilingan para sa tracking code na iyon",
+    donationTitle: "Donasyon sa {fundName} ({amount})",
+    donationConfirmedNote: "Nakumpirma sa pamamagitan ng {channel}.",
+    currentStatusNote: "Kasalukuyang estado: {status}",
+    pledgeTitle: "{frequency} Pangako sa {fundName} ({amount})",
+    pledgeStartsNote: "Magsisimula sa {startDate}.",
+    sacramentBookingTitle: "Pagpapareserba ng {sacrament}",
+    sacramentCertificateTitle: "Hiling na Sertipiko ng {sacrament}",
+    massIntentionTitle: "Intensyon sa Misa — {intentionType} ({date})",
+    massIntentionScheduledNote: "Nakatakda para sa {date} {time} PHT.",
+    facilityReservationTitle: "Pagpapareserba ng {facilityName}",
+    facilityPurposeNote: "Layunin: {purpose}",
+    channels: {
+      GCASH: "GCash",
+      PAYMAYA: "Maya",
+      CARD: "Card",
+      MANUAL_BANK_TRANSFER: "GCash / Paglipat sa Bangko",
+      WALK_IN_CASH: "Walk-in na Salapi",
     },
   },
 };

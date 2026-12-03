@@ -6,6 +6,7 @@ import { notFound } from "next/navigation";
 import { InView } from "@/components/motion-primitives";
 import { getDb } from "@/db";
 import { blogPosts } from "@/db/schema/blogs";
+import { localizeBlogPost } from "@/i18n/content-overlays";
 import { formatLocalizedDate, interpolate } from "@/i18n/format";
 import { getServerI18n } from "@/i18n/server";
 
@@ -27,15 +28,18 @@ export default async function BulletinDetailPage({
     .where(and(eq(blogPosts.slug, slug), eq(blogPosts.status, "PUBLISHED")))
     .limit(1);
 
-  const post = rows[0];
-  if (!post) notFound();
+  const rawPost = rows[0];
+  if (!rawPost) notFound();
+  const post = localizeBlogPost(rawPost, locale);
 
-  const related = await db
+  const rawRelated = await db
     .select()
     .from(blogPosts)
     .where(and(eq(blogPosts.status, "PUBLISHED"), ne(blogPosts.id, post.id)))
     .orderBy(desc(blogPosts.publishedAt), desc(blogPosts.createdAt))
     .limit(2);
+
+  const related = rawRelated.map((item) => localizeBlogPost(item, locale));
 
   const publishedDate = formatLocalizedDate(post.publishedAt ?? post.createdAt, locale, "long");
 

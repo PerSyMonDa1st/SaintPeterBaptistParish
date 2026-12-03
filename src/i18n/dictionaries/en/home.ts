@@ -1,10 +1,10 @@
 export const enHome = {
   hero: {
-    imageAlt: "Sunlit stone arches and dark timber pews inside San Pedro Bautista Parish",
+    imageAlt: "Sunlit stone arches and dark timber pews inside St. Peter Baptist Parish",
     liveNowBadge: "Live Now",
     watchLiveLink: "Watch Live",
     eyebrow: "Archdiocese of Caceres",
-    title: "Welcome to San Pedro Bautista Parish",
+    title: "Welcome to St. Peter Baptist Parish",
     subtitle: "Join Mass live, request intentions, or schedule sacraments online.",
     massScheduleCta: "Mass Schedule",
     watchLiveCta: "Watch Live Mass",
@@ -175,7 +175,7 @@ export const enHome = {
   },
   closingBand: {
     imageAlt: "Rows of flickering votive candles inside the historic stone side chapel at dusk",
-    eyebrow: "San Pedro Bautista Parish, Old Moriones, Ocampo",
+    eyebrow: "St. Peter Baptist Parish, Old Moriones, Ocampo",
     title: "Pray with our parish, wherever you are",
     body: "Watch Mass live online, offer a prayer intention for the next celebration, or support our parish ministries.",
     watchLiveCta: "Watch Live Mass",
