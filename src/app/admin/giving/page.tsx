@@ -2,8 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useAdminSession } from "@/components/admin/admin-session-context";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
+import { useToast } from "@/components/ui/toast";
+import { getCached, setCached } from "@/lib/client-cache";
 import { toPhtDateString } from "@/lib/time";
 
 type StaffRole =
@@ -75,23 +79,41 @@ type ConfirmState =
   | { kind: "RESUME_PLEDGE"; pledge: PledgeRow }
   | { kind: "DELETE_PLEDGE"; pledge: PledgeRow };
 
+interface GivingCacheData {
+  funds: Fund[];
+  donations: DonationRow[];
+  pledges: PledgeRow[];
+}
+
+const GIVING_CACHE_KEY = "admin:giving";
+
 export default function AdminGivingPage() {
   const router = useRouter();
+  const toast = useToast();
+  const sessionUser = useAdminSession();
   const editFundTitleId = useId();
   const rejectTitleId = useId();
   const voidTitleId = useId();
   const editPledgeTitleId = useId();
   const proofInputRef = useRef<HTMLInputElement | null>(null);
+  const initialCached = getCached<GivingCacheData>(GIVING_CACHE_KEY);
 
-  const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
-  const [funds, setFunds] = useState<Fund[]>([]);
-  const [donations, setDonations] = useState<DonationRow[]>([]);
-  const [pledges, setPledges] = useState<PledgeRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const currentUser: CurrentUser | null = sessionUser
+    ? { id: sessionUser.id, role: sessionUser.role }
+    : null;
+  const [funds, setFunds] = useState<Fund[]>(() => initialCached?.funds ?? []);
+  const [donations, setDonations] = useState<DonationRow[]>(
+    () => initialCached?.donations ?? []
+  );
+  const [pledges, setPledges] = useState<PledgeRow[]>(() => initialCached?.pledges ?? []);
+  const [loading, setLoading] = useState(!initialCached);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Walk-in Cash Donation form state
-  const [fundId, setFundId] = useState("");
+  const [fundId, setFundId] = useState(
+    () => initialCached?.funds.find((f) => f.isActive)?.id ?? ""
+  );
   const [donorName, setDonorName] = useState("");
   const [donorEmail, setDonorEmail] = useState("");
   const [amountPesos, setAmountPesos] = useState("");
@@ -132,7 +154,9 @@ export default function AdminGivingPage() {
   const [voidError, setVoidError] = useState<string | null>(null);
 
   // Pledge create form state
-  const [pledgeFundId, setPledgeFundId] = useState("");
+  const [pledgeFundId, setPledgeFundId] = useState(
+    () => initialCached?.funds.find((f) => f.isActive)?.id ?? ""
+  );
   const [pledgeDonorName, setPledgeDonorName] = useState("");
   const [pledgeDonorEmail, setPledgeDonorEmail] = useState("");
   const [pledgeAmountPesos, setPledgeAmountPesos] = useState("");
@@ -164,22 +188,21 @@ export default function AdminGivingPage() {
 
   const loadData = useCallback(async () => {
     setLoadError(null);
+    if (getCached<GivingCacheData>(GIVING_CACHE_KEY)) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     try {
-      const [meRes, fRes, dRes, pRes] = await Promise.all([
-        fetch("/api/admin/auth/me"),
+      const [fRes, dRes, pRes] = await Promise.all([
         fetch("/api/admin/funds"),
         fetch("/api/admin/donations"),
         fetch("/api/admin/pledges"),
       ]);
 
-      if ([meRes, fRes, dRes, pRes].some((r) => r.status === 401)) {
+      if ([fRes, dRes, pRes].some((r) => r.status === 401)) {
         router.replace("/admin/login");
         return;
-      }
-
-      if (meRes.ok) {
-        const meJson = (await meRes.json()) as { user?: CurrentUser };
-        setCurrentUser(meJson.user ?? null);
       }
 
       if (!fRes.ok || !dRes.ok) {
@@ -202,16 +225,26 @@ export default function AdminGivingPage() {
       );
 
       const dJson = (await dRes.json()) as { donations: DonationRow[] };
-      setDonations(dJson.donations ?? []);
+      const nextDonations = dJson.donations ?? [];
+      setDonations(nextDonations);
 
+      let nextPledges = getCached<GivingCacheData>(GIVING_CACHE_KEY)?.pledges ?? [];
       if (pRes.ok) {
         const pJson = (await pRes.json()) as { pledges: PledgeRow[] };
-        setPledges(pJson.pledges ?? []);
+        nextPledges = pJson.pledges ?? [];
+        setPledges(nextPledges);
       }
+
+      setCached(GIVING_CACHE_KEY, {
+        funds: nextFunds,
+        donations: nextDonations,
+        pledges: nextPledges,
+      });
     } catch {
       setLoadError("Network error while loading giving & funds data.");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [router]);
 
@@ -293,12 +326,17 @@ export default function AdminGivingPage() {
         error?: string;
       };
       if (!res.ok) {
-        setWalkInError(data.error ?? "Failed to record walk-in donation.");
+        const msg = data.error ?? "Failed to record walk-in donation.";
+        setWalkInError(msg);
+        toast.error(msg);
         return;
       }
 
       setOrNumber(data.officialReceipt?.orNumber ?? null);
       setReceiptUrl(data.receiptPdfUrl ?? null);
+      toast.success(
+        `Walk-in donation recorded${data.officialReceipt?.orNumber ? ` (${data.officialReceipt.orNumber})` : ""}.`
+      );
       setDonorName("");
       setDonorEmail("");
       setAmountPesos("");
@@ -307,7 +345,9 @@ export default function AdminGivingPage() {
       if (proofInputRef.current) proofInputRef.current.value = "";
       await loadData();
     } catch {
-      setWalkInError("Network error while recording walk-in donation.");
+      const msg = "Network error while recording walk-in donation.";
+      setWalkInError(msg);
+      toast.error(msg);
     } finally {
       setWalkInSubmitting(false);
     }
@@ -338,7 +378,9 @@ export default function AdminGivingPage() {
 
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setFundError(data.error ?? "Failed to create parish fund.");
+        const msg = data.error ?? "Failed to create parish fund.";
+        setFundError(msg);
+        toast.error(msg);
         return;
       }
 
@@ -346,9 +388,12 @@ export default function AdminGivingPage() {
       setNewFundName("");
       setNewFundDesc("");
       setFundSuccess("Parish fund created.");
+      toast.success("Parish fund created.");
       await loadData();
     } catch {
-      setFundError("Network error while creating parish fund.");
+      const msg = "Network error while creating parish fund.";
+      setFundError(msg);
+      toast.error(msg);
     } finally {
       setFundSubmitting(false);
     }
@@ -386,14 +431,19 @@ export default function AdminGivingPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setEditFundError(data.error ?? "Failed to update fund.");
+        const msg = data.error ?? "Failed to update fund.";
+        setEditFundError(msg);
+        toast.error(msg);
         return;
       }
       setEditingFund(null);
       setFundSuccess("Parish fund updated.");
+      toast.success("Parish fund updated.");
       await loadData();
     } catch {
-      setEditFundError("Network error while updating fund.");
+      const msg = "Network error while updating fund.";
+      setEditFundError(msg);
+      toast.error(msg);
     } finally {
       setEditFundSubmitting(false);
     }
@@ -420,16 +470,22 @@ export default function AdminGivingPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setRejectError(data.error ?? "Failed to reject bank transfer.");
+        const msg = data.error ?? "Failed to reject bank transfer.";
+        setRejectError(msg);
+        toast.error(msg);
         return;
       }
       const code = rejectingDonation.trackingCode;
       setRejectingDonation(null);
       setRejectReason("");
-      setQueueMessage(`Rejected bank transfer ${code}.`);
+      const msg = `Rejected bank transfer ${code}.`;
+      setQueueMessage(msg);
+      toast.success(msg);
       await loadData();
     } catch {
-      setRejectError("Network error while rejecting bank transfer.");
+      const msg = "Network error while rejecting bank transfer.";
+      setRejectError(msg);
+      toast.error(msg);
     } finally {
       setRejectSubmitting(false);
     }
@@ -456,16 +512,22 @@ export default function AdminGivingPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setVoidError(data.error ?? "Failed to void Official Receipt.");
+        const msg = data.error ?? "Failed to void Official Receipt.";
+        setVoidError(msg);
+        toast.error(msg);
         return;
       }
       const orNum = voidingDonation.orNumber ?? voidingDonation.trackingCode;
       setVoidingDonation(null);
       setVoidReason("");
-      setQueueMessage(`Voided Official Receipt ${orNum}.`);
+      const msg = `Voided Official Receipt ${orNum}.`;
+      setQueueMessage(msg);
+      toast.success(msg);
       await loadData();
     } catch {
-      setVoidError("Network error while voiding Official Receipt.");
+      const msg = "Network error while voiding Official Receipt.";
+      setVoidError(msg);
+      toast.error(msg);
     } finally {
       setVoidSubmitting(false);
     }
@@ -503,16 +565,21 @@ export default function AdminGivingPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setPledgeError(data.error ?? "Failed to create pledge.");
+        const msg = data.error ?? "Failed to create pledge.";
+        setPledgeError(msg);
+        toast.error(msg);
         return;
       }
       setPledgeDonorName("");
       setPledgeDonorEmail("");
       setPledgeAmountPesos("");
       setPledgeSuccess("Recurring pledge created.");
+      toast.success("Recurring pledge created.");
       await loadData();
     } catch {
-      setPledgeError("Network error while creating pledge.");
+      const msg = "Network error while creating pledge.";
+      setPledgeError(msg);
+      toast.error(msg);
     } finally {
       setPledgeSubmitting(false);
     }
@@ -562,14 +629,19 @@ export default function AdminGivingPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setEditPledgeError(data.error ?? "Failed to update pledge.");
+        const msg = data.error ?? "Failed to update pledge.";
+        setEditPledgeError(msg);
+        toast.error(msg);
         return;
       }
       setEditingPledge(null);
       setPledgeSuccess("Recurring pledge updated.");
+      toast.success("Recurring pledge updated.");
       await loadData();
     } catch {
-      setEditPledgeError("Network error while updating pledge.");
+      const msg = "Network error while updating pledge.";
+      setEditPledgeError(msg);
+      toast.error(msg);
     } finally {
       setEditPledgeSubmitting(false);
     }
@@ -643,7 +715,9 @@ export default function AdminGivingPage() {
 
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setConfirmError(data.error ?? "Action failed.");
+        const msg = data.error ?? "Action failed.";
+        setConfirmError(msg);
+        toast.error(msg);
         return;
       }
 
@@ -658,11 +732,14 @@ export default function AdminGivingPage() {
       } else {
         setPledgeSuccess(doneMsg);
       }
+      toast.success(doneMsg);
 
       setConfirmState(null);
       await loadData();
     } catch {
-      setConfirmError("Network error while executing action.");
+      const msg = "Network error while executing action.";
+      setConfirmError(msg);
+      toast.error(msg);
     } finally {
       setConfirmBusy(false);
     }
@@ -865,9 +942,16 @@ export default function AdminGivingPage() {
               <button
                 type="submit"
                 disabled={walkInSubmitting || activeFunds.length === 0}
-                className="whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
+                className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
               >
-                {walkInSubmitting ? "Recording..." : "Record & Issue OR"}
+                {walkInSubmitting ? (
+                  <>
+                    <Spinner className="h-4 w-4" />
+                    <span>Recording...</span>
+                  </>
+                ) : (
+                  "Record & Issue OR"
+                )}
               </button>
             </form>
           ) : (
@@ -877,7 +961,11 @@ export default function AdminGivingPage() {
           )}
         </Card>
 
-        <Card title="Parish Funds" subtitle="Configure active fund designations.">
+        <Card
+          title="Parish Funds"
+          subtitle="Configure active fund designations."
+          action={<InlineRefreshBadge visible={refreshing} />}
+        >
           {canManageFunds && (
             <form onSubmit={createFund} className="mb-4 space-y-3 text-sm">
               <div className="flex flex-wrap gap-2">
@@ -929,9 +1017,16 @@ export default function AdminGivingPage() {
                 <button
                   type="submit"
                   disabled={fundSubmitting}
-                  className="whitespace-nowrap rounded-xl bg-umber px-4 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
+                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-umber px-4 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
                 >
-                  {fundSubmitting ? "Adding..." : "Add Fund"}
+                  {fundSubmitting ? (
+                    <>
+                      <Spinner className="h-3.5 w-3.5" />
+                      <span>Adding...</span>
+                    </>
+                  ) : (
+                    "Add Fund"
+                  )}
                 </button>
               </div>
               {fundError && (
@@ -948,7 +1043,7 @@ export default function AdminGivingPage() {
           )}
 
           {loading ? (
-            <p className="py-4 text-center text-xs text-muted-stone">Loading parish funds...</p>
+            <SectionLoader label="Loading parish funds..." rows={3} />
           ) : (
             <ul className="divide-y divide-parchment text-sm">
               {funds.length === 0 ? (
@@ -1022,13 +1117,19 @@ export default function AdminGivingPage() {
         </Card>
       </div>
 
-      <Card title="Recent Donations & Bank Proof Verification Queue">
+      <Card
+        title="Recent Donations & Bank Proof Verification Queue"
+        action={<InlineRefreshBadge visible={refreshing} />}
+      >
         {queueMessage && (
           <p role="status" className="mb-4 rounded-xl border border-olive/25 bg-olive-wash px-3.5 py-2 text-xs font-medium text-olive">
             {queueMessage}
           </p>
         )}
-        <div className="overflow-x-auto">
+        {loading ? (
+          <SectionLoader label="Loading donations queue..." rows={4} />
+        ) : (
+          <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-chiseled text-muted-stone">
               <tr>
@@ -1141,13 +1242,15 @@ export default function AdminGivingPage() {
               )}
             </tbody>
           </table>
-        </div>
+          </div>
+        )}
       </Card>
 
       <Card
         eyebrow="Sustaining Stewardship"
         title="Recurring Pledges"
         subtitle="Record parishioner pledge commitments, adjust schedules, or pause/cancel pledges."
+        action={<InlineRefreshBadge visible={refreshing} />}
       >
         {canWalkIn && (
           <form onSubmit={createPledge} className="mb-6 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-6">
@@ -1232,9 +1335,16 @@ export default function AdminGivingPage() {
               <button
                 type="submit"
                 disabled={pledgeSubmitting || activeFunds.length === 0}
-                className="w-full whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
+                className="inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
               >
-                {pledgeSubmitting ? "Saving..." : "Create Pledge"}
+                {pledgeSubmitting ? (
+                  <>
+                    <Spinner className="h-3.5 w-3.5" />
+                    <span>Saving...</span>
+                  </>
+                ) : (
+                  "Create Pledge"
+                )}
               </button>
             </div>
           </form>
@@ -1251,7 +1361,10 @@ export default function AdminGivingPage() {
           </p>
         )}
 
-        <div className="overflow-x-auto">
+        {loading ? (
+          <SectionLoader label="Loading recurring pledges..." rows={3} />
+        ) : (
+          <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-chiseled text-muted-stone">
               <tr>
@@ -1338,7 +1451,8 @@ export default function AdminGivingPage() {
               )}
             </tbody>
           </table>
-        </div>
+          </div>
+        )}
       </Card>
 
       {editingFund && (
@@ -1428,9 +1542,16 @@ export default function AdminGivingPage() {
                 <button
                   type="submit"
                   disabled={editFundSubmitting}
-                  className="whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover"
+                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover"
                 >
-                  {editFundSubmitting ? "Saving..." : "Save Fund"}
+                  {editFundSubmitting ? (
+                    <>
+                      <Spinner className="h-3.5 w-3.5" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    "Save Fund"
+                  )}
                 </button>
               </div>
             </form>
@@ -1492,9 +1613,16 @@ export default function AdminGivingPage() {
                 <button
                   type="submit"
                   disabled={rejectSubmitting}
-                  className="whitespace-nowrap rounded-xl bg-crimson px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-crimson-deep"
+                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-crimson px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-crimson-deep"
                 >
-                  {rejectSubmitting ? "Rejecting..." : "Confirm Rejection"}
+                  {rejectSubmitting ? (
+                    <>
+                      <Spinner className="h-3.5 w-3.5" />
+                      <span>Rejecting...</span>
+                    </>
+                  ) : (
+                    "Confirm Rejection"
+                  )}
                 </button>
               </div>
             </form>
@@ -1557,9 +1685,16 @@ export default function AdminGivingPage() {
                 <button
                   type="submit"
                   disabled={voidSubmitting}
-                  className="whitespace-nowrap rounded-xl bg-crimson px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-crimson-deep"
+                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-crimson px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-crimson-deep"
                 >
-                  {voidSubmitting ? "Voiding..." : "Confirm Void"}
+                  {voidSubmitting ? (
+                    <>
+                      <Spinner className="h-3.5 w-3.5" />
+                      <span>Voiding...</span>
+                    </>
+                  ) : (
+                    "Confirm Void"
+                  )}
                 </button>
               </div>
             </form>
@@ -1711,9 +1846,16 @@ export default function AdminGivingPage() {
                 <button
                   type="submit"
                   disabled={editPledgeSubmitting}
-                  className="whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover"
+                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover"
                 >
-                  {editPledgeSubmitting ? "Saving..." : "Save Pledge"}
+                  {editPledgeSubmitting ? (
+                    <>
+                      <Spinner className="h-3.5 w-3.5" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    "Save Pledge"
+                  )}
                 </button>
               </div>
             </form>

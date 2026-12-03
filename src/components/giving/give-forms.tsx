@@ -18,6 +18,9 @@ import {
   TransitionPanel,
 } from "@/components/motion-primitives";
 import { Card } from "@/components/ui/card";
+import { Spinner } from "@/components/ui/spinner";
+import { useToast } from "@/components/ui/toast";
+import { getCached, setCached } from "@/lib/client-cache";
 import { DIRECT_GIVING_CHANNELS } from "@/lib/giving-channels";
 import { cn } from "@/lib/utils";
 
@@ -36,10 +39,16 @@ const MODE_OPTIONS = [
   { key: "PLEDGE", label: "Recurring Pledge" },
 ] as const;
 
+const FUNDS_CACHE_KEY = "public:funds";
+
 export function GiveForms() {
-  const [funds, setFunds] = useState<FundOption[]>([]);
+  const toast = useToast();
+  const initialFunds = getCached<FundOption[]>(FUNDS_CACHE_KEY);
+
+  const [funds, setFunds] = useState<FundOption[]>(() => initialFunds ?? []);
+  const [loadingFunds, setLoadingFunds] = useState(initialFunds === undefined);
   const [mode, setMode] = useState<"BANK" | "PLEDGE">("BANK");
-  const [fundId, setFundId] = useState("");
+  const [fundId, setFundId] = useState(() => initialFunds?.[0]?.id ?? "");
   const [donorName, setDonorName] = useState("");
   const [donorEmail, setDonorEmail] = useState("");
   const [donorPhone, setDonorPhone] = useState("");
@@ -61,9 +70,13 @@ export function GiveForms() {
       .then((d: { funds?: FundOption[] }) => {
         const list = d.funds ?? [];
         setFunds(list);
-        if (list[0]) setFundId(list[0].id);
+        setCached<FundOption[]>(FUNDS_CACHE_KEY, list);
+        if (list[0]) setFundId((prev) => prev || list[0].id);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        setLoadingFunds(false);
+      });
   }, []);
 
   async function copyGcashNumber() {
@@ -110,6 +123,7 @@ export function GiveForms() {
         const data = (await res.json()) as { trackingCode?: string; status?: string; error?: string };
         if (!res.ok) throw new Error(data.error ?? "Submission failed");
         setResult({ trackingCode: data.trackingCode!, status: data.status! });
+        toast.success(`Donation proof submitted. Tracking code: ${data.trackingCode}`);
       } else {
         const res = await fetch("/api/public/pledges", {
           method: "POST",
@@ -127,9 +141,12 @@ export function GiveForms() {
         const data = (await res.json()) as { trackingCode?: string; status?: string; error?: string };
         if (!res.ok) throw new Error(data.error ?? "Pledge failed");
         setResult({ trackingCode: data.trackingCode!, status: data.status! });
+        toast.success(`Pledge registered. Tracking code: ${data.trackingCode}`);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to submit");
+      const errMsg = err instanceof Error ? err.message : "Failed to submit";
+      setError(errMsg);
+      toast.error(errMsg);
     } finally {
       setSubmitting(false);
     }
@@ -192,13 +209,18 @@ export function GiveForms() {
               value={fundId}
               onChange={(e) => setFundId(e.target.value)}
               required
+              disabled={loadingFunds && funds.length === 0}
               className="w-full rounded-xl border px-4 py-3"
             >
-              {funds.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.name} ({f.code})
-                </option>
-              ))}
+              {loadingFunds && funds.length === 0 ? (
+                <option value="">Loading parish funds...</option>
+              ) : (
+                funds.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name} ({f.code})
+                  </option>
+                ))
+              )}
             </select>
           </div>
 
@@ -470,16 +492,19 @@ export function GiveForms() {
             <button
               type="submit"
               disabled={submitting || !fundId}
-              className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-umber px-7 py-3.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
+              className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-umber px-7 py-3.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
             >
+              {submitting && <Spinner className="h-4 w-4" />}
               <span>
                 {submitting
-                  ? "Submitting..."
+                  ? mode === "BANK"
+                    ? "Uploading & Sending..."
+                    : "Sending Pledge..."
                   : mode === "BANK"
                     ? "Submit Donation"
                     : "Submit Pledge"}
               </span>
-              <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+              {!submitting && <ArrowUpRight className="h-4 w-4" aria-hidden="true" />}
             </button>
           </Magnetic>
         </div>

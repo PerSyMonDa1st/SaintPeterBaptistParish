@@ -5,6 +5,9 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
+import { useToast } from "@/components/ui/toast";
+import { getCached, setCached } from "@/lib/client-cache";
 
 interface BlogRow {
   id: string;
@@ -27,9 +30,17 @@ const LOCAL_COVERS = [
   { value: "/images/chapel-evening.jpg", label: "Candlelit Evening Chapel" },
 ] as const;
 
+const BLOGS_CACHE_KEY = "admin:blogs";
+
 export default function AdminBlogsPage() {
   const router = useRouter();
-  const [posts, setPosts] = useState<BlogRow[]>([]);
+  const toast = useToast();
+  const initialCached = getCached<BlogRow[]>(BLOGS_CACHE_KEY);
+
+  const [posts, setPosts] = useState<BlogRow[]>(() => initialCached ?? []);
+  const [loading, setLoading] = useState(!initialCached);
+  const [refreshing, setRefreshing] = useState(false);
+
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState("PARISH_NEWS");
   const [authorName, setAuthorName] = useState("Parish Editorial Desk");
@@ -37,8 +48,12 @@ export default function AdminBlogsPage() {
   const [excerpt, setExcerpt] = useState("");
   const [content, setContent] = useState("");
   const [status, setStatus] = useState<"PUBLISHED" | "DRAFT">("PUBLISHED");
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [createNotice, setCreateNotice] = useState<string | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+  const [listNotice, setListNotice] = useState<string | null>(null);
+
   const [submitting, setSubmitting] = useState(false);
   const [rowBusyId, setRowBusyId] = useState<string | null>(null);
 
@@ -65,6 +80,11 @@ export default function AdminBlogsPage() {
   const [confirmError, setConfirmError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (getCached<BlogRow[]>(BLOGS_CACHE_KEY)) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     try {
       const res = await fetch("/api/admin/blogs");
       if (res.status === 401) {
@@ -73,13 +93,18 @@ export default function AdminBlogsPage() {
       }
       if (!res.ok) {
         const errJson = (await res.json().catch(() => ({}))) as { error?: string };
-        setError(errJson.error ?? "Failed to load parish journal entries");
+        setListError(errJson.error ?? "Failed to load parish journal entries");
         return;
       }
       const json = (await res.json()) as { posts: BlogRow[] };
-      setPosts(json.posts ?? []);
+      const list = json.posts ?? [];
+      setCached(BLOGS_CACHE_KEY, list);
+      setPosts(list);
     } catch {
-      setError("Network error while loading parish journal entries");
+      setListError("Network error while loading parish journal entries");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
     }
   }, [router]);
 
@@ -101,8 +126,8 @@ export default function AdminBlogsPage() {
   async function createPost(e: React.FormEvent) {
     e.preventDefault();
     if (submitting) return;
-    setError(null);
-    setNotice(null);
+    setCreateError(null);
+    setCreateNotice(null);
     setSubmitting(true);
     try {
       const res = await fetch("/api/admin/blogs", {
@@ -124,16 +149,22 @@ export default function AdminBlogsPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setError(data.error ?? "Failed to publish blog entry");
+        const msg = data.error ?? "Failed to publish blog entry";
+        setCreateError(msg);
+        toast.error(msg);
         return;
       }
       setTitle("");
       setExcerpt("");
       setContent("");
-      setNotice(status === "PUBLISHED" ? "Parish journal entry published." : "Draft saved.");
+      const msg = status === "PUBLISHED" ? "Parish journal entry published." : "Draft saved.";
+      setCreateNotice(msg);
+      toast.success(msg);
       await load();
     } catch {
-      setError("Network error while saving journal entry");
+      const msg = "Network error while saving journal entry";
+      setCreateError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -141,8 +172,8 @@ export default function AdminBlogsPage() {
 
   async function publishDirect(id: string) {
     if (rowBusyId) return;
-    setError(null);
-    setNotice(null);
+    setListError(null);
+    setListNotice(null);
     setRowBusyId(id);
     try {
       const res = await fetch(`/api/admin/blogs/${id}`, {
@@ -156,13 +187,19 @@ export default function AdminBlogsPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setError(data.error ?? "Failed to publish journal entry");
+        const msg = data.error ?? "Failed to publish journal entry";
+        setListError(msg);
+        toast.error(msg);
         return;
       }
-      setNotice("Journal entry published.");
+      const msg = "Journal entry published.";
+      setListNotice(msg);
+      toast.success(msg);
       await load();
     } catch {
-      setError("Network error while publishing journal entry");
+      const msg = "Network error while publishing journal entry";
+      setListError(msg);
+      toast.error(msg);
     } finally {
       setRowBusyId(null);
     }
@@ -209,10 +246,15 @@ export default function AdminBlogsPage() {
         return;
       }
       setEditingPost(null);
-      setNotice("Journal entry updated.");
+      setListError(null);
+      const msg = "Journal entry updated.";
+      setListNotice(msg);
+      toast.success(msg);
       await load();
     } catch {
-      setEditError("Network error while updating journal entry");
+      const msg = "Network error while updating journal entry";
+      setEditError(msg);
+      toast.error(msg);
     } finally {
       setEditBusy(false);
     }
@@ -247,14 +289,20 @@ export default function AdminBlogsPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setConfirmError(data.error ?? "Action failed");
+        const errMsg = data.error ?? "Action failed";
+        setConfirmError(errMsg);
+        toast.error(errMsg);
         return;
       }
       setConfirmState(null);
-      setNotice(msg);
+      setListError(null);
+      setListNotice(msg);
+      toast.success(msg);
       await load();
     } catch {
-      setConfirmError("Network error while updating journal entry");
+      const errMsg = "Network error while updating journal entry";
+      setConfirmError(errMsg);
+      toast.error(errMsg);
     } finally {
       setConfirmBusy(false);
     }
@@ -404,29 +452,55 @@ export default function AdminBlogsPage() {
             />
           </div>
 
-          {error && (
+          {createError && (
             <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
-              {error}
+              {createError}
             </p>
           )}
-          {notice && (
+          {createNotice && (
             <p role="status" className="rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
-              {notice}
+              {createNotice}
             </p>
           )}
 
           <button
             type="submit"
             disabled={submitting}
-            className="whitespace-nowrap rounded-md bg-umber px-6 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-umber px-6 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
           >
-            {submitting ? "Saving..." : status === "PUBLISHED" ? "Publish Entry" : "Save Draft"}
+            {submitting ? (
+              <>
+                <Spinner className="h-3.5 w-3.5" />
+                <span>Saving...</span>
+              </>
+            ) : status === "PUBLISHED" ? (
+              "Publish Entry"
+            ) : (
+              "Save Draft"
+            )}
           </button>
         </form>
       </Card>
 
-      <Card eyebrow="Published & Drafts" title="Parish Journal Articles">
-        <div className="overflow-x-auto">
+      <Card
+        eyebrow="Published & Drafts"
+        title="Parish Journal Articles"
+        action={<InlineRefreshBadge visible={refreshing} />}
+      >
+        {listError && (
+          <p role="alert" className="mb-4 rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
+            {listError}
+          </p>
+        )}
+        {listNotice && (
+          <p role="status" className="mb-4 rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
+            {listNotice}
+          </p>
+        )}
+        {loading ? (
+          <SectionLoader label="Loading parish journal entries..." rows={4} />
+        ) : (
+          <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-chiseled text-muted-stone">
               <tr>
@@ -481,9 +555,16 @@ export default function AdminBlogsPage() {
                               type="button"
                               disabled={busy}
                               onClick={() => void publishDirect(post.id)}
-                              className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full bg-olive px-3 py-1 text-xs font-semibold text-walnut-ink transition-opacity hover:opacity-90 disabled:opacity-60"
+                              className="inline-flex min-h-6 items-center gap-1.5 whitespace-nowrap rounded-full bg-olive px-3 py-1 text-xs font-semibold text-walnut-ink transition-opacity hover:opacity-90 disabled:opacity-60"
                             >
-                              {busy ? "Publishing..." : "Publish"}
+                              {busy ? (
+                                <>
+                                  <Spinner className="h-3 w-3" />
+                                  <span>Publishing...</span>
+                                </>
+                              ) : (
+                                "Publish"
+                              )}
                             </button>
                           )}
                           {post.status === "PUBLISHED" && (
@@ -528,7 +609,8 @@ export default function AdminBlogsPage() {
               )}
             </tbody>
           </table>
-        </div>
+          </div>
+        )}
       </Card>
 
       {editingPost && (
@@ -681,9 +763,16 @@ export default function AdminBlogsPage() {
                 <button
                   type="submit"
                   disabled={editBusy}
-                  className="rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
                 >
-                  {editBusy ? "Saving..." : "Save Article"}
+                  {editBusy ? (
+                    <>
+                      <Spinner className="h-3.5 w-3.5" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    "Save Article"
+                  )}
                 </button>
               </div>
             </form>

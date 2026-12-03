@@ -14,6 +14,9 @@ import {
   Magnetic,
 } from "@/components/motion-primitives";
 import { Card, StatusBadge } from "@/components/ui/card";
+import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
+import { useToast } from "@/components/ui/toast";
+import { getCached, setCached } from "@/lib/client-cache";
 
 interface StreamSession {
   id: string;
@@ -25,49 +28,92 @@ interface StreamSession {
   celebrantName: string | null;
 }
 
+interface LivestreamCacheData {
+  liveNow: StreamSession | null;
+  archived: StreamSession[];
+}
+
+const LIVESTREAM_CACHE_KEY = "public:livestream";
+
 export default function LiveStreamHubPage() {
-  const [liveNow, setLiveNow] = useState<StreamSession | null>(null);
-  const [archived, setArchived] = useState<StreamSession[]>([]);
+  const toast = useToast();
+  const initialCached = getCached<LivestreamCacheData>(LIVESTREAM_CACHE_KEY);
+
+  const [liveNow, setLiveNow] = useState<StreamSession | null>(() => initialCached?.liveNow ?? null);
+  const [archived, setArchived] = useState<StreamSession[]>(() => initialCached?.archived ?? []);
+  const [loadingStream, setLoadingStream] = useState(initialCached === undefined);
+  const [refreshingStream, setRefreshingStream] = useState(false);
   const [showDonate, setShowDonate] = useState(false);
 
   const [offeredFor, setOfferedFor] = useState("");
   const [requestedByName, setRequestedByName] = useState("");
   const [intentionType, setIntentionType] = useState("THANKSGIVING");
   const [intentionStatus, setIntentionStatus] = useState<string | null>(null);
+  const [submittingPrayer, setSubmittingPrayer] = useState(false);
 
   useEffect(() => {
+    const hasCached = getCached<LivestreamCacheData>(LIVESTREAM_CACHE_KEY) !== undefined;
+    if (hasCached) {
+      setRefreshingStream(true);
+    } else {
+      setLoadingStream(true);
+    }
     fetch("/api/public/livestream")
       .then((r) => r.json())
       .then((d: { liveNow?: StreamSession | null; archived?: StreamSession[] }) => {
-        setLiveNow(d.liveNow ?? null);
-        setArchived(d.archived ?? []);
+        const nextLive = d.liveNow ?? null;
+        const nextArchived = d.archived ?? [];
+        setLiveNow(nextLive);
+        setArchived(nextArchived);
+        setCached<LivestreamCacheData>(LIVESTREAM_CACHE_KEY, {
+          liveNow: nextLive,
+          archived: nextArchived,
+        });
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        setLoadingStream(false);
+        setRefreshingStream(false);
+      });
   }, []);
 
   async function submitLivePrayer(e: React.FormEvent) {
     e.preventDefault();
-    const todayPht = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(
-      new Date()
-    );
-    const res = await fetch("/api/public/mass-intentions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        targetMassDate: todayPht,
-        targetMassTime: "09:00",
-        intentionType,
-        offeredFor,
-        requestedByName,
-        stipendCentavos: 0,
-      }),
-    });
-    const data = (await res.json()) as { trackingCode?: string; error?: string };
-    if (res.ok) {
-      setIntentionStatus(`Submitted. Tracking code: ${data.trackingCode}`);
-      setOfferedFor("");
-    } else {
-      setIntentionStatus(data.error ?? "Failed to submit");
+    setIntentionStatus(null);
+    setSubmittingPrayer(true);
+    try {
+      const todayPht = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(
+        new Date()
+      );
+      const res = await fetch("/api/public/mass-intentions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetMassDate: todayPht,
+          targetMassTime: "09:00",
+          intentionType,
+          offeredFor,
+          requestedByName,
+          stipendCentavos: 0,
+        }),
+      });
+      const data = (await res.json()) as { trackingCode?: string; error?: string };
+      if (res.ok) {
+        const msg = `Submitted. Tracking code: ${data.trackingCode}`;
+        setIntentionStatus(msg);
+        setOfferedFor("");
+        toast.success(msg);
+      } else {
+        const errMsg = data.error ?? "Failed to submit";
+        setIntentionStatus(errMsg);
+        toast.error(errMsg);
+      }
+    } catch {
+      const errMsg = "Network error while sending prayer intention.";
+      setIntentionStatus(errMsg);
+      toast.error(errMsg);
+    } finally {
+      setSubmittingPrayer(false);
     }
   }
 
@@ -123,9 +169,17 @@ export default function LiveStreamHubPage() {
                 ? `Streaming on ${liveNow.platform}${liveNow.celebrantName ? `: Celebrant ${liveNow.celebrantName}` : ""}`
                 : "Broadcast player activates automatically when parish media staff goes live."
             }
-            action={liveNow ? <StatusBadge status="LIVE" /> : undefined}
+            action={
+              liveNow ? (
+                <StatusBadge status="LIVE" />
+              ) : refreshingStream && !loadingStream ? (
+                <InlineRefreshBadge label="Checking stream..." />
+              ) : undefined
+            }
           >
-            {liveNow ? (
+            {loadingStream ? (
+              <SectionLoader label="Checking live broadcast status..." rows={4} />
+            ) : liveNow ? (
               <div className="aspect-video w-full overflow-hidden rounded-2xl border border-chiseled bg-ink">
                 <iframe
                   src={liveNow.embedUrl}
@@ -236,10 +290,12 @@ export default function LiveStreamHubPage() {
                 <Magnetic intensity={0.14} range={80}>
                   <button
                     type="submit"
-                    className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-umber px-7 py-3 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover sm:text-sm"
+                    disabled={submittingPrayer}
+                    className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-umber px-7 py-3 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60 sm:text-sm"
                   >
-                    <span>Send Intention</span>
-                    <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                    {submittingPrayer && <Spinner className="h-4 w-4" />}
+                    <span>{submittingPrayer ? "Sending Intention..." : "Send Intention"}</span>
+                    {!submittingPrayer && <ArrowUpRight className="h-4 w-4" aria-hidden="true" />}
                   </button>
                 </Magnetic>
               </form>
@@ -252,7 +308,9 @@ export default function LiveStreamHubPage() {
               title="Archived Mass Recordings"
               subtitle="Recent recorded celebrations from the parish."
             >
-              {archived.length === 0 ? (
+              {loadingStream ? (
+                <SectionLoader label="Loading replay library..." rows={3} />
+              ) : archived.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-chiseled bg-limestone p-10 text-center">
                   <Video className="mx-auto h-6 w-6 text-ash-stone" aria-hidden="true" />
                   <p className="mt-3 text-sm text-muted-stone">No archived recordings yet.</p>

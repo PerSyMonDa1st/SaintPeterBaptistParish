@@ -4,6 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
+import { useToast } from "@/components/ui/toast";
+import { getCached, setCached } from "@/lib/client-cache";
 import {
   formatTstzRangePht,
   phtDateTimeToIso,
@@ -49,17 +52,41 @@ interface SacReq {
   }>;
 }
 
+interface SacramentsCacheData {
+  requests: SacReq[];
+  venues: VenueOption[];
+  celebrants: CelebrantOption[];
+}
+
+const SACRAMENTS_CACHE_KEY = "admin:sacraments";
+
 export default function AdminSacramentsPage() {
   const router = useRouter();
-  const [requests, setRequests] = useState<SacReq[]>([]);
-  const [venues, setVenues] = useState<VenueOption[]>([]);
-  const [celebrants, setCelebrants] = useState<CelebrantOption[]>([]);
+  const toast = useToast();
+  const initialCached = getCached<SacramentsCacheData>(SACRAMENTS_CACHE_KEY);
+
+  const [requests, setRequests] = useState<SacReq[]>(() => initialCached?.requests ?? []);
+  const [venues, setVenues] = useState<VenueOption[]>(() => initialCached?.venues ?? []);
+  const [celebrants, setCelebrants] = useState<CelebrantOption[]>(
+    () => initialCached?.celebrants ?? []
+  );
   const [rowSelections, setRowSelections] = useState<
     Record<string, { venueId: string; celebrantId: string }>
-  >({});
+  >(() => {
+    const init: Record<string, { venueId: string; celebrantId: string }> = {};
+    for (const r of initialCached?.requests ?? []) {
+      init[r.id] = { venueId: r.venueId ?? "", celebrantId: r.celebrantId ?? "" };
+    }
+    return init;
+  });
 
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [loading, setLoading] = useState(!initialCached);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const [walkInError, setWalkInError] = useState<string | null>(null);
+  const [walkInNotice, setWalkInNotice] = useState<string | null>(null);
+  const [queueError, setQueueError] = useState<string | null>(null);
+  const [queueNotice, setQueueNotice] = useState<string | null>(null);
 
   // Walk-in creation form
   const [requestKind, setRequestKind] = useState<"BOOKING" | "CERTIFICATE_COPY">("BOOKING");
@@ -106,34 +133,52 @@ export default function AdminSacramentsPage() {
   const [confirmError, setConfirmError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const res = await fetch("/api/admin/sacraments/requests");
-    if (res.status === 401) {
-      router.push("/admin/login");
-      return;
+    if (getCached<SacramentsCacheData>(SACRAMENTS_CACHE_KEY)) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
     }
-    if (!res.ok) {
-      const errJson = (await res.json().catch(() => ({}))) as { error?: string };
-      setError(errJson.error ?? "Failed to load sacramental requests");
-      return;
-    }
-    const json = (await res.json()) as {
-      requests: SacReq[];
-      venues: VenueOption[];
-      celebrants: CelebrantOption[];
-    };
-    setRequests(json.requests);
-    setVenues(json.venues ?? []);
-    setCelebrants(json.celebrants ?? []);
-    setRowSelections((prev) => {
-      const next: Record<string, { venueId: string; celebrantId: string }> = {};
-      for (const r of json.requests) {
-        next[r.id] = {
-          venueId: r.venueId ?? prev[r.id]?.venueId ?? "",
-          celebrantId: r.celebrantId ?? prev[r.id]?.celebrantId ?? "",
-        };
+    try {
+      const res = await fetch("/api/admin/sacraments/requests");
+      if (res.status === 401) {
+        router.push("/admin/login");
+        return;
       }
-      return next;
-    });
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+        setQueueError(errJson.error ?? "Failed to load sacramental requests");
+        return;
+      }
+      const json = (await res.json()) as {
+        requests: SacReq[];
+        venues: VenueOption[];
+        celebrants: CelebrantOption[];
+      };
+      const payload: SacramentsCacheData = {
+        requests: json.requests,
+        venues: json.venues ?? [],
+        celebrants: json.celebrants ?? [],
+      };
+      setCached(SACRAMENTS_CACHE_KEY, payload);
+      setRequests(payload.requests);
+      setVenues(payload.venues);
+      setCelebrants(payload.celebrants);
+      setRowSelections((prev) => {
+        const next: Record<string, { venueId: string; celebrantId: string }> = {};
+        for (const r of payload.requests) {
+          next[r.id] = {
+            venueId: r.venueId ?? prev[r.id]?.venueId ?? "",
+            celebrantId: r.celebrantId ?? prev[r.id]?.celebrantId ?? "",
+          };
+        }
+        return next;
+      });
+    } catch {
+      setQueueError("Network error while loading sacramental requests.");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   }, [router]);
 
   useEffect(() => {
@@ -155,12 +200,12 @@ export default function AdminSacramentsPage() {
   async function handleCreateWalkIn(e: React.FormEvent) {
     e.preventDefault();
     if (creating) return;
-    setError(null);
-    setNotice(null);
+    setWalkInError(null);
+    setWalkInNotice(null);
 
     const stipendNum = Number(stipendPhp || "0");
     if (Number.isNaN(stipendNum) || stipendNum < 0) {
-      setError("Stipend amount must be a valid non-negative number.");
+      setWalkInError("Stipend amount must be a valid non-negative number.");
       return;
     }
 
@@ -170,11 +215,11 @@ export default function AdminSacramentsPage() {
       slotStartIso = phtDateTimeToIso(walkinDate, walkinStart);
       slotEndIso = phtDateTimeToIso(walkinDate, walkinEnd);
       if (!slotStartIso || !slotEndIso) {
-        setError("Enter a valid PHT date and start/end time.");
+        setWalkInError("Enter a valid PHT date and start/end time.");
         return;
       }
       if (new Date(slotEndIso) <= new Date(slotStartIso)) {
-        setError("Slot end time must be after start time.");
+        setWalkInError("Slot end time must be after start time.");
         return;
       }
     }
@@ -208,7 +253,9 @@ export default function AdminSacramentsPage() {
         request?: { trackingCode: string; status: string };
       };
       if (!res.ok) {
-        setError(data.error ?? "Failed to create sacramental request");
+        const msg = data.error ?? "Failed to create sacramental request";
+        setWalkInError(msg);
+        toast.error(msg);
         return;
       }
 
@@ -218,10 +265,14 @@ export default function AdminSacramentsPage() {
       setSubjectName("");
       setStipendPhp("0");
       setApproveImmediately(false);
-      setNotice(
-        `Walk-in request ${data.request?.trackingCode ?? ""} created (${data.request?.status ?? "PENDING_APPROVAL"}).`
-      );
+      const msg = `Walk-in request ${data.request?.trackingCode ?? ""} created (${data.request?.status ?? "PENDING_APPROVAL"}).`;
+      setWalkInNotice(msg);
+      toast.success(msg);
       await load();
+    } catch {
+      const msg = "Network error while creating sacramental request.";
+      setWalkInError(msg);
+      toast.error(msg);
     } finally {
       setCreating(false);
     }
@@ -295,7 +346,10 @@ export default function AdminSacramentsPage() {
       }
       const approvedCode = approvingReq.trackingCode;
       setApprovingReq(null);
-      setNotice(`Sacramental request ${approvedCode} approved.`);
+      setQueueError(null);
+      const msg = `Sacramental request ${approvedCode} approved.`;
+      setQueueNotice(msg);
+      toast.success(msg);
       await load();
     } finally {
       setApproveBusy(false);
@@ -345,9 +399,10 @@ export default function AdminSacramentsPage() {
       const code = noteTarget.req.trackingCode;
       const nextStatus = noteTarget.status;
       setNoteTarget(null);
-      setNotice(
-        `Request ${code} marked ${nextStatus === "MISSING_REQUIREMENTS" ? "Missing Requirements" : "Declined"}.`
-      );
+      setQueueError(null);
+      const msg = `Request ${code} marked ${nextStatus === "MISSING_REQUIREMENTS" ? "Missing Requirements" : "Declined"}.`;
+      setQueueNotice(msg);
+      toast.success(msg);
       await load();
     } finally {
       setNoteBusy(false);
@@ -376,16 +431,19 @@ export default function AdminSacramentsPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setConfirmError(data.error ?? "Action failed");
+        const msg = data.error ?? "Action failed";
+        setConfirmError(msg);
+        toast.error(msg);
         return;
       }
       const code = confirmAction.req.trackingCode;
       setConfirmAction(null);
-      setNotice(
-        isComplete
-          ? `Sacramental request ${code} marked completed.`
-          : `Sacramental request ${code} deleted.`
-      );
+      setQueueError(null);
+      const msg = isComplete
+        ? `Sacramental request ${code} marked completed.`
+        : `Sacramental request ${code} deleted.`;
+      setQueueNotice(msg);
+      toast.success(msg);
       await load();
     } finally {
       setConfirmBusy(false);
@@ -598,20 +656,27 @@ export default function AdminSacramentsPage() {
             <button
               type="submit"
               disabled={creating}
-              className="whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
             >
-              {creating ? "Creating..." : "Create Walk-In Request"}
+              {creating ? (
+                <>
+                  <Spinner className="h-4 w-4" />
+                  <span>Creating...</span>
+                </>
+              ) : (
+                "Create Walk-In Request"
+              )}
             </button>
           </div>
         </form>
-        {error && (
+        {walkInError && (
           <p role="alert" className="mt-4 rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-sm text-crimson-deep">
-            {error}
+            {walkInError}
           </p>
         )}
-        {notice && (
+        {walkInNotice && (
           <p role="status" className="mt-4 rounded-xl border border-olive/30 bg-olive-wash p-3 text-sm text-olive">
-            {notice}
+            {walkInNotice}
           </p>
         )}
       </Card>
@@ -620,8 +685,22 @@ export default function AdminSacramentsPage() {
         eyebrow="Pastoral Desk"
         title="Sacramental Request Queue"
         subtitle="Approve and lock slots (conflict-protected by PostgreSQL GiST), inspect encrypted requirements, or request missing documents."
+        action={<InlineRefreshBadge visible={refreshing} />}
       >
-        <div className="overflow-x-auto">
+        {queueError && (
+          <p role="alert" className="mb-4 rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-sm text-crimson-deep">
+            {queueError}
+          </p>
+        )}
+        {queueNotice && (
+          <p role="status" className="mb-4 rounded-xl border border-olive/30 bg-olive-wash p-3 text-sm text-olive">
+            {queueNotice}
+          </p>
+        )}
+        {loading ? (
+          <SectionLoader label="Loading sacramental requests..." rows={4} />
+        ) : (
+          <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-chiseled text-muted-stone">
               <tr>
@@ -812,7 +891,8 @@ export default function AdminSacramentsPage() {
               )}
             </tbody>
           </table>
-        </div>
+          </div>
+        )}
       </Card>
 
       {approvingReq && (
@@ -960,9 +1040,16 @@ export default function AdminSacramentsPage() {
                 <button
                   type="submit"
                   disabled={approveBusy}
-                  className="rounded-xl bg-olive px-4 py-2 text-xs font-semibold text-walnut-ink hover:opacity-90 disabled:opacity-60"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-olive px-4 py-2 text-xs font-semibold text-walnut-ink hover:opacity-90 disabled:opacity-60"
                 >
-                  {approveBusy ? "Saving..." : "Confirm Approval"}
+                  {approveBusy ? (
+                    <>
+                      <Spinner className="h-3.5 w-3.5" />
+                      <span>Approving...</span>
+                    </>
+                  ) : (
+                    "Confirm Approval"
+                  )}
                 </button>
               </div>
             </form>
@@ -1033,17 +1120,24 @@ export default function AdminSacramentsPage() {
                 <button
                   type="submit"
                   disabled={noteBusy}
-                  className={`rounded-xl px-4 py-2 text-xs font-semibold text-walnut-ink disabled:opacity-60 ${
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-walnut-ink disabled:opacity-60 ${
                     noteTarget.status === "DECLINED"
                       ? "bg-crimson hover:bg-crimson-deep"
                       : "bg-brass-deep hover:opacity-90"
                   }`}
                 >
-                  {noteBusy
-                    ? "Saving..."
-                    : noteTarget.status === "DECLINED"
-                      ? "Confirm Decline"
-                      : "Send Missing Docs Notice"}
+                  {noteBusy ? (
+                    <>
+                      <Spinner className="h-3.5 w-3.5" />
+                      <span>
+                        {noteTarget.status === "DECLINED" ? "Processing..." : "Sending..."}
+                      </span>
+                    </>
+                  ) : noteTarget.status === "DECLINED" ? (
+                    "Confirm Decline"
+                  ) : (
+                    "Send Missing Docs Notice"
+                  )}
                 </button>
               </div>
             </form>

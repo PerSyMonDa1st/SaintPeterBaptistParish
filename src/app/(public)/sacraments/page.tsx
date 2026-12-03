@@ -14,6 +14,8 @@ import {
   TransitionPanel,
 } from "@/components/motion-primitives";
 import { Card } from "@/components/ui/card";
+import { Spinner } from "@/components/ui/spinner";
+import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 
 const SACRAMENTS = ["BAPTISM", "MARRIAGE", "CONFIRMATION", "FUNERAL", "ANOINTING"] as const;
@@ -37,6 +39,7 @@ const REQUIREMENTS_HINT: Record<(typeof SACRAMENTS)[number], string> = {
 };
 
 export default function PublicSacramentsPage() {
+  const toast = useToast();
   const [requestKind, setRequestKind] = useState<"BOOKING" | "CERTIFICATE_COPY">("BOOKING");
   const [sacramentType, setSacramentType] = useState<(typeof SACRAMENTS)[number]>("BAPTISM");
   const [applicantName, setApplicantName] = useState("");
@@ -96,8 +99,13 @@ export default function PublicSacramentsPage() {
       const data = (await res.json()) as { trackingCode?: string; error?: string };
       if (!res.ok) throw new Error(data.error ?? "Submission failed");
       setTrackingCode(data.trackingCode ?? null);
+      if (data.trackingCode) {
+        toast.success(`Sacramental request submitted. Tracking code: ${data.trackingCode}`);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Request failed");
+      const errMsg = err instanceof Error ? err.message : "Request failed";
+      setError(errMsg);
+      toast.error(errMsg);
     } finally {
       setSubmitting(false);
     }
@@ -178,7 +186,7 @@ export default function PublicSacramentsPage() {
                         }
                       }}
                       className="rounded-full bg-umber"
-                      transition={{ type: "spring", bounce: 0.14, duration: 0.32 }}
+                      transition={{ type: "spring", bounce: 0.1, duration: 0.14 }}
                     >
                       {SACRAMENTS.map((s) => (
                         <button
@@ -345,10 +353,17 @@ export default function PublicSacramentsPage() {
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-umber px-7 py-3.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
+                      className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-umber px-7 py-3.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
                     >
-                      <span>{submitting ? "Submitting..." : "Submit Sacramental Request"}</span>
-                      <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                      {submitting && <Spinner className="h-4 w-4" />}
+                      <span>
+                        {submitting
+                          ? file
+                            ? "Uploading & Sending..."
+                            : "Sending Request..."
+                          : "Submit Sacramental Request"}
+                      </span>
+                      {!submitting && <ArrowUpRight className="h-4 w-4" aria-hidden="true" />}
                     </button>
                   </Magnetic>
                 </div>

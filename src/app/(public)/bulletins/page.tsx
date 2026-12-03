@@ -4,7 +4,7 @@ import { PublicPageHero } from "@/components/layout/public-page-hero";
 import { getDb } from "@/db";
 import { blogPosts } from "@/db/schema/blogs";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 export default async function BulletinsPage() {
   let posts: PublicBlogPostItem[] = [];

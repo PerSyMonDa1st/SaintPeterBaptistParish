@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useState } from "react";
 import { Card } from "@/components/ui/card";
+import { InlineRefreshBadge, Spinner } from "@/components/ui/spinner";
+import { getCached, setCached } from "@/lib/client-cache";
 import { formatPhtDateTime } from "@/lib/time";
 
 interface AuditRow {
@@ -31,7 +33,15 @@ interface AuditResponse {
   error?: string;
 }
 
+interface AuditCacheData {
+  logs: AuditRow[];
+  total: number;
+  entityTypes: string[];
+  canViewAll: boolean;
+}
+
 const PAGE_LIMIT = 50;
+const AUDIT_DEFAULT_CACHE_KEY = "admin:audit:default";
 
 function shortUuid(id: string): string {
   return id.length > 13 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id;
@@ -40,12 +50,14 @@ function shortUuid(id: string): string {
 export default function AdminAuditPage() {
   const router = useRouter();
   const detailTitleId = useId();
+  const initialCached = getCached<AuditCacheData>(AUDIT_DEFAULT_CACHE_KEY);
 
-  const [logs, setLogs] = useState<AuditRow[]>([]);
-  const [total, setTotal] = useState(0);
-  const [entityTypes, setEntityTypes] = useState<string[]>([]);
-  const [canViewAll, setCanViewAll] = useState(true);
-  const [loading, setLoading] = useState(true);
+  const [logs, setLogs] = useState<AuditRow[]>(() => initialCached?.logs ?? []);
+  const [total, setTotal] = useState(() => initialCached?.total ?? 0);
+  const [entityTypes, setEntityTypes] = useState<string[]>(() => initialCached?.entityTypes ?? []);
+  const [canViewAll, setCanViewAll] = useState(() => initialCached?.canViewAll ?? true);
+  const [loading, setLoading] = useState(!initialCached);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Draft filter inputs
@@ -68,7 +80,19 @@ export default function AdminAuditPage() {
   const [selectedLog, setSelectedLog] = useState<AuditRow | null>(null);
 
   const loadLogs = useCallback(async () => {
-    setLoading(true);
+    const isDefault =
+      !appliedFilters.q &&
+      !appliedFilters.entityType &&
+      !appliedFilters.originNode &&
+      !appliedFilters.fromDate &&
+      !appliedFilters.toDate &&
+      appliedFilters.offset === 0;
+    const hasCached = isDefault && getCached<AuditCacheData>(AUDIT_DEFAULT_CACHE_KEY) !== undefined;
+    if (hasCached) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
       const params = new URLSearchParams();
@@ -90,14 +114,29 @@ export default function AdminAuditPage() {
         throw new Error(data.error ?? "Failed to load audit logs.");
       }
 
-      setLogs(data.logs ?? []);
-      setTotal(Number(data.total ?? 0));
-      setEntityTypes(data.entityTypes ?? []);
-      setCanViewAll(Boolean(data.canViewAll ?? true));
+      const nextLogs = data.logs ?? [];
+      const nextTotal = Number(data.total ?? 0);
+      const nextEntityTypes = data.entityTypes ?? [];
+      const nextCanViewAll = Boolean(data.canViewAll ?? true);
+
+      setLogs(nextLogs);
+      setTotal(nextTotal);
+      setEntityTypes(nextEntityTypes);
+      setCanViewAll(nextCanViewAll);
+
+      if (isDefault) {
+        setCached<AuditCacheData>(AUDIT_DEFAULT_CACHE_KEY, {
+          logs: nextLogs,
+          total: nextTotal,
+          entityTypes: nextEntityTypes,
+          canViewAll: nextCanViewAll,
+        });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Network error loading audit logs.");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [appliedFilters, router]);
 
@@ -237,19 +276,21 @@ export default function AdminAuditPage() {
           <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-6">
             <button
               type="submit"
-              disabled={loading}
-              className="whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
+              disabled={loading || refreshing}
+              className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
             >
+              {(loading || refreshing) && <Spinner className="h-3.5 w-3.5" />}
               Apply Filters
             </button>
             <button
               type="button"
               onClick={handleClearFilters}
-              disabled={loading}
+              disabled={loading || refreshing}
               className="whitespace-nowrap rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink transition-colors hover:bg-travertine disabled:opacity-60"
             >
               Clear
             </button>
+            {refreshing && !loading && <InlineRefreshBadge label="Refreshing audit trail..." />}
           </div>
         </form>
 
@@ -279,7 +320,10 @@ export default function AdminAuditPage() {
               {loading ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-muted-stone">
-                    Loading audit events...
+                    <span className="inline-flex items-center gap-2">
+                      <Spinner className="h-4 w-4 text-umber" />
+                      Loading audit events...
+                    </span>
                   </td>
                 </tr>
               ) : error && logs.length === 0 ? (

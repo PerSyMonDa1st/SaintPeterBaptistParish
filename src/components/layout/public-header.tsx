@@ -7,6 +7,8 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ParishEmblem } from "@/components/layout/parish-emblem";
 import { AnimatedBackground } from "@/components/motion-primitives";
+import { useNavigationPending } from "@/components/ui/navigation-progress";
+import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 
 const NAV_LINKS = [
@@ -19,6 +21,7 @@ const NAV_LINKS = [
 
 export function PublicHeader({ parishName }: { parishName: string }) {
   const pathname = usePathname();
+  const { pendingPath } = useNavigationPending();
   const isHome = pathname === "/";
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
@@ -36,12 +39,21 @@ export function PublicHeader({ parishName }: { parishName: string }) {
 
   const overHero = isHome && !scrolled && !open;
 
-  const isActive = (href: string) =>
-    pathname === href ||
-    pathname.startsWith(`${href}/`) ||
-    (href === "/bulletins" && (pathname === "/blogs" || pathname.startsWith("/blogs/")));
+  const matchesHref = (current: string, href: string) =>
+    current === href ||
+    current.startsWith(`${href}/`) ||
+    (href === "/bulletins" && (current === "/blogs" || current.startsWith("/blogs/")));
+
+  const isActive = (href: string) => matchesHref(pathname, href);
 
   const activeNavHref = NAV_LINKS.find((l) => isActive(l.href))?.href ?? "";
+  const pendingNavHref = pendingPath
+    ? (NAV_LINKS.find((l) => matchesHref(pendingPath, l.href))?.href ?? null)
+    : null;
+  const effectiveNavHref = pendingNavHref ?? activeNavHref;
+
+  const isPendingLink = (href: string) =>
+    Boolean(pendingPath && matchesHref(pendingPath, href) && !isActive(href));
 
   return (
     <header
@@ -84,7 +96,7 @@ export function PublicHeader({ parishName }: { parishName: string }) {
           className="hidden items-center gap-1 lg:flex"
         >
           <AnimatedBackground
-            value={activeNavHref}
+            value={effectiveNavHref}
             className={cn(
               "rounded-md",
               overHero ? "bg-walnut-ink/16" : "bg-travertine"
@@ -92,13 +104,16 @@ export function PublicHeader({ parishName }: { parishName: string }) {
             transition={{ type: "spring", bounce: 0.1, duration: 0.16 }}
           >
             {NAV_LINKS.map((link) => {
-              const active = isActive(link.href);
+              const currentActive = isActive(link.href);
+              const active = link.href === effectiveNavHref;
+              const pending = pendingNavHref === link.href && !currentActive;
               return (
                 <Link
                   key={link.href}
                   data-id={link.href}
                   href={link.href}
-                  aria-current={active ? "page" : undefined}
+                  prefetch={true}
+                  aria-current={currentActive ? "page" : undefined}
                   className={cn(
                     "whitespace-nowrap rounded-md px-3.5 py-2 text-[13px] font-medium tracking-[0.01em] transition-colors duration-200",
                     overHero
@@ -110,7 +125,8 @@ export function PublicHeader({ parishName }: { parishName: string }) {
                         : "text-muted-stone hover:text-ink"
                   )}
                 >
-                  {link.label}
+                  {pending && <Spinner className="h-3 w-3 shrink-0" />}
+                  <span>{link.label}</span>
                 </Link>
               );
             })}
@@ -121,26 +137,29 @@ export function PublicHeader({ parishName }: { parishName: string }) {
           <Link
             href="/admin"
             className={cn(
-              "hidden whitespace-nowrap text-xs font-medium tracking-[0.01em] transition-colors lg:inline-flex",
+              "hidden items-center gap-1.5 whitespace-nowrap text-xs font-medium tracking-[0.01em] transition-colors lg:inline-flex",
               overHero
                 ? "text-walnut-ink/85 hover:text-walnut-ink"
                 : "text-muted-stone hover:text-umber"
             )}
           >
-            Staff Portal
+            {isPendingLink("/admin") && <Spinner className="h-3 w-3 shrink-0" />}
+            <span>Staff Portal</span>
           </Link>
 
           <Link
             href="/give"
+            prefetch={true}
             className={cn(
-              "hidden items-center whitespace-nowrap rounded-md border px-4 py-1.5 text-xs font-medium tracking-[0.01em] transition-colors duration-200 lg:inline-flex",
+              "hidden items-center gap-1.5 whitespace-nowrap rounded-md border px-4 py-1.5 text-xs font-medium tracking-[0.01em] transition-colors duration-200 lg:inline-flex",
               overHero
                 ? "border-walnut-ink/45 bg-ink/50 text-walnut-ink hover:border-walnut-ink/80 hover:bg-walnut-ink/15"
-                : isActive("/give")
+                : isActive("/give") || isPendingLink("/give")
                   ? "border-umber bg-umber text-walnut-ink"
                   : "border-chiseled bg-limestone text-umber hover:border-umber hover:bg-travertine"
             )}
           >
+            {isPendingLink("/give") && <Spinner className="h-3 w-3 shrink-0" />}
             <span>Donate</span>
           </Link>
 
@@ -179,6 +198,10 @@ export function PublicHeader({ parishName }: { parishName: string }) {
             <nav aria-label="Mobile navigation" className="mx-auto flex max-w-6xl flex-col">
               {[{ href: "/", label: "Home" }, ...NAV_LINKS].map((link) => {
                 const active = link.href === "/" ? pathname === "/" : isActive(link.href);
+                const pending =
+                  link.href === "/"
+                    ? pendingPath === "/" && pathname !== "/"
+                    : isPendingLink(link.href);
                 return (
                   <Link
                     key={link.href}
@@ -187,10 +210,13 @@ export function PublicHeader({ parishName }: { parishName: string }) {
                     aria-current={active ? "page" : undefined}
                     className={cn(
                       "flex items-center justify-between border-b border-parchment py-3.5 font-serif text-lg transition-colors",
-                      active ? "font-medium text-umber" : "text-ink hover:text-umber"
+                      active || pending ? "font-medium text-umber" : "text-ink hover:text-umber"
                     )}
                   >
-                    <span>{link.label}</span>
+                    <span className="inline-flex items-center gap-2">
+                      {pending && <Spinner className="h-3.5 w-3.5 text-umber" />}
+                      <span>{link.label}</span>
+                    </span>
                     {active && <span className="h-1.5 w-1.5 rounded-full bg-brass" aria-hidden="true" />}
                   </Link>
                 );
@@ -200,24 +226,27 @@ export function PublicHeader({ parishName }: { parishName: string }) {
                 <Link
                   href="/live"
                   onClick={() => setOpen(false)}
-                  className="inline-flex items-center justify-center whitespace-nowrap rounded-md bg-umber px-4 py-3 text-xs font-semibold text-walnut-ink"
+                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-umber px-4 py-3 text-xs font-semibold text-walnut-ink"
                 >
+                  {isPendingLink("/live") && <Spinner className="h-3.5 w-3.5" />}
                   <span>Watch Live Mass</span>
                 </Link>
                 <Link
                   href="/give"
                   onClick={() => setOpen(false)}
-                  className="inline-flex items-center justify-center whitespace-nowrap rounded-md border border-chiseled bg-limestone px-4 py-3 text-xs font-semibold text-umber"
+                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-chiseled bg-limestone px-4 py-3 text-xs font-semibold text-umber"
                 >
-                  Donate Online
+                  {isPendingLink("/give") && <Spinner className="h-3.5 w-3.5 text-umber" />}
+                  <span>Donate Online</span>
                 </Link>
               </div>
               <Link
                 href="/admin"
                 onClick={() => setOpen(false)}
-                className="mt-3 text-center text-xs font-medium text-muted-stone transition-colors hover:text-umber"
+                className="mt-3 inline-flex items-center justify-center gap-1.5 text-center text-xs font-medium text-muted-stone transition-colors hover:text-umber"
               >
-                Staff Portal
+                {isPendingLink("/admin") && <Spinner className="h-3 w-3 text-umber" />}
+                <span>Staff Portal</span>
               </Link>
             </nav>
           </motion.div>

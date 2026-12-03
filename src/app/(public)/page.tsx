@@ -17,7 +17,7 @@ import { ministries } from "@/db/schema/base-lookup";
 import { blogPosts } from "@/db/schema/blogs";
 import { livestreamSessions, massSchedules } from "@/db/schema/masses";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 

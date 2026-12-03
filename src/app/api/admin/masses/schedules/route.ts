@@ -8,6 +8,7 @@ import { hasCapability, requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
 import { jsonError, jsonOk } from "@/lib/http";
 import { uuidv7 } from "@/lib/ids";
+import { safeRevalidatePaths } from "@/lib/revalidate";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 import "@/lib/masses/sync-applier";
 
@@ -79,6 +80,7 @@ export async function POST(req: NextRequest) {
       });
     });
 
+    safeRevalidatePaths(["/"]);
     return jsonOk({ schedule: row }, 201);
   } catch (err) {
     return jsonError(err);

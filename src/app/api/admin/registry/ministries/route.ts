@@ -9,6 +9,7 @@ import { hasCapability, requireStaffUser } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { uuidv7 } from "@/lib/ids";
+import { safeRevalidatePaths } from "@/lib/revalidate";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 import "@/lib/facilities/sync-applier";
 
@@ -139,6 +140,7 @@ export async function POST(req: NextRequest) {
           originNode,
         });
       });
+      safeRevalidatePaths(["/", "/ministries"]);
       return jsonOk({ membership: row }, 201);
     }
 
@@ -178,6 +180,7 @@ export async function POST(req: NextRequest) {
       });
     });
 
+    safeRevalidatePaths(["/", "/ministries"]);
     return jsonOk({ ministry: row }, 201);
   } catch (err) {
     return jsonError(err);

@@ -7,7 +7,7 @@ import { InView } from "@/components/motion-primitives";
 import { getDb } from "@/db";
 import { blogPosts } from "@/db/schema/blogs";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 const CATEGORY_LABELS: Record<string, string> = {
   HOMILY: "Homily & Reflection",

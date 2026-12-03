@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { PublicPageHero } from "@/components/layout/public-page-hero";
 import { InView, Magnetic } from "@/components/motion-primitives";
 import { Card, StatusBadge } from "@/components/ui/card";
+import { SectionLoader, Spinner } from "@/components/ui/spinner";
 
 interface TrackResult {
   entityType: string;
@@ -99,10 +100,11 @@ export default function TrackRequestPage() {
                     <button
                       type="submit"
                       disabled={loading}
-                      className="inline-flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-full bg-umber px-7 py-3.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover sm:w-auto"
+                      className="inline-flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-full bg-umber px-7 py-3.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60 sm:w-auto"
                     >
+                      {loading && <Spinner className="h-4 w-4" />}
                       <span>{loading ? "Checking..." : "Track"}</span>
-                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                      {!loading && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
                     </button>
                   </Magnetic>
                 </form>
@@ -114,6 +116,12 @@ export default function TrackRequestPage() {
                 )}
               </Card>
             </InView>
+
+            {loading && !result && (
+              <Card>
+                <SectionLoader label="Looking up tracking code..." rows={3} />
+              </Card>
+            )}
 
             {result && (
               <InView>

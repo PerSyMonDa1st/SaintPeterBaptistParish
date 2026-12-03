@@ -13,6 +13,9 @@ import {
   Magnetic,
 } from "@/components/motion-primitives";
 import { Card } from "@/components/ui/card";
+import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
+import { useToast } from "@/components/ui/toast";
+import { getCached, setCached } from "@/lib/client-cache";
 import { DIRECT_GIVING_CHANNELS } from "@/lib/giving-channels";
 import { cn } from "@/lib/utils";
 
@@ -36,12 +39,26 @@ const INTENTION_CATEGORIES = [
   { value: "ANNIVERSARY", label: "Anniversary" },
 ] as const;
 
+const MASS_SCHEDULES_CACHE_KEY = "public:mass-schedules";
+
 export default function PublicMassesPage() {
-  const [schedules, setSchedules] = useState<ScheduleRow[]>([]);
+  const toast = useToast();
+  const initialSchedules = getCached<ScheduleRow[]>(MASS_SCHEDULES_CACHE_KEY);
+  const initialSelected = initialSchedules
+    ? (initialSchedules.find((s) => s.startTimePht.slice(0, 5) === "09:00") ?? initialSchedules[0])
+    : undefined;
+
+  const [schedules, setSchedules] = useState<ScheduleRow[]>(() => initialSchedules ?? []);
+  const [loadingSchedules, setLoadingSchedules] = useState(initialSchedules === undefined);
+  const [refreshingSchedules, setRefreshingSchedules] = useState(false);
   const [dayFilter, setDayFilter] = useState<"all" | "sunday" | "weekday">("all");
-  const [selectedScheduleId, setSelectedScheduleId] = useState<string | null>(null);
+  const [selectedScheduleId, setSelectedScheduleId] = useState<string | null>(
+    () => initialSelected?.id ?? null
+  );
   const [targetMassDate, setTargetMassDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [targetMassTime, setTargetMassTime] = useState("09:00");
+  const [targetMassTime, setTargetMassTime] = useState(
+    () => initialSelected?.startTimePht.slice(0, 5) ?? "09:00"
+  );
   const [intentionType, setIntentionType] = useState("THANKSGIVING");
   const [offeredFor, setOfferedFor] = useState("");
   const [requestedByName, setRequestedByName] = useState("");
@@ -49,21 +66,33 @@ export default function PublicMassesPage() {
   const [stipendPesos, setStipendPesos] = useState("0");
   const [result, setResult] = useState<{ trackingCode: string; hadStipend: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    const hasCached = getCached<ScheduleRow[]>(MASS_SCHEDULES_CACHE_KEY) !== undefined;
+    if (hasCached) {
+      setRefreshingSchedules(true);
+    } else {
+      setLoadingSchedules(true);
+    }
     fetch("/api/public/masses/schedules")
       .then((r) => r.json())
       .then((d: { schedules?: ScheduleRow[] }) => {
         const loaded = d.schedules ?? [];
         setSchedules(loaded);
+        setCached<ScheduleRow[]>(MASS_SCHEDULES_CACHE_KEY, loaded);
         const initial =
           loaded.find((s) => s.startTimePht.slice(0, 5) === "09:00") ?? loaded[0];
         if (initial) {
-          setSelectedScheduleId(initial.id);
-          setTargetMassTime(initial.startTimePht.slice(0, 5));
+          setSelectedScheduleId((prev) => prev ?? initial.id);
+          setTargetMassTime((prev) => prev || initial.startTimePht.slice(0, 5));
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        setLoadingSchedules(false);
+        setRefreshingSchedules(false);
+      });
   }, []);
 
   const visibleSchedules = useMemo(() => {
@@ -76,31 +105,43 @@ export default function PublicMassesPage() {
     e.preventDefault();
     setError(null);
     setResult(null);
-    const stipendCentavos = Math.max(0, Math.round(Number(stipendPesos || 0) * 100));
-    const res = await fetch("/api/public/mass-intentions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        massScheduleId: selectedScheduleId,
-        targetMassDate,
-        targetMassTime,
-        intentionType,
-        offeredFor,
-        requestedByName,
-        requestedByEmail: requestedByEmail || null,
-        stipendCentavos,
-      }),
-    });
-    const data = (await res.json()) as {
-      trackingCode?: string;
-      error?: string;
-    };
-    if (!res.ok) {
-      setError(data.error ?? "Failed to submit Mass intention");
-      return;
+    setSubmitting(true);
+    try {
+      const stipendCentavos = Math.max(0, Math.round(Number(stipendPesos || 0) * 100));
+      const res = await fetch("/api/public/mass-intentions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          massScheduleId: selectedScheduleId,
+          targetMassDate,
+          targetMassTime,
+          intentionType,
+          offeredFor,
+          requestedByName,
+          requestedByEmail: requestedByEmail || null,
+          stipendCentavos,
+        }),
+      });
+      const data = (await res.json()) as {
+        trackingCode?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        const errMsg = data.error ?? "Failed to submit Mass intention";
+        setError(errMsg);
+        toast.error(errMsg);
+        return;
+      }
+      setResult({ trackingCode: data.trackingCode!, hadStipend: stipendCentavos > 0 });
+      setOfferedFor("");
+      toast.success(`Mass intention submitted. Tracking code: ${data.trackingCode}`);
+    } catch {
+      const errMsg = "Network error while submitting Mass intention.";
+      setError(errMsg);
+      toast.error(errMsg);
+    } finally {
+      setSubmitting(false);
     }
-    setResult({ trackingCode: data.trackingCode!, hadStipend: stipendCentavos > 0 });
-    setOfferedFor("");
   }
 
   return (
@@ -154,7 +195,15 @@ export default function PublicMassesPage() {
                 </AnimatedBackground>
               </div>
 
-              {visibleSchedules.length === 0 ? (
+              {refreshingSchedules && !loadingSchedules && (
+                <div className="mb-3 flex justify-end">
+                  <InlineRefreshBadge label="Refreshing schedules..." />
+                </div>
+              )}
+
+              {loadingSchedules ? (
+                <SectionLoader label="Loading Mass schedules..." rows={4} />
+              ) : visibleSchedules.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-chiseled bg-limestone p-8 text-center text-sm text-muted-stone">
                   Mass schedules will appear here once published by the Parish Office.
                 </div>
@@ -394,10 +443,12 @@ export default function PublicMassesPage() {
                   <Magnetic intensity={0.14} range={84}>
                     <button
                       type="submit"
-                      className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-umber px-7 py-3.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
+                      disabled={submitting}
+                      className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-umber px-7 py-3.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
                     >
-                      <span>Submit Mass Intention</span>
-                      <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                      {submitting && <Spinner className="h-4 w-4" />}
+                      <span>{submitting ? "Sending Intention..." : "Submit Mass Intention"}</span>
+                      {!submitting && <ArrowUpRight className="h-4 w-4" aria-hidden="true" />}
                     </button>
                   </Magnetic>
                 </div>

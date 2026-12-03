@@ -10,7 +10,7 @@ import { getDb } from "@/db";
 import { ministries } from "@/db/schema/base-lookup";
 import { ministryMemberships } from "@/db/schema/facilities-registry";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 export default async function MinistriesPage() {
   let items: PublicMinistryItem[] = [];

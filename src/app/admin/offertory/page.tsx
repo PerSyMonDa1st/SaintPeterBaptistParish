@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Card, StatusBadge } from "@/components/ui/card";
+import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
+import { useToast } from "@/components/ui/toast";
+import { getCached, setCached } from "@/lib/client-cache";
 import { todayPhtDateString } from "@/lib/time-slots";
 
 const DENOMS = [
@@ -40,14 +43,28 @@ interface OffertoryRow {
   status: string;
 }
 
+interface OffertoryCacheData {
+  funds: Fund[];
+  counts: OffertoryRow[];
+  canCreate: boolean;
+  canVoid: boolean;
+}
+
+const OFFERTORY_CACHE_KEY = "admin:offertory";
+
 export default function AdminOffertoryPage() {
   const router = useRouter();
-  const [funds, setFunds] = useState<Fund[]>([]);
-  const [counts, setCounts] = useState<OffertoryRow[]>([]);
-  const [canCreate, setCanCreate] = useState(true);
-  const [canVoid, setCanVoid] = useState(true);
+  const toast = useToast();
+  const initialCached = getCached<OffertoryCacheData>(OFFERTORY_CACHE_KEY);
 
-  const [fundId, setFundId] = useState("");
+  const [funds, setFunds] = useState<Fund[]>(() => initialCached?.funds ?? []);
+  const [counts, setCounts] = useState<OffertoryRow[]>(() => initialCached?.counts ?? []);
+  const [canCreate, setCanCreate] = useState(() => initialCached?.canCreate ?? true);
+  const [canVoid, setCanVoid] = useState(() => initialCached?.canVoid ?? true);
+  const [loading, setLoading] = useState(!initialCached);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const [fundId, setFundId] = useState(() => initialCached?.funds[0]?.id ?? "");
   const [massDate, setMassDate] = useState(() => todayPhtDateString());
   const [massTimeLabel, setMassTimeLabel] = useState("08:00 AM Sunday Mass");
   const [witnessName, setWitnessName] = useState("");
@@ -55,8 +72,10 @@ export default function AdminOffertoryPage() {
     Object.fromEntries(DENOMS.map((d) => [d, 0]))
   );
   const [submitting, setSubmitting] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [formNotice, setFormNotice] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [countsNotice, setCountsNotice] = useState<string | null>(null);
+  const [countsError, setCountsError] = useState<string | null>(null);
 
   // Mark Deposited modal
   const [depositTarget, setDepositTarget] = useState<OffertoryRow | null>(null);
@@ -71,6 +90,11 @@ export default function AdminOffertoryPage() {
   const [voidError, setVoidError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
+    if (getCached<OffertoryCacheData>(OFFERTORY_CACHE_KEY)) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     try {
       const [fRes, cRes] = await Promise.all([
         fetch("/api/admin/funds"),
@@ -82,12 +106,12 @@ export default function AdminOffertoryPage() {
       }
       if (!fRes.ok) {
         const errJson = (await fRes.json().catch(() => ({}))) as { error?: string };
-        setError(errJson.error ?? "Failed to load parish funds");
+        setCountsError(errJson.error ?? "Failed to load parish funds");
         return;
       }
       if (!cRes.ok) {
         const errJson = (await cRes.json().catch(() => ({}))) as { error?: string };
-        setError(errJson.error ?? "Failed to load offertory counts");
+        setCountsError(errJson.error ?? "Failed to load offertory counts");
         return;
       }
 
@@ -98,15 +122,25 @@ export default function AdminOffertoryPage() {
         canVoid?: boolean;
       };
       const activeFunds = fj.funds.filter((f) => f.isActive);
-      setFunds(activeFunds);
+      const payload: OffertoryCacheData = {
+        funds: activeFunds,
+        counts: cj.counts ?? [],
+        canCreate: cj.canCreate ?? true,
+        canVoid: cj.canVoid ?? false,
+      };
+      setCached(OFFERTORY_CACHE_KEY, payload);
+      setFunds(payload.funds);
       setFundId((prev) =>
         prev && activeFunds.some((f) => f.id === prev) ? prev : (activeFunds[0]?.id ?? "")
       );
-      setCounts(cj.counts ?? []);
-      setCanCreate(cj.canCreate ?? true);
-      setCanVoid(cj.canVoid ?? false);
+      setCounts(payload.counts);
+      setCanCreate(payload.canCreate);
+      setCanVoid(payload.canVoid);
     } catch {
-      setError("Network error while loading offertory counts");
+      setCountsError("Network error while loading offertory counts");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
     }
   }, [router]);
 
@@ -134,11 +168,11 @@ export default function AdminOffertoryPage() {
   async function submitCount(e: React.FormEvent) {
     e.preventDefault();
     if (submitting) return;
-    setError(null);
-    setMessage(null);
+    setFormError(null);
+    setFormNotice(null);
 
     if (totalCentavos <= 0) {
-      setError("Please enter at least one bill or coin denomination before posting.");
+      setFormError("Please enter at least one bill or coin denomination before posting.");
       return;
     }
 
@@ -162,15 +196,21 @@ export default function AdminOffertoryPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setError(data.error ?? "Failed to record offertory count");
+        const msg = data.error ?? "Failed to record offertory count";
+        setFormError(msg);
+        toast.error(msg);
         return;
       }
-      setMessage(`Recorded PHP ${(totalCentavos / 100).toFixed(2)} to financial ledger.`);
+      const msg = `Recorded PHP ${(totalCentavos / 100).toFixed(2)} to financial ledger.`;
+      setFormNotice(msg);
+      toast.success(msg);
       setDenominations(Object.fromEntries(DENOMS.map((d) => [d, 0])));
       setWitnessName("");
       await loadData();
     } catch {
-      setError("Network error while recording offertory count");
+      const msg = "Network error while recording offertory count";
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -202,14 +242,21 @@ export default function AdminOffertoryPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setDepositError(data.error ?? "Failed to mark offertory deposited");
+        const msg = data.error ?? "Failed to mark offertory deposited";
+        setDepositError(msg);
+        toast.error(msg);
         return;
       }
       setDepositTarget(null);
-      setMessage("Offertory count marked DEPOSITED.");
+      setCountsError(null);
+      const msg = "Offertory count marked DEPOSITED.";
+      setCountsNotice(msg);
+      toast.success(msg);
       await loadData();
     } catch {
-      setDepositError("Network error while updating offertory count");
+      const msg = "Network error while updating offertory count";
+      setDepositError(msg);
+      toast.error(msg);
     } finally {
       setDepositBusy(false);
     }
@@ -241,14 +288,21 @@ export default function AdminOffertoryPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setVoidError(data.error ?? "Failed to void offertory count");
+        const msg = data.error ?? "Failed to void offertory count";
+        setVoidError(msg);
+        toast.error(msg);
         return;
       }
       setVoidTarget(null);
-      setMessage("Offertory count voided and reversing ledger entry posted.");
+      setCountsError(null);
+      const msg = "Offertory count voided and reversing ledger entry posted.";
+      setCountsNotice(msg);
+      toast.success(msg);
       await loadData();
     } catch {
-      setVoidError("Network error while voiding offertory count");
+      const msg = "Network error while voiding offertory count";
+      setVoidError(msg);
+      toast.error(msg);
     } finally {
       setVoidBusy(false);
     }
@@ -358,19 +412,26 @@ export default function AdminOffertoryPage() {
               <button
                 type="submit"
                 disabled={totalCentavos <= 0 || submitting || funds.length === 0}
-                className="whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {submitting ? "Posting..." : "Post Offertory Count"}
+                {submitting ? (
+                  <>
+                    <Spinner className="h-4 w-4" />
+                    <span>Posting...</span>
+                  </>
+                ) : (
+                  "Post Offertory Count"
+                )}
               </button>
             </div>
-            {error && (
+            {formError && (
               <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2 text-xs text-crimson-deep">
-                {error}
+                {formError}
               </p>
             )}
-            {message && (
+            {formNotice && (
               <p role="status" className="rounded-xl border border-olive/25 bg-olive-wash px-3.5 py-2 text-xs font-medium text-olive">
-                {message}
+                {formNotice}
               </p>
             )}
           </form>
@@ -379,8 +440,21 @@ export default function AdminOffertoryPage() {
         )}
       </Card>
 
-      <Card title="Recent Offertory Counts">
-        <ul className="divide-y divide-parchment text-sm">
+      <Card title="Recent Offertory Counts" action={<InlineRefreshBadge visible={refreshing} />}>
+        {countsError && (
+          <p role="alert" className="mb-4 rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2 text-xs text-crimson-deep">
+            {countsError}
+          </p>
+        )}
+        {countsNotice && (
+          <p role="status" className="mb-4 rounded-xl border border-olive/25 bg-olive-wash px-3.5 py-2 text-xs font-medium text-olive">
+            {countsNotice}
+          </p>
+        )}
+        {loading ? (
+          <SectionLoader label="Loading offertory counts..." rows={3} />
+        ) : (
+          <ul className="divide-y divide-parchment text-sm">
           {counts.length === 0 ? (
             <li className="py-6 text-center text-xs text-muted-stone">
               No offertory counts recorded yet.
@@ -435,7 +509,8 @@ export default function AdminOffertoryPage() {
               </li>
             ))
           )}
-        </ul>
+          </ul>
+        )}
       </Card>
 
       {depositTarget && (
@@ -499,9 +574,16 @@ export default function AdminOffertoryPage() {
                 <button
                   type="submit"
                   disabled={depositBusy}
-                  className="rounded-xl bg-olive px-4 py-2 text-xs font-semibold text-walnut-ink hover:opacity-90 disabled:opacity-60"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-olive px-4 py-2 text-xs font-semibold text-walnut-ink hover:opacity-90 disabled:opacity-60"
                 >
-                  {depositBusy ? "Saving..." : "Confirm Deposit"}
+                  {depositBusy ? (
+                    <>
+                      <Spinner className="h-3.5 w-3.5" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    "Confirm Deposit"
+                  )}
                 </button>
               </div>
             </form>
@@ -570,9 +652,16 @@ export default function AdminOffertoryPage() {
                 <button
                   type="submit"
                   disabled={voidBusy}
-                  className="rounded-xl bg-crimson px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-crimson-deep disabled:opacity-60"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-crimson px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-crimson-deep disabled:opacity-60"
                 >
-                  {voidBusy ? "Voiding..." : "Confirm Void"}
+                  {voidBusy ? (
+                    <>
+                      <Spinner className="h-3.5 w-3.5" />
+                      <span>Voiding...</span>
+                    </>
+                  ) : (
+                    "Confirm Void"
+                  )}
                 </button>
               </div>
             </form>

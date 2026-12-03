@@ -8,6 +8,7 @@ import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
 import { jsonError, jsonOk } from "@/lib/http";
 import { uuidv7 } from "@/lib/ids";
+import { safeRevalidatePath, safeRevalidatePaths } from "@/lib/revalidate";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 
 const createBlogSchema = z.object({
@@ -113,6 +114,8 @@ export async function POST(req: NextRequest) {
       });
     });
 
+    safeRevalidatePaths(["/", "/bulletins"]);
+    safeRevalidatePath("/bulletins/[slug]", "page");
     return jsonOk({ post: row }, 201);
   } catch (err) {
     return jsonError(err);

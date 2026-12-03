@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ParishEmblem } from "@/components/layout/parish-emblem";
 import { InView, Magnetic } from "@/components/motion-primitives";
+import { Spinner } from "@/components/ui/spinner";
 
 export default function AdminLoginPage() {
   const router = useRouter();
@@ -132,8 +133,17 @@ export default function AdminLoginPage() {
                   disabled={loading}
                   className="inline-flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-full bg-umber px-6 py-3.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
                 >
-                  <span>{loading ? "Signing in..." : "Sign In"}</span>
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  {loading ? (
+                    <>
+                      <Spinner className="h-4 w-4" />
+                      <span>Signing in...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Sign In</span>
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </>
+                  )}
                 </button>
               </Magnetic>
             </div>

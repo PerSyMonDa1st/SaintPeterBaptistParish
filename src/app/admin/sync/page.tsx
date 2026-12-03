@@ -4,6 +4,9 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
+import { useToast } from "@/components/ui/toast";
+import { getCached, setCached } from "@/lib/client-cache";
 import { formatPhtDateTime } from "@/lib/time";
 
 interface UnresolvedConflict {
@@ -113,23 +116,42 @@ function renderSnapshotEntries(
   );
 }
 
+interface NotificationsCacheData {
+  notifications: NotificationRow[];
+  counts: NotificationCounts;
+  canRetry: boolean;
+}
+
+const SYNC_CACHE_KEY = "admin:sync";
+const NOTIF_DEFAULT_CACHE_KEY = "admin:notifications:default";
+
 export default function AdminSyncPage() {
   const router = useRouter();
+  const toast = useToast();
+  const initialSync = getCached<SyncStatusData>(SYNC_CACHE_KEY);
+  const initialNotif = getCached<NotificationsCacheData>(NOTIF_DEFAULT_CACHE_KEY);
 
-  const [data, setData] = useState<SyncStatusData | null>(null);
-  const [loadingSync, setLoadingSync] = useState(true);
+  const [data, setData] = useState<SyncStatusData | null>(() => initialSync ?? null);
+  const [loadingSync, setLoadingSync] = useState(!initialSync);
+  const [refreshingSync, setRefreshingSync] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
-  const [notifications, setNotifications] = useState<NotificationRow[]>([]);
-  const [notifCounts, setNotifCounts] = useState<NotificationCounts>({
-    pending: 0,
-    sending: 0,
-    sent: 0,
-    failedPermanent: 0,
-    total: 0,
-  });
-  const [canRetryNotif, setCanRetryNotif] = useState(false);
-  const [loadingNotif, setLoadingNotif] = useState(true);
+  const [notifications, setNotifications] = useState<NotificationRow[]>(
+    () => initialNotif?.notifications ?? []
+  );
+  const [notifCounts, setNotifCounts] = useState<NotificationCounts>(
+    () =>
+      initialNotif?.counts ?? {
+        pending: 0,
+        sending: 0,
+        sent: 0,
+        failedPermanent: 0,
+        total: 0,
+      }
+  );
+  const [canRetryNotif, setCanRetryNotif] = useState(() => initialNotif?.canRetry ?? false);
+  const [loadingNotif, setLoadingNotif] = useState(!initialNotif);
+  const [refreshingNotif, setRefreshingNotif] = useState(false);
   const [processingNotif, setProcessingNotif] = useState(false);
 
   // Notification filters
@@ -137,9 +159,11 @@ export default function AdminSyncPage() {
   const [searchInput, setSearchInput] = useState("");
   const [appliedNotifFilter, setAppliedNotifFilter] = useState({ status: "ALL", q: "" });
 
-  // Page banners
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  // Scoped card banners
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [notifError, setNotifError] = useState<string | null>(null);
+  const [notifNotice, setNotifNotice] = useState<string | null>(null);
 
   // Confirm dialogs
   const [resolvingConflict, setResolvingConflict] = useState<UnresolvedConflict | null>(null);
@@ -151,7 +175,12 @@ export default function AdminSyncPage() {
   const [retryError, setRetryError] = useState<string | null>(null);
 
   const loadSyncStatus = useCallback(async () => {
-    setLoadingSync(true);
+    const hasCached = getCached<SyncStatusData>(SYNC_CACHE_KEY) !== undefined;
+    if (hasCached) {
+      setRefreshingSync(true);
+    } else {
+      setLoadingSync(true);
+    }
     try {
       const res = await fetch("/api/admin/sync/status");
       if (res.status === 401) {
@@ -163,15 +192,26 @@ export default function AdminSyncPage() {
         throw new Error(json.error ?? "Failed to load sync status.");
       }
       setData(json);
+      setCached<SyncStatusData>(SYNC_CACHE_KEY, json);
+      setSyncError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load sync status.");
+      setSyncError(err instanceof Error ? err.message : "Failed to load sync status.");
     } finally {
       setLoadingSync(false);
+      setRefreshingSync(false);
     }
   }, [router]);
 
   const loadNotifications = useCallback(async () => {
-    setLoadingNotif(true);
+    const isDefault =
+      (!appliedNotifFilter.status || appliedNotifFilter.status === "ALL") &&
+      !appliedNotifFilter.q;
+    const hasCached = isDefault && getCached<NotificationsCacheData>(NOTIF_DEFAULT_CACHE_KEY) !== undefined;
+    if (hasCached) {
+      setRefreshingNotif(true);
+    } else {
+      setLoadingNotif(true);
+    }
     try {
       const params = new URLSearchParams();
       if (appliedNotifFilter.status && appliedNotifFilter.status !== "ALL") {
@@ -195,15 +235,31 @@ export default function AdminSyncPage() {
       if (!res.ok) {
         throw new Error(json.error ?? "Failed to load notification outbox.");
       }
-      setNotifications(json.notifications ?? []);
-      setNotifCounts(
-        json.counts ?? { pending: 0, sending: 0, sent: 0, failedPermanent: 0, total: 0 }
-      );
-      setCanRetryNotif(Boolean(json.canRetry));
+      const nextNotifs = json.notifications ?? [];
+      const nextCounts = json.counts ?? {
+        pending: 0,
+        sending: 0,
+        sent: 0,
+        failedPermanent: 0,
+        total: 0,
+      };
+      const nextCanRetry = Boolean(json.canRetry);
+      setNotifications(nextNotifs);
+      setNotifCounts(nextCounts);
+      setCanRetryNotif(nextCanRetry);
+      setNotifError(null);
+      if (isDefault) {
+        setCached<NotificationsCacheData>(NOTIF_DEFAULT_CACHE_KEY, {
+          notifications: nextNotifs,
+          counts: nextCounts,
+          canRetry: nextCanRetry,
+        });
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load notification outbox.");
+      setNotifError(err instanceof Error ? err.message : "Failed to load notification outbox.");
     } finally {
       setLoadingNotif(false);
+      setRefreshingNotif(false);
     }
   }, [appliedNotifFilter, router]);
 
@@ -217,8 +273,8 @@ export default function AdminSyncPage() {
 
   async function triggerSync() {
     setSyncing(true);
-    setError(null);
-    setNotice(null);
+    setSyncError(null);
+    setSyncNotice(null);
     try {
       const res = await fetch("/api/admin/sync/trigger", { method: "POST" });
       if (res.status === 401) {
@@ -237,12 +293,14 @@ export default function AdminSyncPage() {
       };
       if (!res.ok) throw new Error(json.error ?? "Sync trigger failed");
       const s = json.summary ?? {};
-      setNotice(
-        `Sync complete: pushed ${s.pushedEvents ?? 0} event(s), pulled ${s.pulledEvents ?? 0} event(s), uploaded ${s.uploadedBlobs ?? 0} blob(s), downloaded ${s.downloadedBlobs ?? 0} blob(s), ${s.conflictsDetected ?? 0} conflict(s) detected.`
-      );
+      const msg = `Sync complete: pushed ${s.pushedEvents ?? 0} event(s), pulled ${s.pulledEvents ?? 0} event(s), uploaded ${s.uploadedBlobs ?? 0} blob(s), downloaded ${s.downloadedBlobs ?? 0} blob(s), ${s.conflictsDetected ?? 0} conflict(s) detected.`;
+      setSyncNotice(msg);
+      toast.success(msg);
       await Promise.all([loadSyncStatus(), loadNotifications()]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Sync failed");
+      const errMsg = err instanceof Error ? err.message : "Sync failed";
+      setSyncError(errMsg);
+      toast.error(errMsg);
     } finally {
       setSyncing(false);
     }
@@ -268,10 +326,14 @@ export default function AdminSyncPage() {
       }
       const resolvedEntity = resolvingConflict.entityType;
       setResolvingConflict(null);
-      setNotice(`Conflict for ${resolvedEntity} marked as reviewed.`);
+      const msg = `Conflict for ${resolvedEntity} marked as reviewed.`;
+      setSyncNotice(msg);
+      toast.success(msg);
       await loadSyncStatus();
     } catch (err) {
-      setResolveError(err instanceof Error ? err.message : "Failed to mark conflict as reviewed.");
+      const errMsg = err instanceof Error ? err.message : "Failed to mark conflict as reviewed.";
+      setResolveError(errMsg);
+      toast.error(errMsg);
     } finally {
       setResolveBusy(false);
     }
@@ -295,10 +357,14 @@ export default function AdminSyncPage() {
       }
       const recipient = retryingNotif.recipient;
       setRetryingNotif(null);
-      setNotice(`Notification for ${recipient} re-queued for delivery.`);
+      const msg = `Notification for ${recipient} re-queued for delivery.`;
+      setNotifNotice(msg);
+      toast.success(msg);
       await loadNotifications();
     } catch (err) {
-      setRetryError(err instanceof Error ? err.message : "Failed to queue notification retry.");
+      const errMsg = err instanceof Error ? err.message : "Failed to queue notification retry.";
+      setRetryError(errMsg);
+      toast.error(errMsg);
     } finally {
       setRetryBusy(false);
     }
@@ -306,8 +372,8 @@ export default function AdminSyncPage() {
 
   async function processPendingNotifications() {
     setProcessingNotif(true);
-    setError(null);
-    setNotice(null);
+    setNotifError(null);
+    setNotifNotice(null);
     try {
       const res = await fetch("/api/admin/notifications", { method: "POST" });
       if (res.status === 401) {
@@ -322,12 +388,14 @@ export default function AdminSyncPage() {
       if (!res.ok) {
         throw new Error(json.error ?? "Failed to process pending notifications.");
       }
-      setNotice(
-        `Outbox cycle complete: ${json.sent ?? 0} sent, ${json.failed ?? 0} failed.`
-      );
+      const msg = `Outbox cycle complete: ${json.sent ?? 0} sent, ${json.failed ?? 0} failed.`;
+      setNotifNotice(msg);
+      toast.success(msg);
       await loadNotifications();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to process pending notifications.");
+      const errMsg = err instanceof Error ? err.message : "Failed to process pending notifications.";
+      setNotifError(errMsg);
+      toast.error(errMsg);
     } finally {
       setProcessingNotif(false);
     }
@@ -347,31 +415,15 @@ export default function AdminSyncPage() {
     setAppliedNotifFilter({ status: "ALL", q: "" });
   }
 
-  const monitorSubtitle = loadingSync
-    ? "Loading..."
-    : data
-      ? `Active node: ${data.nodeId} (${data.nodeOrigin})`
-      : "Sync status unavailable";
+  const monitorSubtitle =
+    loadingSync && !data
+      ? "Loading..."
+      : data
+        ? `Active node: ${data.nodeId} (${data.nodeOrigin})`
+        : "Sync status unavailable";
 
   return (
     <div className="space-y-6">
-      {error && (
-        <p
-          role="alert"
-          className="rounded-2xl border border-crimson/25 bg-crimson-wash px-4 py-3 text-xs text-crimson-deep"
-        >
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p
-          role="status"
-          className="rounded-2xl border border-olive/25 bg-olive-wash px-4 py-3 text-xs text-olive"
-        >
-          {notice}
-        </p>
-      )}
-
       <Card
         title="Local & Cloud Synchronization Monitor"
         subtitle={monitorSubtitle}
@@ -381,13 +433,38 @@ export default function AdminSyncPage() {
               type="button"
               disabled={syncing}
               onClick={() => void triggerSync()}
-              className="whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
+              className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
             >
+              {syncing && <Spinner className="h-3.5 w-3.5" />}
               {syncing ? "Syncing..." : "Sync Now"}
             </button>
           ) : undefined
         }
       >
+        {syncError && (
+          <p
+            role="alert"
+            className="mb-4 rounded-2xl border border-crimson/25 bg-crimson-wash px-4 py-3 text-xs text-crimson-deep"
+          >
+            {syncError}
+          </p>
+        )}
+        {syncNotice && (
+          <p
+            role="status"
+            className="mb-4 rounded-2xl border border-olive/25 bg-olive-wash px-4 py-3 text-xs text-olive"
+          >
+            {syncNotice}
+          </p>
+        )}
+        {refreshingSync && !loadingSync && (
+          <div className="mb-3 flex justify-end">
+            <InlineRefreshBadge label="Refreshing sync monitor..." />
+          </div>
+        )}
+        {loadingSync && !data ? (
+          <SectionLoader label="Loading synchronization status..." rows={3} />
+        ) : null}
         {data && (
           <div className="space-y-4 text-sm">
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -514,13 +591,35 @@ export default function AdminSyncPage() {
               type="button"
               disabled={processingNotif}
               onClick={() => void processPendingNotifications()}
-              className="whitespace-nowrap rounded-xl border border-chiseled bg-paper px-3.5 py-2 text-xs font-semibold text-ink transition-colors hover:bg-travertine disabled:opacity-60"
+              className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl border border-chiseled bg-paper px-3.5 py-2 text-xs font-semibold text-ink transition-colors hover:bg-travertine disabled:opacity-60"
             >
+              {processingNotif && <Spinner className="h-3.5 w-3.5" />}
               {processingNotif ? "Processing..." : "Process Pending"}
             </button>
           ) : undefined
         }
       >
+        {notifError && (
+          <p
+            role="alert"
+            className="mb-4 rounded-2xl border border-crimson/25 bg-crimson-wash px-4 py-3 text-xs text-crimson-deep"
+          >
+            {notifError}
+          </p>
+        )}
+        {notifNotice && (
+          <p
+            role="status"
+            className="mb-4 rounded-2xl border border-olive/25 bg-olive-wash px-4 py-3 text-xs text-olive"
+          >
+            {notifNotice}
+          </p>
+        )}
+        {refreshingNotif && !loadingNotif && (
+          <div className="mb-3 flex justify-end">
+            <InlineRefreshBadge label="Refreshing notification outbox..." />
+          </div>
+        )}
         <div className="mb-5 grid gap-3 sm:grid-cols-4">
           <div className="rounded-xl border border-chiseled bg-limestone p-3.5">
             <div className="text-xs font-medium text-muted-stone">Pending</div>
@@ -591,15 +690,16 @@ export default function AdminSyncPage() {
           <div className="flex items-center gap-2">
             <button
               type="submit"
-              disabled={loadingNotif}
-              className="whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
+              disabled={loadingNotif || refreshingNotif}
+              className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
             >
+              {(loadingNotif || refreshingNotif) && <Spinner className="h-3.5 w-3.5" />}
               Filter
             </button>
             <button
               type="button"
               onClick={clearNotificationFilters}
-              disabled={loadingNotif}
+              disabled={loadingNotif || refreshingNotif}
               className="whitespace-nowrap rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink transition-colors hover:bg-travertine disabled:opacity-60"
             >
               Clear
@@ -625,7 +725,10 @@ export default function AdminSyncPage() {
               {loadingNotif ? (
                 <tr>
                   <td colSpan={8} className="py-8 text-center text-muted-stone">
-                    Loading notification outbox...
+                    <span className="inline-flex items-center gap-2">
+                      <Spinner className="h-4 w-4 text-umber" />
+                      Loading notification outbox...
+                    </span>
                   </td>
                 </tr>
               ) : notifications.length === 0 ? (

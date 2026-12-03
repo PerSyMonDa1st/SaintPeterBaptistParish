@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { GET as cronNotificationsGet } from "@/app/api/cron/notifications/route";
 import { hasCapability } from "@/lib/auth/rbac";
 import { buildSessionCookieOptions } from "@/lib/auth/session";
+import { clearClientCache, getCached, invalidateCache, setCached } from "@/lib/client-cache";
 import { getEnv, resetEnvCacheForTest } from "@/lib/env";
 import { generateTrackingCode, uuidv7 } from "@/lib/ids";
 import { isEmailDeliveryConfigured, renderEmailTemplate } from "@/lib/notifications/providers";
@@ -535,5 +536,32 @@ describe("Phase 2 Foundational Invariants", () => {
       }
       resetEnvCacheForTest();
     }
+  });
+
+  it("stores, retrieves, prefix-invalidates, and clears client-side SWR cache entries", () => {
+    clearClientCache();
+    expect(getCached<{ count: number }>("admin:sacraments")).toBeUndefined();
+
+    setCached("admin:sacraments", { count: 4 });
+    setCached("admin:sacraments:detail", { ok: true });
+    setCached("public:facilities", { list: ["Hall"] });
+
+    expect(getCached<{ count: number }>("admin:sacraments")).toEqual({ count: 4 });
+    expect(getCached<{ list: string[] }>("public:facilities")).toEqual({ list: ["Hall"] });
+
+    setCached("admin:sacraments", { count: 7 });
+    expect(getCached<{ count: number }>("admin:sacraments")).toEqual({ count: 7 });
+
+    invalidateCache("admin:sacraments");
+    expect(getCached("admin:sacraments")).toBeUndefined();
+    expect(getCached("admin:sacraments:detail")).toBeUndefined();
+    expect(getCached<{ list: string[] }>("public:facilities")).toEqual({ list: ["Hall"] });
+
+    invalidateCache();
+    expect(getCached("public:facilities")).toBeUndefined();
+
+    setCached("public:funds", ["General"]);
+    clearClientCache();
+    expect(getCached("public:funds")).toBeUndefined();
   });
 });

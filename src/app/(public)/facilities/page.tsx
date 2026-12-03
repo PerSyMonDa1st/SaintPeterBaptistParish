@@ -5,6 +5,9 @@ import { useEffect, useState } from "react";
 import { PublicPageHero } from "@/components/layout/public-page-hero";
 import { AnimatedGroup, InView, Magnetic } from "@/components/motion-primitives";
 import { Card } from "@/components/ui/card";
+import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
+import { useToast } from "@/components/ui/toast";
+import { getCached, setCached } from "@/lib/client-cache";
 
 interface FacilityOption {
   id: string;
@@ -20,10 +23,24 @@ interface EventRow {
   endsAt: string;
 }
 
+interface FacilitiesCacheData {
+  facilities: FacilityOption[];
+  events: EventRow[];
+}
+
+const FACILITIES_CACHE_KEY = "public:facilities";
+
 export default function PublicFacilitiesPage() {
-  const [facilities, setFacilities] = useState<FacilityOption[]>([]);
-  const [events, setEvents] = useState<EventRow[]>([]);
-  const [facilityId, setFacilityId] = useState("");
+  const toast = useToast();
+  const initialCached = getCached<FacilitiesCacheData>(FACILITIES_CACHE_KEY);
+
+  const [facilities, setFacilities] = useState<FacilityOption[]>(
+    () => initialCached?.facilities ?? []
+  );
+  const [events, setEvents] = useState<EventRow[]>(() => initialCached?.events ?? []);
+  const [loadingData, setLoadingData] = useState(initialCached === undefined);
+  const [refreshingData, setRefreshingData] = useState(false);
+  const [facilityId, setFacilityId] = useState(() => initialCached?.facilities[0]?.id ?? "");
   const [requesterName, setRequesterName] = useState("");
   const [requesterEmail, setRequesterEmail] = useState("");
   const [requesterPhone, setRequesterPhone] = useState("");
@@ -33,46 +50,73 @@ export default function PublicFacilitiesPage() {
   const [endTime, setEndTime] = useState("16:00");
   const [trackingCode, setTrackingCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    const hasCached = getCached<FacilitiesCacheData>(FACILITIES_CACHE_KEY) !== undefined;
+    if (hasCached) {
+      setRefreshingData(true);
+    } else {
+      setLoadingData(true);
+    }
     fetch("/api/public/facilities")
       .then((r) => r.json())
       .then((d: { facilities?: FacilityOption[]; events?: EventRow[] }) => {
         const fl = d.facilities ?? [];
+        const ev = d.events ?? [];
         setFacilities(fl);
-        if (fl[0]) setFacilityId(fl[0].id);
-        setEvents(d.events ?? []);
+        setEvents(ev);
+        setCached<FacilitiesCacheData>(FACILITIES_CACHE_KEY, { facilities: fl, events: ev });
+        if (fl[0]) setFacilityId((prev) => prev || fl[0].id);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        setLoadingData(false);
+        setRefreshingData(false);
+      });
   }, []);
 
   async function submitReservation(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setTrackingCode(null);
-    const startIso = new Date(`${date}T${startTime}:00+08:00`).toISOString();
-    const endIso = new Date(`${date}T${endTime}:00+08:00`).toISOString();
+    setSubmitting(true);
+    try {
+      const startIso = new Date(`${date}T${startTime}:00+08:00`).toISOString();
+      const endIso = new Date(`${date}T${endTime}:00+08:00`).toISOString();
 
-    const res = await fetch("/api/public/facilities/reservations", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        facilityId,
-        requesterName,
-        requesterEmail: requesterEmail || null,
-        requesterPhone,
-        purpose,
-        startIso,
-        endIso,
-      }),
-    });
-    const data = (await res.json()) as { trackingCode?: string; error?: string };
-    if (!res.ok) {
-      setError(data.error ?? "Reservation request failed");
-      return;
+      const res = await fetch("/api/public/facilities/reservations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          facilityId,
+          requesterName,
+          requesterEmail: requesterEmail || null,
+          requesterPhone,
+          purpose,
+          startIso,
+          endIso,
+        }),
+      });
+      const data = (await res.json()) as { trackingCode?: string; error?: string };
+      if (!res.ok) {
+        const errMsg = data.error ?? "Reservation request failed";
+        setError(errMsg);
+        toast.error(errMsg);
+        return;
+      }
+      setTrackingCode(data.trackingCode ?? null);
+      setPurpose("");
+      if (data.trackingCode) {
+        toast.success(`Reservation submitted. Tracking code: ${data.trackingCode}`);
+      }
+    } catch {
+      const errMsg = "Network error while submitting reservation request.";
+      setError(errMsg);
+      toast.error(errMsg);
+    } finally {
+      setSubmitting(false);
     }
-    setTrackingCode(data.trackingCode ?? null);
-    setPurpose("");
   }
 
   return (
@@ -93,8 +137,15 @@ export default function PublicFacilitiesPage() {
                 eyebrow="Calendar"
                 title="Upcoming Parish Events"
                 subtitle="Published parish activities, feast celebrations, and ministry gatherings."
+                action={
+                  refreshingData && !loadingData ? (
+                    <InlineRefreshBadge label="Refreshing..." />
+                  ) : undefined
+                }
               >
-                {events.length === 0 ? (
+                {loadingData ? (
+                  <SectionLoader label="Loading upcoming events..." rows={3} />
+                ) : events.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-chiseled bg-limestone p-8 text-center">
                     <CalendarDays className="mx-auto h-6 w-6 text-ash-stone" aria-hidden="true" />
                     <p className="mt-3 text-sm text-muted-stone">
@@ -158,13 +209,18 @@ export default function PublicFacilitiesPage() {
                     value={facilityId}
                     onChange={(e) => setFacilityId(e.target.value)}
                     required
+                    disabled={loadingData && facilities.length === 0}
                     className="w-full rounded-xl border px-4 py-3"
                   >
-                    {facilities.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.name} {f.capacity ? `(Capacity: ${f.capacity})` : ""}
-                      </option>
-                    ))}
+                    {loadingData && facilities.length === 0 ? (
+                      <option value="">Loading venues...</option>
+                    ) : (
+                      facilities.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.name} {f.capacity ? `(Capacity: ${f.capacity})` : ""}
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
 
@@ -287,11 +343,12 @@ export default function PublicFacilitiesPage() {
                   <Magnetic intensity={0.14} range={84}>
                     <button
                       type="submit"
-                      disabled={!facilityId}
-                      className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-umber px-7 py-3.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
+                      disabled={submitting || !facilityId}
+                      className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-umber px-7 py-3.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
                     >
-                      <span>Submit Request</span>
-                      <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                      {submitting && <Spinner className="h-4 w-4" />}
+                      <span>{submitting ? "Sending Request..." : "Submit Request"}</span>
+                      {!submitting && <ArrowUpRight className="h-4 w-4" aria-hidden="true" />}
                     </button>
                   </Magnetic>
                 </div>

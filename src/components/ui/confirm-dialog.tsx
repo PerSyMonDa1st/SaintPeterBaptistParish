@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useId } from "react";
+import { Spinner } from "@/components/ui/spinner";
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -93,9 +94,16 @@ export function ConfirmDialog({
             type="button"
             disabled={busy}
             onClick={() => void onConfirm()}
-            className={`whitespace-nowrap rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${confirmClass}`}
+            className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${confirmClass}`}
           >
-            {busy ? "Processing..." : confirmLabel}
+            {busy ? (
+              <>
+                <Spinner className="h-3.5 w-3.5" />
+                <span>Processing...</span>
+              </>
+            ) : (
+              confirmLabel
+            )}
           </button>
         </div>
       </div>

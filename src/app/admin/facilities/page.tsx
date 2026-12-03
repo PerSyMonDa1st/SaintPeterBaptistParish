@@ -4,6 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
+import { useToast } from "@/components/ui/toast";
+import { getCached, setCached } from "@/lib/client-cache";
 import {
   formatDatePht,
   formatTimePht,
@@ -66,18 +69,50 @@ function formatPhp(centavos: number): string {
   })}`;
 }
 
+interface FacilitiesCacheData {
+  facilities: FacilityRow[];
+  reservations: ReservationRow[];
+  ministries: MinistryOption[];
+  events: ParishEventRow[];
+  canManage: boolean;
+  canRequestOwn: boolean;
+  userMinistryId: string | null;
+}
+
+const FACILITIES_CACHE_KEY = "admin:facilities";
+
 export default function AdminFacilitiesPage() {
   const router = useRouter();
-  const [facilities, setFacilities] = useState<FacilityRow[]>([]);
-  const [reservations, setReservations] = useState<ReservationRow[]>([]);
-  const [ministries, setMinistries] = useState<MinistryOption[]>([]);
-  const [events, setEvents] = useState<ParishEventRow[]>([]);
-  const [canManage, setCanManage] = useState(true);
-  const [canRequestOwn, setCanRequestOwn] = useState(false);
-  const [userMinistryId, setUserMinistryId] = useState<string | null>(null);
+  const toast = useToast();
+  const initialCached = getCached<FacilitiesCacheData>(FACILITIES_CACHE_KEY);
 
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [facilities, setFacilities] = useState<FacilityRow[]>(
+    () => initialCached?.facilities ?? []
+  );
+  const [reservations, setReservations] = useState<ReservationRow[]>(
+    () => initialCached?.reservations ?? []
+  );
+  const [ministries, setMinistries] = useState<MinistryOption[]>(
+    () => initialCached?.ministries ?? []
+  );
+  const [events, setEvents] = useState<ParishEventRow[]>(() => initialCached?.events ?? []);
+  const [canManage, setCanManage] = useState(() => initialCached?.canManage ?? true);
+  const [canRequestOwn, setCanRequestOwn] = useState(
+    () => initialCached?.canRequestOwn ?? false
+  );
+  const [userMinistryId, setUserMinistryId] = useState<string | null>(
+    () => initialCached?.userMinistryId ?? null
+  );
+  const [loading, setLoading] = useState(!initialCached);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [facError, setFacError] = useState<string | null>(null);
+  const [facNotice, setFacNotice] = useState<string | null>(null);
+  const [eventError, setEventError] = useState<string | null>(null);
+  const [eventNotice, setEventNotice] = useState<string | null>(null);
+  const [resError, setResError] = useState<string | null>(null);
+  const [resNotice, setResNotice] = useState<string | null>(null);
 
   // Create Facility form
   const [facName, setFacName] = useState("");
@@ -120,8 +155,14 @@ export default function AdminFacilitiesPage() {
   const [editEventError, setEditEventError] = useState<string | null>(null);
 
   // Walk-in / Ministry Reservation form
-  const [resFacilityId, setResFacilityId] = useState("");
-  const [resMinistryId, setResMinistryId] = useState("");
+  const [resFacilityId, setResFacilityId] = useState(
+    () => initialCached?.facilities.find((f) => f.isActive)?.id ?? ""
+  );
+  const [resMinistryId, setResMinistryId] = useState(() =>
+    initialCached && !initialCached.canManage && initialCached.userMinistryId
+      ? initialCached.userMinistryId
+      : ""
+  );
   const [resRequesterName, setResRequesterName] = useState("");
   const [resRequesterPhone, setResRequesterPhone] = useState("");
   const [resRequesterEmail, setResRequesterEmail] = useState("");
@@ -155,51 +196,75 @@ export default function AdminFacilitiesPage() {
   const [confirmError, setConfirmError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const [fRes, eRes] = await Promise.all([
-      fetch("/api/admin/facilities"),
-      fetch("/api/admin/events"),
-    ]);
-    if (fRes.status === 401 || eRes.status === 401) {
-      router.push("/admin/login");
-      return;
+    setLoadError(null);
+    if (getCached<FacilitiesCacheData>(FACILITIES_CACHE_KEY)) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
     }
-    if (!fRes.ok) {
-      const errJson = (await fRes.json().catch(() => ({}))) as { error?: string };
-      setError(errJson.error ?? "Failed to load facilities and reservations");
-      return;
-    }
-    if (!eRes.ok) {
-      const errJson = (await eRes.json().catch(() => ({}))) as { error?: string };
-      setError(errJson.error ?? "Failed to load parish events");
-      return;
-    }
+    try {
+      const [fRes, eRes] = await Promise.all([
+        fetch("/api/admin/facilities"),
+        fetch("/api/admin/events"),
+      ]);
+      if (fRes.status === 401 || eRes.status === 401) {
+        router.push("/admin/login");
+        return;
+      }
+      if (!fRes.ok) {
+        const errJson = (await fRes.json().catch(() => ({}))) as { error?: string };
+        setLoadError(errJson.error ?? "Failed to load facilities and reservations");
+        return;
+      }
+      if (!eRes.ok) {
+        const errJson = (await eRes.json().catch(() => ({}))) as { error?: string };
+        setLoadError(errJson.error ?? "Failed to load parish events");
+        return;
+      }
 
-    const fJson = (await fRes.json()) as {
-      facilities: FacilityRow[];
-      reservations: ReservationRow[];
-      ministries: MinistryOption[];
-      canManage: boolean;
-      canRequestOwn: boolean;
-      userMinistryId: string | null;
-    };
-    const eJson = (await eRes.json()) as { events: ParishEventRow[] };
+      const fJson = (await fRes.json()) as {
+        facilities: FacilityRow[];
+        reservations: ReservationRow[];
+        ministries: MinistryOption[];
+        canManage: boolean;
+        canRequestOwn: boolean;
+        userMinistryId: string | null;
+      };
+      const eJson = (await eRes.json()) as { events: ParishEventRow[] };
 
-    setFacilities(fJson.facilities);
-    setReservations(fJson.reservations);
-    setMinistries(fJson.ministries ?? []);
-    setCanManage(fJson.canManage);
-    setCanRequestOwn(fJson.canRequestOwn);
-    setUserMinistryId(fJson.userMinistryId);
-    setEvents(eJson.events);
+      const payload: FacilitiesCacheData = {
+        facilities: fJson.facilities,
+        reservations: fJson.reservations,
+        ministries: fJson.ministries ?? [],
+        events: eJson.events,
+        canManage: fJson.canManage,
+        canRequestOwn: fJson.canRequestOwn,
+        userMinistryId: fJson.userMinistryId,
+      };
+      setCached(FACILITIES_CACHE_KEY, payload);
 
-    const firstActive = fJson.facilities.find((f) => f.isActive);
-    setResFacilityId((prev) =>
-      prev && fJson.facilities.some((f) => f.id === prev && f.isActive)
-        ? prev
-        : (firstActive?.id ?? "")
-    );
-    if (!fJson.canManage && fJson.userMinistryId) {
-      setResMinistryId(fJson.userMinistryId);
+      setFacilities(payload.facilities);
+      setReservations(payload.reservations);
+      setMinistries(payload.ministries);
+      setCanManage(payload.canManage);
+      setCanRequestOwn(payload.canRequestOwn);
+      setUserMinistryId(payload.userMinistryId);
+      setEvents(payload.events);
+
+      const firstActive = payload.facilities.find((f) => f.isActive);
+      setResFacilityId((prev) =>
+        prev && payload.facilities.some((f) => f.id === prev && f.isActive)
+          ? prev
+          : (firstActive?.id ?? "")
+      );
+      if (!payload.canManage && payload.userMinistryId) {
+        setResMinistryId(payload.userMinistryId);
+      }
+    } catch {
+      setLoadError("Network error while loading facilities workspace");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
     }
   }, [router]);
 
@@ -223,17 +288,17 @@ export default function AdminFacilitiesPage() {
   async function handleCreateFacility(e: React.FormEvent) {
     e.preventDefault();
     if (facCreating) return;
-    setError(null);
-    setNotice(null);
+    setFacError(null);
+    setFacNotice(null);
 
     const feePhp = Number(facFeePhp || "0");
     if (Number.isNaN(feePhp) || feePhp < 0) {
-      setError("Suggested fee must be a valid non-negative number.");
+      setFacError("Suggested fee must be a valid non-negative number.");
       return;
     }
     const capacityVal = facCapacity.trim() ? Number(facCapacity.trim()) : null;
     if (capacityVal !== null && (!Number.isInteger(capacityVal) || capacityVal <= 0)) {
-      setError("Capacity must be a positive whole number.");
+      setFacError("Capacity must be a positive whole number.");
       return;
     }
 
@@ -255,15 +320,22 @@ export default function AdminFacilitiesPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setError(data.error ?? "Failed to create facility");
+        const msg = data.error ?? "Failed to create facility";
+        setFacError(msg);
+        toast.error(msg);
         return;
       }
       setFacName("");
       setFacCapacity("");
       setFacFeePhp("0");
       setFacPublic(true);
-      setNotice("Parish facility added.");
+      setFacNotice("Parish facility added.");
+      toast.success("Parish facility added.");
       await load();
+    } catch {
+      const msg = "Network error while creating facility";
+      setFacError(msg);
+      toast.error(msg);
     } finally {
       setFacCreating(false);
     }
@@ -312,11 +384,15 @@ export default function AdminFacilitiesPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setEditFacError(data.error ?? "Failed to update facility");
+        const msg = data.error ?? "Failed to update facility";
+        setEditFacError(msg);
+        toast.error(msg);
         return;
       }
       setEditingFac(null);
-      setNotice("Facility updated.");
+      setFacError(null);
+      setFacNotice("Facility updated.");
+      toast.success("Facility updated.");
       await load();
     } finally {
       setEditFacBusy(false);
@@ -326,17 +402,17 @@ export default function AdminFacilitiesPage() {
   async function publishEvent(e: React.FormEvent) {
     e.preventDefault();
     if (eventCreating) return;
-    setError(null);
-    setNotice(null);
+    setEventError(null);
+    setEventNotice(null);
 
     const startsAt = phtDateTimeToIso(eventDate, eventStart);
     const endsAt = phtDateTimeToIso(eventDate, eventEnd);
     if (!startsAt || !endsAt) {
-      setError("Enter a valid PHT date and start/end time for the parish event.");
+      setEventError("Enter a valid PHT date and start/end time for the parish event.");
       return;
     }
     if (new Date(endsAt) <= new Date(startsAt)) {
-      setError("Event end time must be strictly after start time.");
+      setEventError("Event end time must be strictly after start time.");
       return;
     }
 
@@ -361,13 +437,20 @@ export default function AdminFacilitiesPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setError(data.error ?? "Failed to publish parish event");
+        const msg = data.error ?? "Failed to publish parish event";
+        setEventError(msg);
+        toast.error(msg);
         return;
       }
       setEventTitle("");
       setEventDesc("");
-      setNotice("Parish event published.");
+      setEventNotice("Parish event published.");
+      toast.success("Parish event published.");
       await load();
+    } catch {
+      const msg = "Network error while publishing parish event";
+      setEventError(msg);
+      toast.error(msg);
     } finally {
       setEventCreating(false);
     }
@@ -424,11 +507,15 @@ export default function AdminFacilitiesPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setEditEventError(data.error ?? "Failed to update parish event");
+        const msg = data.error ?? "Failed to update parish event";
+        setEditEventError(msg);
+        toast.error(msg);
         return;
       }
       setEditingEvent(null);
-      setNotice("Parish event updated.");
+      setEventError(null);
+      setEventNotice("Parish event updated.");
+      toast.success("Parish event updated.");
       await load();
     } finally {
       setEditEventBusy(false);
@@ -438,17 +525,17 @@ export default function AdminFacilitiesPage() {
   async function handleCreateReservation(e: React.FormEvent) {
     e.preventDefault();
     if (resCreating) return;
-    setError(null);
-    setNotice(null);
+    setResError(null);
+    setResNotice(null);
 
     const startIso = phtDateTimeToIso(resDate, resStart);
     const endIso = phtDateTimeToIso(resDate, resEnd);
     if (!startIso || !endIso) {
-      setError("Enter a valid PHT date and start/end time for the reservation.");
+      setResError("Enter a valid PHT date and start/end time for the reservation.");
       return;
     }
     if (new Date(endIso) <= new Date(startIso)) {
-      setError("Reservation end time must be strictly after start time.");
+      setResError("Reservation end time must be strictly after start time.");
       return;
     }
 
@@ -478,7 +565,9 @@ export default function AdminFacilitiesPage() {
         reservation?: { trackingCode: string; status: string };
       };
       if (!res.ok) {
-        setError(data.error ?? "Failed to create facility reservation");
+        const msg = data.error ?? "Failed to create facility reservation";
+        setResError(msg);
+        toast.error(msg);
         return;
       }
       setResRequesterName("");
@@ -486,10 +575,14 @@ export default function AdminFacilitiesPage() {
       setResRequesterEmail("");
       setResPurpose("");
       setResApproveNow(false);
-      setNotice(
-        `Reservation ${data.reservation?.trackingCode ?? ""} created (${data.reservation?.status ?? "PENDING_APPROVAL"}).`
-      );
+      const msg = `Reservation ${data.reservation?.trackingCode ?? ""} created (${data.reservation?.status ?? "PENDING_APPROVAL"}).`;
+      setResNotice(msg);
+      toast.success(msg);
       await load();
+    } catch {
+      const msg = "Network error while creating facility reservation";
+      setResError(msg);
+      toast.error(msg);
     } finally {
       setResCreating(false);
     }
@@ -537,12 +630,17 @@ export default function AdminFacilitiesPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setApproveError(data.error ?? "Failed to approve facility reservation");
+        const msg = data.error ?? "Failed to approve facility reservation";
+        setApproveError(msg);
+        toast.error(msg);
         return;
       }
       const code = approvingRes.trackingCode;
       setApprovingRes(null);
-      setNotice(`Reservation ${code} approved and slot locked.`);
+      setResError(null);
+      const msg = `Reservation ${code} approved and slot locked.`;
+      setResNotice(msg);
+      toast.success(msg);
       await load();
     } finally {
       setApproveBusy(false);
@@ -556,8 +654,10 @@ export default function AdminFacilitiesPage() {
     try {
       let res: Response;
       let successMsg = "";
+      let scope: "fac" | "event" | "res" = "res";
 
       if (confirmState.kind === "TOGGLE_FACILITY") {
+        scope = "fac";
         const nextActive = !confirmState.fac.isActive;
         res = await fetch(`/api/admin/facilities/${confirmState.fac.id}`, {
           method: "PATCH",
@@ -566,11 +666,13 @@ export default function AdminFacilitiesPage() {
         });
         successMsg = `Facility ${confirmState.fac.name} ${nextActive ? "enabled" : "disabled"}.`;
       } else if (confirmState.kind === "DELETE_FACILITY") {
+        scope = "fac";
         res = await fetch(`/api/admin/facilities/${confirmState.fac.id}`, {
           method: "DELETE",
         });
         successMsg = `Facility ${confirmState.fac.name} deleted.`;
       } else if (confirmState.kind === "DELETE_EVENT") {
+        scope = "event";
         res = await fetch(`/api/admin/events/${confirmState.ev.id}`, {
           method: "DELETE",
         });
@@ -601,12 +703,24 @@ export default function AdminFacilitiesPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setConfirmError(data.error ?? "Action failed");
+        const msg = data.error ?? "Action failed";
+        setConfirmError(msg);
+        toast.error(msg);
         return;
       }
 
       setConfirmState(null);
-      setNotice(successMsg);
+      if (scope === "fac") {
+        setFacError(null);
+        setFacNotice(successMsg);
+      } else if (scope === "event") {
+        setEventError(null);
+        setEventNotice(successMsg);
+      } else {
+        setResError(null);
+        setResNotice(successMsg);
+      }
+      toast.success(successMsg);
       await load();
     } finally {
       setConfirmBusy(false);
@@ -656,25 +770,17 @@ export default function AdminFacilitiesPage() {
 
   return (
     <div className="space-y-8">
-      {(error || notice) && (
-        <div className="space-y-2">
-          {error && (
-            <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-sm text-crimson-deep">
-              {error}
-            </p>
-          )}
-          {notice && (
-            <p role="status" className="rounded-xl border border-olive/30 bg-olive-wash p-3 text-sm text-olive">
-              {notice}
-            </p>
-          )}
-        </div>
+      {loadError && (
+        <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-sm text-crimson-deep">
+          {loadError}
+        </p>
       )}
 
       <Card
         eyebrow="Venues & Spaces"
         title="Parish Facilities & Venues"
         subtitle="Configure parish halls, chapels, capacity, suggested fees, and public booking availability."
+        action={<InlineRefreshBadge visible={refreshing} />}
       >
         {canManage && (
           <form onSubmit={handleCreateFacility} className="mb-6 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-5">
@@ -739,15 +845,40 @@ export default function AdminFacilitiesPage() {
               <button
                 type="submit"
                 disabled={facCreating}
-                className="whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
+                className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
               >
-                {facCreating ? "Adding..." : "Add Facility"}
+                {facCreating ? (
+                  <>
+                    <Spinner className="h-4 w-4" />
+                    <span>Adding...</span>
+                  </>
+                ) : (
+                  "Add Facility"
+                )}
               </button>
             </div>
           </form>
         )}
 
-        <ul className="divide-y divide-parchment text-sm">
+        {(facError || facNotice) && (
+          <div className="mb-4 space-y-2">
+            {facError && (
+              <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
+                {facError}
+              </p>
+            )}
+            {facNotice && (
+              <p role="status" className="rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
+                {facNotice}
+              </p>
+            )}
+          </div>
+        )}
+
+        {loading ? (
+          <SectionLoader label="Loading parish facilities..." rows={3} />
+        ) : (
+          <ul className="divide-y divide-parchment text-sm">
           {facilities.length === 0 ? (
             <li className="py-6 text-center text-xs text-muted-stone">
               No facilities configured yet.
@@ -798,13 +929,15 @@ export default function AdminFacilitiesPage() {
               </li>
             ))
           )}
-        </ul>
+          </ul>
+        )}
       </Card>
 
       <Card
         eyebrow="Parish Calendar"
         title="Parish Events"
         subtitle="Publish and manage liturgical and community events shown on the public Facilities & Events page."
+        action={<InlineRefreshBadge visible={refreshing} />}
       >
         {canManage && (
           <form onSubmit={publishEvent} className="mb-6 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
@@ -927,15 +1060,40 @@ export default function AdminFacilitiesPage() {
               <button
                 type="submit"
                 disabled={eventCreating}
-                className="whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
+                className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
               >
-                {eventCreating ? "Publishing..." : "Publish Event"}
+                {eventCreating ? (
+                  <>
+                    <Spinner className="h-4 w-4" />
+                    <span>Publishing...</span>
+                  </>
+                ) : (
+                  "Publish Event"
+                )}
               </button>
             </div>
           </form>
         )}
 
-        <ul className="divide-y divide-parchment text-sm">
+        {(eventError || eventNotice) && (
+          <div className="mb-4 space-y-2">
+            {eventError && (
+              <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
+                {eventError}
+              </p>
+            )}
+            {eventNotice && (
+              <p role="status" className="rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
+                {eventNotice}
+              </p>
+            )}
+          </div>
+        )}
+
+        {loading ? (
+          <SectionLoader label="Loading parish events..." rows={3} />
+        ) : (
+          <ul className="divide-y divide-parchment text-sm">
           {events.length === 0 ? (
             <li className="py-6 text-center text-xs text-muted-stone">
               No parish events published yet.
@@ -989,13 +1147,15 @@ export default function AdminFacilitiesPage() {
               );
             })
           )}
-        </ul>
+          </ul>
+        )}
       </Card>
 
       <Card
         eyebrow="Venue Queue"
         title="Facility Reservations Queue (Conflict-Protected)"
         subtitle="Create walk-in or ministry reservations and approve, complete, decline, cancel, or remove bookings safely."
+        action={<InlineRefreshBadge visible={refreshing} />}
       >
         {(canManage || canRequestOwn) && (
           <form onSubmit={handleCreateReservation} className="mb-6 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
@@ -1151,15 +1311,40 @@ export default function AdminFacilitiesPage() {
               <button
                 type="submit"
                 disabled={resCreating || activeFacilities.length === 0}
-                className="whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
+                className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
               >
-                {resCreating ? "Creating..." : "Create Reservation"}
+                {resCreating ? (
+                  <>
+                    <Spinner className="h-4 w-4" />
+                    <span>Creating...</span>
+                  </>
+                ) : (
+                  "Create Reservation"
+                )}
               </button>
             </div>
           </form>
         )}
 
-        <div className="overflow-x-auto">
+        {(resError || resNotice) && (
+          <div className="mb-4 space-y-2">
+            {resError && (
+              <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
+                {resError}
+              </p>
+            )}
+            {resNotice && (
+              <p role="status" className="rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
+                {resNotice}
+              </p>
+            )}
+          </div>
+        )}
+
+        {loading ? (
+          <SectionLoader label="Loading facility reservations..." rows={4} />
+        ) : (
+          <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-chiseled text-muted-stone">
               <tr>
@@ -1279,7 +1464,8 @@ export default function AdminFacilitiesPage() {
               )}
             </tbody>
           </table>
-        </div>
+          </div>
+        )}
       </Card>
 
       {editingFac && (
@@ -1378,9 +1564,16 @@ export default function AdminFacilitiesPage() {
                 <button
                   type="submit"
                   disabled={editFacBusy}
-                  className="rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
                 >
-                  {editFacBusy ? "Saving..." : "Save Facility"}
+                  {editFacBusy ? (
+                    <>
+                      <Spinner className="h-3.5 w-3.5" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    "Save Facility"
+                  )}
                 </button>
               </div>
             </form>
@@ -1544,9 +1737,16 @@ export default function AdminFacilitiesPage() {
                 <button
                   type="submit"
                   disabled={editEventBusy}
-                  className="rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
                 >
-                  {editEventBusy ? "Saving..." : "Save Event"}
+                  {editEventBusy ? (
+                    <>
+                      <Spinner className="h-3.5 w-3.5" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    "Save Event"
+                  )}
                 </button>
               </div>
             </form>
@@ -1639,9 +1839,16 @@ export default function AdminFacilitiesPage() {
                 <button
                   type="submit"
                   disabled={approveBusy}
-                  className="rounded-xl bg-olive px-4 py-2 text-xs font-semibold text-walnut-ink hover:opacity-90 disabled:opacity-60"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-olive px-4 py-2 text-xs font-semibold text-walnut-ink hover:opacity-90 disabled:opacity-60"
                 >
-                  {approveBusy ? "Saving..." : "Confirm Approval"}
+                  {approveBusy ? (
+                    <>
+                      <Spinner className="h-3.5 w-3.5" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    "Confirm Approval"
+                  )}
                 </button>
               </div>
             </form>

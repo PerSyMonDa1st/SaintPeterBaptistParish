@@ -27,6 +27,8 @@ import {
   DisclosureContent,
   DisclosureTrigger,
 } from "@/components/motion-primitives";
+import { useNavigationPending } from "@/components/ui/navigation-progress";
+import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 
 interface NavItem {
@@ -88,6 +90,7 @@ const ADMIN_GROUPS: Array<{ label: string; items: NavItem[] }> = [
 
 export function AdminNav({ capabilities }: { capabilities?: readonly string[] }) {
   const pathname = usePathname();
+  const { pendingPath } = useNavigationPending();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const capSet = capabilities ? new Set(capabilities) : null;
@@ -104,32 +107,43 @@ export function AdminNav({ capabilities }: { capabilities?: readonly string[] })
       : pathname === href ||
         (href !== "/admin/sacraments" && pathname.startsWith(`${href}/`));
 
-  const activeHref =
-    visibleGroups.flatMap((g) => g.items).find((item) => isActive(item.href))?.href ?? "/admin";
+  const allVisibleItems = visibleGroups.flatMap((g) => g.items);
+  const activeHref = allVisibleItems.find((item) => isActive(item.href))?.href ?? "/admin";
+  const pendingHref =
+    pendingPath && allVisibleItems.some((item) => item.href === pendingPath)
+      ? pendingPath
+      : null;
+  const effectiveHref = pendingHref ?? activeHref;
 
   const renderGroupLinks = (items: NavItem[], onSelect?: () => void) => (
     <div className="flex flex-col gap-0.5">
       <AnimatedBackground
-        value={items.some((i) => i.href === activeHref) ? activeHref : ""}
+        value={items.some((i) => i.href === effectiveHref) ? effectiveHref : ""}
         className="rounded-xl bg-umber shadow-xs"
         transition={{ type: "spring", bounce: 0.1, duration: 0.16 }}
       >
         {items.map((item) => {
-          const active = item.href === activeHref;
+          const isPending = pendingHref === item.href && item.href !== activeHref;
+          const active = item.href === effectiveHref;
           const Icon = item.icon;
           return (
             <Link
               key={item.href}
               data-id={item.href}
               href={item.href}
+              prefetch={true}
               onClick={onSelect}
-              aria-current={active ? "page" : undefined}
+              aria-current={item.href === activeHref ? "page" : undefined}
               className={cn(
                 "w-full justify-start rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors",
                 active ? "text-walnut-ink" : "text-ink hover:bg-paper hover:text-umber"
               )}
             >
-              <Icon className="h-4 w-4 shrink-0 opacity-85" aria-hidden="true" />
+              {isPending ? (
+                <Spinner className="h-4 w-4 shrink-0" />
+              ) : (
+                <Icon className="h-4 w-4 shrink-0 opacity-85" aria-hidden="true" />
+              )}
               <span>{item.label}</span>
             </Link>
           );

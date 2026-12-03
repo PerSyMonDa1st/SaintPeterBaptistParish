@@ -9,6 +9,7 @@ import { getEnv } from "@/lib/env";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { uuidv7 } from "@/lib/ids";
 import { parseAndSanitizeLivestreamUrl } from "@/lib/livestream/embed";
+import { safeRevalidatePaths } from "@/lib/revalidate";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 import "@/lib/masses/sync-applier";
 
@@ -146,6 +147,7 @@ export async function POST(req: NextRequest) {
       });
     });
 
+    safeRevalidatePaths(["/"]);
     return jsonOk({ stream: row }, 201);
   } catch (err) {
     return jsonError(err);

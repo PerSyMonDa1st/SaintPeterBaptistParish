@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Newsreader, Plus_Jakarta_Sans } from "next/font/google";
 import { MotionProvider } from "@/components/motion/motion-provider";
+import { NavigationProgressProvider } from "@/components/ui/navigation-progress";
+import { ToastProvider } from "@/components/ui/toast";
 import "./globals.css";
 
 const newsreader = Newsreader({
@@ -63,7 +65,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" className={`${newsreader.variable} ${plusJakarta.variable}`}>
       <body className="min-h-screen bg-limestone font-sans text-ink antialiased selection:bg-umber/15 selection:text-ink">
-        <MotionProvider>{children}</MotionProvider>
+        <MotionProvider>
+          <NavigationProgressProvider>
+            <ToastProvider>{children}</ToastProvider>
+          </NavigationProgressProvider>
+        </MotionProvider>
       </body>
     </html>
   );

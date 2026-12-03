@@ -42,6 +42,8 @@ import {
   TextEffect,
   TransitionPanel,
 } from "@/components/motion-primitives";
+import { useNavigationPending } from "@/components/ui/navigation-progress";
+import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 
 export interface HomeLiveSession {
@@ -925,16 +927,17 @@ export function ParishServicesBento() {
 
 function EditorialQuickTrackForm() {
   const router = useRouter();
+  const { startNavigation } = useNavigationPending();
   const [code, setCode] = useState("");
+  const [checking, setChecking] = useState(false);
 
   function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     const trimmed = code.trim();
-    if (!trimmed) {
-      router.push("/track");
-      return;
-    }
-    router.push(`/track?code=${encodeURIComponent(trimmed)}`);
+    const target = trimmed ? `/track?code=${encodeURIComponent(trimmed)}` : "/track";
+    setChecking(true);
+    startNavigation(target);
+    router.push(target);
   }
 
   return (
@@ -955,10 +958,12 @@ function EditorialQuickTrackForm() {
       </div>
       <button
         type="submit"
-        className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-umber px-6 py-3.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover sm:text-sm"
+        disabled={checking}
+        className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-umber px-6 py-3.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60 sm:text-sm"
       >
-        <span>Check Status</span>
-        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+        {checking && <Spinner className="h-3.5 w-3.5" />}
+        <span>{checking ? "Checking..." : "Check Status"}</span>
+        {!checking && <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />}
       </button>
     </form>
   );

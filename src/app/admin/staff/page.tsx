@@ -2,8 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useState } from "react";
+import { useAdminSession } from "@/components/admin/admin-session-context";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
+import { useToast } from "@/components/ui/toast";
+import { getCached, setCached } from "@/lib/client-cache";
 
 type StaffRole =
   | "SUPER_ADMIN"
@@ -45,14 +49,26 @@ const ROLES: StaffRole[] = [
   "MINISTRY_LEAD",
 ];
 
+interface StaffCacheData {
+  staff: StaffRow[];
+  ministries: MinistryOption[];
+}
+
+const STAFF_CACHE_KEY = "admin:staff";
+
 export default function AdminStaffPage() {
   const router = useRouter();
+  const toast = useToast();
+  const sessionUser = useAdminSession();
   const editTitleId = useId();
+  const initialCached = getCached<StaffCacheData>(STAFF_CACHE_KEY);
 
-  const [staff, setStaff] = useState<StaffRow[]>([]);
-  const [ministries, setMinistries] = useState<MinistryOption[]>([]);
-  const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [staff, setStaff] = useState<StaffRow[]>(() => initialCached?.staff ?? []);
+  const [ministries, setMinistries] = useState<MinistryOption[]>(
+    () => initialCached?.ministries ?? []
+  );
+  const [loading, setLoading] = useState(!initialCached);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Create form state
@@ -63,7 +79,8 @@ export default function AdminStaffPage() {
   const [ministryId, setMinistryId] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [createSuccess, setCreateSuccess] = useState<string | null>(null);
+  const [directoryNotice, setDirectoryNotice] = useState<string | null>(null);
 
   // Edit modal state
   const [editing, setEditing] = useState<StaffRow | null>(null);
@@ -81,23 +98,26 @@ export default function AdminStaffPage() {
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
 
+  const currentUser: CurrentUser | null = sessionUser
+    ? { id: sessionUser.id, role: sessionUser.role }
+    : null;
+
   const load = useCallback(async () => {
     setLoadError(null);
+    if (getCached<StaffCacheData>(STAFF_CACHE_KEY)) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     try {
-      const [staffRes, meRes, minRes] = await Promise.all([
+      const [staffRes, minRes] = await Promise.all([
         fetch("/api/admin/staff"),
-        fetch("/api/admin/auth/me"),
         fetch("/api/admin/registry/ministries"),
       ]);
 
-      if (staffRes.status === 401 || meRes.status === 401) {
+      if (staffRes.status === 401) {
         router.replace("/admin/login");
         return;
-      }
-
-      if (meRes.ok) {
-        const meJson = (await meRes.json()) as { user?: CurrentUser };
-        setCurrentUser(meJson.user ?? null);
       }
 
       if (!staffRes.ok) {
@@ -107,16 +127,22 @@ export default function AdminStaffPage() {
       }
 
       const staffJson = (await staffRes.json()) as { staff: StaffRow[] };
-      setStaff(staffJson.staff ?? []);
+      const nextStaff = staffJson.staff ?? [];
+      let nextMinistries = getCached<StaffCacheData>(STAFF_CACHE_KEY)?.ministries ?? [];
 
       if (minRes.ok) {
         const minJson = (await minRes.json()) as { ministries?: MinistryOption[] };
-        setMinistries(minJson.ministries ?? []);
+        nextMinistries = minJson.ministries ?? [];
       }
+
+      setCached(STAFF_CACHE_KEY, { staff: nextStaff, ministries: nextMinistries });
+      setStaff(nextStaff);
+      setMinistries(nextMinistries);
     } catch {
       setLoadError("Network error while loading staff directory.");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [router]);
 
@@ -139,7 +165,7 @@ export default function AdminStaffPage() {
     e.preventDefault();
     if (submitting) return;
     setError(null);
-    setSuccessMessage(null);
+    setCreateSuccess(null);
 
     if (role === "MINISTRY_LEAD" && !ministryId) {
       setError("Please select an assigned ministry for the MINISTRY_LEAD role.");
@@ -165,7 +191,9 @@ export default function AdminStaffPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setError(data.error ?? "Failed to create staff");
+        const msg = data.error ?? "Failed to create staff";
+        setError(msg);
+        toast.error(msg);
         return;
       }
       setEmail("");
@@ -173,10 +201,14 @@ export default function AdminStaffPage() {
       setPassword("");
       setRole("SECRETARY_STAFF");
       setMinistryId("");
-      setSuccessMessage("Staff account created.");
+      const msg = "Staff account created.";
+      setCreateSuccess(msg);
+      toast.success(msg);
       await load();
     } catch {
-      setError("Network error while creating staff user.");
+      const msg = "Network error while creating staff user.";
+      setError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -232,10 +264,14 @@ export default function AdminStaffPage() {
       }
 
       setEditing(null);
-      setSuccessMessage("Staff account updated.");
+      const msg = "Staff account updated.";
+      setDirectoryNotice(msg);
+      toast.success(msg);
       await load();
     } catch {
-      setEditError("Network error while updating staff user.");
+      const msg = "Network error while updating staff user.";
+      setEditError(msg);
+      toast.error(msg);
     } finally {
       setEditSubmitting(false);
     }
@@ -266,7 +302,9 @@ export default function AdminStaffPage() {
 
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setConfirmError(data.error ?? "Action failed.");
+        const msg = data.error ?? "Action failed.";
+        setConfirmError(msg);
+        toast.error(msg);
         return;
       }
 
@@ -278,10 +316,13 @@ export default function AdminStaffPage() {
             : `Reactivated staff account (${confirmAction.staff.email}).`;
 
       setConfirmAction(null);
-      setSuccessMessage(doneMsg);
+      setDirectoryNotice(doneMsg);
+      toast.success(doneMsg);
       await load();
     } catch {
-      setConfirmError("Network error while updating staff account.");
+      const msg = "Network error while updating staff account.";
+      setConfirmError(msg);
+      toast.error(msg);
     } finally {
       setConfirmBusy(false);
     }
@@ -389,9 +430,16 @@ export default function AdminStaffPage() {
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
+                className="inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
               >
-                {submitting ? "Creating..." : "Create Staff"}
+                {submitting ? (
+                  <>
+                    <Spinner className="h-4 w-4" />
+                    <span>Creating...</span>
+                  </>
+                ) : (
+                  "Create Staff"
+                )}
               </button>
             </div>
           </form>
@@ -401,28 +449,32 @@ export default function AdminStaffPage() {
               {error}
             </p>
           )}
-          {successMessage && (
+          {createSuccess && (
             <p role="status" className="mt-3 rounded-xl border border-olive/25 bg-olive-wash p-3 text-xs font-medium text-olive">
-              {successMessage}
+              {createSuccess}
             </p>
           )}
         </Card>
       )}
 
-      <Card eyebrow="Personnel" title="Staff Directory">
+      <Card
+        eyebrow="Personnel"
+        title="Staff Directory"
+        action={<InlineRefreshBadge visible={refreshing} />}
+      >
         {loadError && (
           <p role="alert" className="mb-4 rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
             {loadError}
           </p>
         )}
-        {!canManage && successMessage && (
+        {directoryNotice && (
           <p role="status" className="mb-4 rounded-xl border border-olive/25 bg-olive-wash p-3 text-xs font-medium text-olive">
-            {successMessage}
+            {directoryNotice}
           </p>
         )}
 
         {loading ? (
-          <p className="py-6 text-center text-xs text-muted-stone">Loading staff directory...</p>
+          <SectionLoader label="Loading staff directory..." rows={3} />
         ) : (
           <ul className="divide-y divide-parchment text-sm">
             {staff.length === 0 && !loadError ? (
@@ -650,9 +702,16 @@ export default function AdminStaffPage() {
                 <button
                   type="submit"
                   disabled={editSubmitting}
-                  className="whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
+                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
                 >
-                  {editSubmitting ? "Saving..." : "Save Changes"}
+                  {editSubmitting ? (
+                    <>
+                      <Spinner className="h-3.5 w-3.5" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    "Save Changes"
+                  )}
                 </button>
               </div>
             </form>

@@ -23,14 +23,14 @@ export type InViewProps = {
 };
 
 const defaultVariants = {
-  hidden: { opacity: 0, y: 8 },
+  hidden: { opacity: 0, y: 4 },
   visible: { opacity: 1, y: 0 },
 };
 
 export function InView({
   children,
   variants = defaultVariants,
-  transition = { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+  transition = { duration: 0.15, ease: [0.22, 1, 0.36, 1] },
   viewOptions = { margin: "0px 0px 80px 0px" },
   as = "div",
   once = true,

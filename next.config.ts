@@ -18,6 +18,10 @@ const nextConfig: NextConfig = {
   },
   experimental: {
     optimizePackageImports: ["lucide-react", "motion"],
+    staleTimes: {
+      dynamic: 30,
+      static: 180,
+    },
   },
   env: {
     NEXT_PUBLIC_MAX_ATTACHMENT_MB: maxAttachmentMb,

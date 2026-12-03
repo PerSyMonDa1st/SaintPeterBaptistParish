@@ -4,6 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
+import { useToast } from "@/components/ui/toast";
+import { getCached, setCached } from "@/lib/client-cache";
 import { todayPhtDateString } from "@/lib/time-slots";
 
 interface RegisterRow {
@@ -30,11 +33,29 @@ interface CertRow {
   sacramentType: string;
 }
 
+interface RegistersCacheData {
+  registers: RegisterRow[];
+  certs: CertRow[];
+  canRevokeCert: boolean;
+}
+
+const REGISTERS_CACHE_KEY = "admin:registers";
+
 export default function AdminRegistersPage() {
   const router = useRouter();
-  const [registers, setRegisters] = useState<RegisterRow[]>([]);
-  const [certs, setCerts] = useState<CertRow[]>([]);
-  const [canRevokeCert, setCanRevokeCert] = useState(false);
+  const toast = useToast();
+  const initialCached = getCached<RegistersCacheData>(REGISTERS_CACHE_KEY);
+
+  const [registers, setRegisters] = useState<RegisterRow[]>(
+    () => initialCached?.registers ?? []
+  );
+  const [certs, setCerts] = useState<CertRow[]>(() => initialCached?.certs ?? []);
+  const [canRevokeCert, setCanRevokeCert] = useState(
+    () => initialCached?.canRevokeCert ?? false
+  );
+  const [loading, setLoading] = useState(!initialCached);
+  const [refreshing, setRefreshing] = useState(false);
+  const [searching, setSearching] = useState(false);
 
   // Create form state
   const [sacramentType, setSacramentType] = useState("BAPTISM");
@@ -46,8 +67,13 @@ export default function AdminRegistersPage() {
   const [secondaryFullName, setSecondaryFullName] = useState("");
   const [celebrantName, setCelebrantName] = useState("");
   const [creating, setCreating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [createNotice, setCreateNotice] = useState<string | null>(null);
+  const [registerError, setRegisterError] = useState<string | null>(null);
+  const [registerNotice, setRegisterNotice] = useState<string | null>(null);
+  const [certError, setCertError] = useState<string | null>(null);
+  const [certNotice, setCertNotice] = useState<string | null>(null);
 
   // Search state
   const [searchQuery, setSearchQuery] = useState("");
@@ -85,35 +111,59 @@ export default function AdminRegistersPage() {
 
   const load = useCallback(
     async (query: string = activeQuery) => {
-      const regUrl = query.trim()
-        ? `/api/admin/sacraments/registers?q=${encodeURIComponent(query.trim())}`
-        : "/api/admin/sacraments/registers";
-      const [rRes, cRes] = await Promise.all([
-        fetch(regUrl),
-        fetch("/api/admin/sacraments/certificates"),
-      ]);
-      if (rRes.status === 401 || cRes.status === 401) {
-        router.push("/admin/login");
-        return;
+      const trimmed = query.trim();
+      if (trimmed) {
+        setSearching(true);
+      } else if (getCached<RegistersCacheData>(REGISTERS_CACHE_KEY)) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
       }
-      if (!rRes.ok) {
-        const errJson = (await rRes.json().catch(() => ({}))) as { error?: string };
-        setError(errJson.error ?? "Failed to load sacramental registers");
-        return;
+      try {
+        const regUrl = trimmed
+          ? `/api/admin/sacraments/registers?q=${encodeURIComponent(trimmed)}`
+          : "/api/admin/sacraments/registers";
+        const [rRes, cRes] = await Promise.all([
+          fetch(regUrl),
+          fetch("/api/admin/sacraments/certificates"),
+        ]);
+        if (rRes.status === 401 || cRes.status === 401) {
+          router.push("/admin/login");
+          return;
+        }
+        if (!rRes.ok) {
+          const errJson = (await rRes.json().catch(() => ({}))) as { error?: string };
+          setRegisterError(errJson.error ?? "Failed to load sacramental registers");
+          return;
+        }
+        if (!cRes.ok) {
+          const errJson = (await cRes.json().catch(() => ({}))) as { error?: string };
+          setCertError(errJson.error ?? "Failed to load issued certificates");
+          return;
+        }
+        const rJson = (await rRes.json()) as { registers: RegisterRow[] };
+        const cJson = (await cRes.json()) as {
+          certificates: CertRow[];
+          canRevokeCert?: boolean;
+        };
+        const payload: RegistersCacheData = {
+          registers: rJson.registers,
+          certs: cJson.certificates,
+          canRevokeCert: Boolean(cJson.canRevokeCert),
+        };
+        if (!trimmed) {
+          setCached(REGISTERS_CACHE_KEY, payload);
+        }
+        setRegisters(payload.registers);
+        setCerts(payload.certs);
+        setCanRevokeCert(payload.canRevokeCert);
+      } catch {
+        setRegisterError("Network error while loading sacramental registers");
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+        setSearching(false);
       }
-      if (!cRes.ok) {
-        const errJson = (await cRes.json().catch(() => ({}))) as { error?: string };
-        setError(errJson.error ?? "Failed to load issued certificates");
-        return;
-      }
-      const rJson = (await rRes.json()) as { registers: RegisterRow[] };
-      const cJson = (await cRes.json()) as {
-        certificates: CertRow[];
-        canRevokeCert?: boolean;
-      };
-      setRegisters(rJson.registers);
-      setCerts(cJson.certificates);
-      setCanRevokeCert(Boolean(cJson.canRevokeCert));
     },
     [activeQuery, router]
   );
@@ -138,8 +188,8 @@ export default function AdminRegistersPage() {
   async function addRegister(e: React.FormEvent) {
     e.preventDefault();
     if (creating) return;
-    setError(null);
-    setNotice(null);
+    setCreateError(null);
+    setCreateNotice(null);
     setCreating(true);
     try {
       const res = await fetch("/api/admin/sacraments/registers", {
@@ -163,13 +213,21 @@ export default function AdminRegistersPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setError(data.error ?? "Failed to add register entry");
+        const msg = data.error ?? "Failed to add register entry";
+        setCreateError(msg);
+        toast.error(msg);
         return;
       }
       setSubjectFullName("");
       setSecondaryFullName("");
-      setNotice("Canonical sacramental register entry recorded.");
+      const msg = "Canonical sacramental register entry recorded.";
+      setCreateNotice(msg);
+      toast.success(msg);
       await load();
+    } catch {
+      const msg = "Network error while saving register entry";
+      setCreateError(msg);
+      toast.error(msg);
     } finally {
       setCreating(false);
     }
@@ -218,7 +276,10 @@ export default function AdminRegistersPage() {
         return;
       }
       setEditingReg(null);
-      setNotice("Sacramental register entry updated.");
+      setRegisterError(null);
+      const msg = "Sacramental register entry updated.";
+      setRegisterNotice(msg);
+      toast.success(msg);
       await load();
     } finally {
       setEditBusy(false);
@@ -239,11 +300,16 @@ export default function AdminRegistersPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setDeleteError(data.error ?? "Failed to delete register entry");
+        const msg = data.error ?? "Failed to delete register entry";
+        setDeleteError(msg);
+        toast.error(msg);
         return;
       }
       setDeletingReg(null);
-      setNotice("Sacramental register entry deleted.");
+      setRegisterError(null);
+      const msg = "Sacramental register entry deleted.";
+      setRegisterNotice(msg);
+      toast.success(msg);
       await load();
     } finally {
       setDeleteBusy(false);
@@ -283,11 +349,16 @@ export default function AdminRegistersPage() {
         certificate?: { certificateNumber: string };
       };
       if (!res.ok) {
-        setIssueError(data.error ?? "Failed to issue certificate");
+        const msg = data.error ?? "Failed to issue certificate";
+        setIssueError(msg);
+        toast.error(msg);
         return;
       }
       setIssuingReg(null);
-      setNotice(`Issued certificate ${data.certificate?.certificateNumber ?? ""}.`);
+      setCertError(null);
+      const msg = `Issued certificate ${data.certificate?.certificateNumber ?? ""}.`;
+      setCertNotice(msg);
+      toast.success(msg);
       await load();
     } finally {
       setIssueBusy(false);
@@ -321,12 +392,17 @@ export default function AdminRegistersPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setRevokeError(data.error ?? "Failed to revoke certificate");
+        const msg = data.error ?? "Failed to revoke certificate";
+        setRevokeError(msg);
+        toast.error(msg);
         return;
       }
       const num = revokingCert.cert.certificateNumber;
       setRevokingCert(null);
-      setNotice(`Certificate ${num} revoked.`);
+      setCertError(null);
+      const msg = `Certificate ${num} revoked.`;
+      setCertNotice(msg);
+      toast.success(msg);
       await load();
     } finally {
       setRevokeBusy(false);
@@ -454,25 +530,46 @@ export default function AdminRegistersPage() {
             <button
               type="submit"
               disabled={creating}
-              className="whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
             >
-              {creating ? "Saving..." : "Save Register Entry"}
+              {creating ? (
+                <>
+                  <Spinner className="h-4 w-4" />
+                  <span>Saving...</span>
+                </>
+              ) : (
+                "Save Register Entry"
+              )}
             </button>
           </div>
         </form>
-        {error && (
+        {createError && (
           <p role="alert" className="mt-3 rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
-            {error}
+            {createError}
           </p>
         )}
-        {notice && (
+        {createNotice && (
           <p role="status" className="mt-3 rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
-            {notice}
+            {createNotice}
           </p>
         )}
       </Card>
 
-      <Card eyebrow="Books & Pages" title="Sacramental Registers">
+      <Card
+        eyebrow="Books & Pages"
+        title="Sacramental Registers"
+        action={<InlineRefreshBadge visible={refreshing} />}
+      >
+        {registerError && (
+          <p role="alert" className="mb-4 rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
+            {registerError}
+          </p>
+        )}
+        {registerNotice && (
+          <p role="status" className="mb-4 rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
+            {registerNotice}
+          </p>
+        )}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -495,9 +592,17 @@ export default function AdminRegistersPage() {
           </div>
           <button
             type="submit"
-            className="min-h-6 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover"
+            disabled={searching}
+            className="inline-flex min-h-6 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
           >
-            Search
+            {searching ? (
+              <>
+                <Spinner className="h-3.5 w-3.5" />
+                <span>Searching...</span>
+              </>
+            ) : (
+              "Search"
+            )}
           </button>
           {activeQuery && (
             <button
@@ -513,7 +618,10 @@ export default function AdminRegistersPage() {
           )}
         </form>
 
-        <ul className="divide-y divide-parchment text-sm">
+        {loading || searching ? (
+          <SectionLoader label="Loading sacramental registers..." rows={3} />
+        ) : (
+          <ul className="divide-y divide-parchment text-sm">
           {registers.length === 0 ? (
             <li className="py-6 text-center text-xs text-muted-stone">
               No sacramental register entries found.
@@ -560,11 +668,29 @@ export default function AdminRegistersPage() {
               </li>
             ))
           )}
-        </ul>
+          </ul>
+        )}
       </Card>
 
-      <Card eyebrow="QR Verification" title="Issued Sacramental Certificates">
-        <ul className="divide-y divide-parchment text-sm">
+      <Card
+        eyebrow="QR Verification"
+        title="Issued Sacramental Certificates"
+        action={<InlineRefreshBadge visible={refreshing} />}
+      >
+        {certError && (
+          <p role="alert" className="mb-4 rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
+            {certError}
+          </p>
+        )}
+        {certNotice && (
+          <p role="status" className="mb-4 rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
+            {certNotice}
+          </p>
+        )}
+        {loading ? (
+          <SectionLoader label="Loading issued certificates..." rows={3} />
+        ) : (
+          <ul className="divide-y divide-parchment text-sm">
           {certs.length === 0 ? (
             <li className="py-6 text-center text-xs text-muted-stone">
               No certificates issued yet.
@@ -602,7 +728,8 @@ export default function AdminRegistersPage() {
               </li>
             ))
           )}
-        </ul>
+          </ul>
+        )}
       </Card>
 
       {editingReg && (
@@ -753,9 +880,16 @@ export default function AdminRegistersPage() {
                 <button
                   type="submit"
                   disabled={editBusy}
-                  className="rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
                 >
-                  {editBusy ? "Saving..." : "Save Register Changes"}
+                  {editBusy ? (
+                    <>
+                      <Spinner className="h-3.5 w-3.5" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    "Save Register Changes"
+                  )}
                 </button>
               </div>
             </form>
@@ -823,9 +957,16 @@ export default function AdminRegistersPage() {
                 <button
                   type="submit"
                   disabled={issueBusy}
-                  className="rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
                 >
-                  {issueBusy ? "Issuing..." : "Issue Certificate"}
+                  {issueBusy ? (
+                    <>
+                      <Spinner className="h-3.5 w-3.5" />
+                      <span>Issuing...</span>
+                    </>
+                  ) : (
+                    "Issue Certificate"
+                  )}
                 </button>
               </div>
             </form>
@@ -892,9 +1033,16 @@ export default function AdminRegistersPage() {
                 <button
                   type="submit"
                   disabled={revokeBusy}
-                  className="rounded-xl bg-crimson px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-crimson-deep disabled:opacity-60"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-crimson px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-crimson-deep disabled:opacity-60"
                 >
-                  {revokeBusy ? "Revoking..." : "Confirm Revocation"}
+                  {revokeBusy ? (
+                    <>
+                      <Spinner className="h-3.5 w-3.5" />
+                      <span>Revoking...</span>
+                    </>
+                  ) : (
+                    "Confirm Revocation"
+                  )}
                 </button>
               </div>
             </form>

@@ -4,6 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
+import { useToast } from "@/components/ui/toast";
+import { getCached, setCached } from "@/lib/client-cache";
 import { todayPhtDateString } from "@/lib/time-slots";
 
 interface FamilyRow {
@@ -48,17 +51,48 @@ interface MembershipRow {
   status: "ACTIVE" | "INACTIVE";
 }
 
+interface RegistryCacheData {
+  families: FamilyRow[];
+  parishioners: ParishionerRow[];
+  ministries: MinistryRow[];
+  memberships: MembershipRow[];
+  canManage: boolean;
+  canManageOwn: boolean;
+}
+
+const REGISTRY_CACHE_KEY = "admin:registry";
+
 export default function AdminRegistryPage() {
   const router = useRouter();
-  const [families, setFamilies] = useState<FamilyRow[]>([]);
-  const [parishioners, setParishioners] = useState<ParishionerRow[]>([]);
-  const [ministries, setMinistries] = useState<MinistryRow[]>([]);
-  const [memberships, setMemberships] = useState<MembershipRow[]>([]);
-  const [canManage, setCanManage] = useState(true);
-  const [canManageOwn, setCanManageOwn] = useState(false);
+  const toast = useToast();
+  const initialCached = getCached<RegistryCacheData>(REGISTRY_CACHE_KEY);
 
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [families, setFamilies] = useState<FamilyRow[]>(() => initialCached?.families ?? []);
+  const [parishioners, setParishioners] = useState<ParishionerRow[]>(
+    () => initialCached?.parishioners ?? []
+  );
+  const [ministries, setMinistries] = useState<MinistryRow[]>(
+    () => initialCached?.ministries ?? []
+  );
+  const [memberships, setMemberships] = useState<MembershipRow[]>(
+    () => initialCached?.memberships ?? []
+  );
+  const [canManage, setCanManage] = useState(() => initialCached?.canManage ?? true);
+  const [canManageOwn, setCanManageOwn] = useState(() => initialCached?.canManageOwn ?? false);
+  const [loading, setLoading] = useState(!initialCached);
+  const [refreshing, setRefreshing] = useState(false);
+  const [searching, setSearching] = useState(false);
+
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [parishionerError, setParishionerError] = useState<string | null>(null);
+  const [parishionerNotice, setParishionerNotice] = useState<string | null>(null);
+  const [ministryError, setMinistryError] = useState<string | null>(null);
+  const [ministryNotice, setMinistryNotice] = useState<string | null>(null);
+  const [familyError, setFamilyError] = useState<string | null>(null);
+  const [familyNotice, setFamilyNotice] = useState<string | null>(null);
+  const [directoryNotice, setDirectoryNotice] = useState<string | null>(null);
+  const [membershipError, setMembershipError] = useState<string | null>(null);
+  const [membershipNotice, setMembershipNotice] = useState<string | null>(null);
 
   // Add Parishioner / Family form
   const [existingFamilyId, setExistingFamilyId] = useState("");
@@ -82,8 +116,12 @@ export default function AdminRegistryPage() {
   const [activeQuery, setActiveQuery] = useState("");
 
   // Assign Membership form
-  const [memMinistryId, setMemMinistryId] = useState("");
-  const [memParishionerId, setMemParishionerId] = useState("");
+  const [memMinistryId, setMemMinistryId] = useState(
+    () => initialCached?.ministries.find((m) => m.isActive)?.id ?? ""
+  );
+  const [memParishionerId, setMemParishionerId] = useState(
+    () => initialCached?.parishioners.find((p) => p.isActive)?.id ?? ""
+  );
   const [memRoleTitle, setMemRoleTitle] = useState("");
   const [memJoinedDate, setMemJoinedDate] = useState(() => todayPhtDateString());
   const [savingMembership, setSavingMembership] = useState(false);
@@ -143,9 +181,18 @@ export default function AdminRegistryPage() {
 
   const load = useCallback(
     async (query: string = activeQuery) => {
+      setLoadError(null);
+      const trimmed = query.trim();
+      if (trimmed) {
+        setSearching(true);
+      } else if (getCached<RegistryCacheData>(REGISTRY_CACHE_KEY)) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
       try {
-        const pUrl = query.trim()
-          ? `/api/admin/registry/parishioners?q=${encodeURIComponent(query.trim())}`
+        const pUrl = trimmed
+          ? `/api/admin/registry/parishioners?q=${encodeURIComponent(trimmed)}`
           : "/api/admin/registry/parishioners";
         const [pRes, mRes, fRes] = await Promise.all([
           fetch(pUrl),
@@ -159,12 +206,12 @@ export default function AdminRegistryPage() {
         }
         if (!pRes.ok) {
           const d = (await pRes.json().catch(() => ({}))) as { error?: string };
-          setError(d.error ?? "Failed to load parishioners");
+          setLoadError(d.error ?? "Failed to load parishioners");
           return;
         }
         if (!mRes.ok) {
           const d = (await mRes.json().catch(() => ({}))) as { error?: string };
-          setError(d.error ?? "Failed to load ministries");
+          setLoadError(d.error ?? "Failed to load ministries");
           return;
         }
 
@@ -178,18 +225,35 @@ export default function AdminRegistryPage() {
           canManage?: boolean;
           canManageOwn?: boolean;
         };
+        let loadedFamilies = getCached<RegistryCacheData>(REGISTRY_CACHE_KEY)?.families ?? [];
         if (fRes.ok) {
           const fJson = (await fRes.json()) as { families: FamilyRow[] };
-          setFamilies(fJson.families ?? []);
+          loadedFamilies = fJson.families ?? [];
+          setFamilies(loadedFamilies);
         }
 
         const loadedPars = pJson.parishioners ?? [];
         const loadedMins = mJson.ministries ?? [];
+        const loadedMems = mJson.memberships ?? [];
+        const resolvedCanManage = Boolean(pJson.canManage ?? mJson.canManage);
+        const resolvedCanManageOwn = Boolean(mJson.canManageOwn);
+
+        if (!trimmed) {
+          setCached(REGISTRY_CACHE_KEY, {
+            families: loadedFamilies,
+            parishioners: loadedPars,
+            ministries: loadedMins,
+            memberships: loadedMems,
+            canManage: resolvedCanManage,
+            canManageOwn: resolvedCanManageOwn,
+          });
+        }
+
         setParishioners(loadedPars);
         setMinistries(loadedMins);
-        setMemberships(mJson.memberships ?? []);
-        setCanManage(Boolean(pJson.canManage ?? mJson.canManage));
-        setCanManageOwn(Boolean(mJson.canManageOwn));
+        setMemberships(loadedMems);
+        setCanManage(resolvedCanManage);
+        setCanManageOwn(resolvedCanManageOwn);
 
         const activeMin = loadedMins.filter((m) => m.isActive);
         setMemMinistryId((prev) =>
@@ -200,7 +264,11 @@ export default function AdminRegistryPage() {
           prev && activePar.some((p) => p.id === prev) ? prev : (activePar[0]?.id ?? "")
         );
       } catch {
-        setError("Network error while loading parish registry");
+        setLoadError("Network error while loading parish registry");
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+        setSearching(false);
       }
     },
     [activeQuery, router]
@@ -236,8 +304,8 @@ export default function AdminRegistryPage() {
   async function addParishioner(e: React.FormEvent) {
     e.preventDefault();
     if (savingParishioner) return;
-    setError(null);
-    setNotice(null);
+    setParishionerError(null);
+    setParishionerNotice(null);
     setSavingParishioner(true);
     try {
       let resolvedFamilyId: string | null = existingFamilyId || null;
@@ -256,7 +324,9 @@ export default function AdminRegistryPage() {
           family?: { id: string };
         };
         if (!fRes.ok || !fJson.family) {
-          setError(fJson.error ?? "Failed to create family household");
+          const msg = fJson.error ?? "Failed to create family household";
+          setParishionerError(msg);
+          toast.error(msg);
           return;
         }
         resolvedFamilyId = fJson.family.id;
@@ -280,7 +350,9 @@ export default function AdminRegistryPage() {
       }
       const pJson = (await pRes.json().catch(() => ({}))) as { error?: string };
       if (!pRes.ok) {
-        setError(pJson.error ?? "Failed to save parishioner profile");
+        const msg = pJson.error ?? "Failed to save parishioner profile";
+        setParishionerError(msg);
+        toast.error(msg);
         return;
       }
 
@@ -291,10 +363,13 @@ export default function AdminRegistryPage() {
       setEmail("");
       setPhone("");
       setHouseholdRole("");
-      setNotice("Parishioner profile recorded.");
+      setParishionerNotice("Parishioner profile recorded.");
+      toast.success("Parishioner profile recorded.");
       await load();
     } catch {
-      setError("Network error while saving parishioner");
+      const msg = "Network error while saving parishioner";
+      setParishionerError(msg);
+      toast.error(msg);
     } finally {
       setSavingParishioner(false);
     }
@@ -303,8 +378,8 @@ export default function AdminRegistryPage() {
   async function addStandaloneFamily(e: React.FormEvent) {
     e.preventDefault();
     if (savingFamily) return;
-    setError(null);
-    setNotice(null);
+    setFamilyError(null);
+    setFamilyNotice(null);
     setSavingFamily(true);
     try {
       const res = await fetch("/api/admin/registry/families", {
@@ -322,16 +397,21 @@ export default function AdminRegistryPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setError(data.error ?? "Failed to add family");
+        const msg = data.error ?? "Failed to add family";
+        setFamilyError(msg);
+        toast.error(msg);
         return;
       }
       setNewFamName("");
       setNewFamZone("");
       setNewFamPhone("");
-      setNotice("Family household added.");
+      setFamilyNotice("Family household added.");
+      toast.success("Family household added.");
       await load();
     } catch {
-      setError("Network error while adding family");
+      const msg = "Network error while adding family";
+      setFamilyError(msg);
+      toast.error(msg);
     } finally {
       setSavingFamily(false);
     }
@@ -340,8 +420,8 @@ export default function AdminRegistryPage() {
   async function addMinistry(e: React.FormEvent) {
     e.preventDefault();
     if (savingMinistry) return;
-    setError(null);
-    setNotice(null);
+    setMinistryError(null);
+    setMinistryNotice(null);
     setSavingMinistry(true);
     try {
       const res = await fetch("/api/admin/registry/ministries", {
@@ -360,15 +440,20 @@ export default function AdminRegistryPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setError(data.error ?? "Failed to add ministry");
+        const msg = data.error ?? "Failed to add ministry";
+        setMinistryError(msg);
+        toast.error(msg);
         return;
       }
       setMinistryName("");
       setMinistryDesc("");
-      setNotice("Parish ministry added.");
+      setMinistryNotice("Parish ministry added.");
+      toast.success("Parish ministry added.");
       await load();
     } catch {
-      setError("Network error while adding ministry");
+      const msg = "Network error while adding ministry";
+      setMinistryError(msg);
+      toast.error(msg);
     } finally {
       setSavingMinistry(false);
     }
@@ -377,8 +462,8 @@ export default function AdminRegistryPage() {
   async function assignMembership(e: React.FormEvent) {
     e.preventDefault();
     if (savingMembership) return;
-    setError(null);
-    setNotice(null);
+    setMembershipError(null);
+    setMembershipNotice(null);
     setSavingMembership(true);
     try {
       const res = await fetch("/api/admin/registry/ministries", {
@@ -398,14 +483,19 @@ export default function AdminRegistryPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setError(data.error ?? "Failed to assign ministry member");
+        const msg = data.error ?? "Failed to assign ministry member";
+        setMembershipError(msg);
+        toast.error(msg);
         return;
       }
       setMemRoleTitle("");
-      setNotice("Parishioner assigned to ministry.");
+      setMembershipNotice("Parishioner assigned to ministry.");
+      toast.success("Parishioner assigned to ministry.");
       await load();
     } catch {
-      setError("Network error while assigning ministry member");
+      const msg = "Network error while assigning ministry member";
+      setMembershipError(msg);
+      toast.error(msg);
     } finally {
       setSavingMembership(false);
     }
@@ -434,14 +524,20 @@ export default function AdminRegistryPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setEditFamError(data.error ?? "Failed to update family");
+        const msg = data.error ?? "Failed to update family";
+        setEditFamError(msg);
+        toast.error(msg);
         return;
       }
       setEditingFam(null);
-      setNotice("Family household updated.");
+      setFamilyError(null);
+      setFamilyNotice("Family household updated.");
+      toast.success("Family household updated.");
       await load();
     } catch {
-      setEditFamError("Network error while updating family");
+      const msg = "Network error while updating family";
+      setEditFamError(msg);
+      toast.error(msg);
     } finally {
       setEditFamBusy(false);
     }
@@ -471,14 +567,19 @@ export default function AdminRegistryPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setEditParError(data.error ?? "Failed to update parishioner");
+        const msg = data.error ?? "Failed to update parishioner";
+        setEditParError(msg);
+        toast.error(msg);
         return;
       }
       setEditingPar(null);
-      setNotice("Parishioner profile updated.");
+      setDirectoryNotice("Parishioner profile updated.");
+      toast.success("Parishioner profile updated.");
       await load();
     } catch {
-      setEditParError("Network error while updating parishioner");
+      const msg = "Network error while updating parishioner";
+      setEditParError(msg);
+      toast.error(msg);
     } finally {
       setEditParBusy(false);
     }
@@ -505,14 +606,20 @@ export default function AdminRegistryPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setEditMinError(data.error ?? "Failed to update ministry");
+        const msg = data.error ?? "Failed to update ministry";
+        setEditMinError(msg);
+        toast.error(msg);
         return;
       }
       setEditingMin(null);
-      setNotice("Ministry updated.");
+      setMinistryError(null);
+      setMinistryNotice("Ministry updated.");
+      toast.success("Ministry updated.");
       await load();
     } catch {
-      setEditMinError("Network error while updating ministry");
+      const msg = "Network error while updating ministry";
+      setEditMinError(msg);
+      toast.error(msg);
     } finally {
       setEditMinBusy(false);
     }
@@ -539,14 +646,20 @@ export default function AdminRegistryPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setEditMemError(data.error ?? "Failed to update membership");
+        const msg = data.error ?? "Failed to update membership";
+        setEditMemError(msg);
+        toast.error(msg);
         return;
       }
       setEditingMem(null);
-      setNotice("Ministry membership updated.");
+      setMembershipError(null);
+      setMembershipNotice("Ministry membership updated.");
+      toast.success("Ministry membership updated.");
       await load();
     } catch {
-      setEditMemError("Network error while updating membership");
+      const msg = "Network error while updating membership";
+      setEditMemError(msg);
+      toast.error(msg);
     } finally {
       setEditMemBusy(false);
     }
@@ -559,13 +672,16 @@ export default function AdminRegistryPage() {
     try {
       let res: Response;
       let msg = "";
+      let scope: "fam" | "par" | "min" | "mem" = "mem";
 
       if (confirmState.kind === "DELETE_FAMILY") {
+        scope = "fam";
         res = await fetch(`/api/admin/registry/families/${confirmState.fam.id}`, {
           method: "DELETE",
         });
         msg = `Family "${confirmState.fam.familyName}" deleted.`;
       } else if (confirmState.kind === "TOGGLE_PARISHIONER") {
+        scope = "par";
         const nextActive = !confirmState.par.isActive;
         res = await fetch(`/api/admin/registry/parishioners/${confirmState.par.id}`, {
           method: "PATCH",
@@ -574,11 +690,13 @@ export default function AdminRegistryPage() {
         });
         msg = `Parishioner ${confirmState.par.lastName}, ${confirmState.par.firstName} ${nextActive ? "enabled" : "disabled"}.`;
       } else if (confirmState.kind === "DELETE_PARISHIONER") {
+        scope = "par";
         res = await fetch(`/api/admin/registry/parishioners/${confirmState.par.id}`, {
           method: "DELETE",
         });
         msg = `Parishioner ${confirmState.par.lastName}, ${confirmState.par.firstName} deleted.`;
       } else if (confirmState.kind === "TOGGLE_MINISTRY") {
+        scope = "min";
         const nextActive = !confirmState.min.isActive;
         res = await fetch(`/api/admin/registry/ministries/${confirmState.min.id}`, {
           method: "PATCH",
@@ -587,6 +705,7 @@ export default function AdminRegistryPage() {
         });
         msg = `Ministry "${confirmState.min.name}" ${nextActive ? "enabled" : "disabled"}.`;
       } else if (confirmState.kind === "DELETE_MINISTRY") {
+        scope = "min";
         res = await fetch(`/api/admin/registry/ministries/${confirmState.min.id}`, {
           method: "DELETE",
         });
@@ -604,14 +723,30 @@ export default function AdminRegistryPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setConfirmError(data.error ?? "Action failed");
+        const errMsg = data.error ?? "Action failed";
+        setConfirmError(errMsg);
+        toast.error(errMsg);
         return;
       }
       setConfirmState(null);
-      setNotice(msg);
+      if (scope === "fam") {
+        setFamilyError(null);
+        setFamilyNotice(msg);
+      } else if (scope === "par") {
+        setDirectoryNotice(msg);
+      } else if (scope === "min") {
+        setMinistryError(null);
+        setMinistryNotice(msg);
+      } else {
+        setMembershipError(null);
+        setMembershipNotice(msg);
+      }
+      toast.success(msg);
       await load();
     } catch {
-      setConfirmError("Network error while performing action");
+      const errMsg = "Network error while performing action";
+      setConfirmError(errMsg);
+      toast.error(errMsg);
     } finally {
       setConfirmBusy(false);
     }
@@ -659,19 +794,10 @@ export default function AdminRegistryPage() {
 
   return (
     <div className="space-y-8">
-      {(error || notice) && (
-        <div className="space-y-2">
-          {error && (
-            <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-sm text-crimson-deep">
-              {error}
-            </p>
-          )}
-          {notice && (
-            <p role="status" className="rounded-xl border border-olive/30 bg-olive-wash p-3 text-sm text-olive">
-              {notice}
-            </p>
-          )}
-        </div>
+      {loadError && (
+        <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-sm text-crimson-deep">
+          {loadError}
+        </p>
       )}
 
       <div className="grid gap-8 lg:grid-cols-2">
@@ -783,8 +909,9 @@ export default function AdminRegistryPage() {
               <button
                 type="submit"
                 disabled={savingParishioner}
-                className="whitespace-nowrap rounded-full bg-umber px-6 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
+                className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-umber px-6 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
               >
+                {savingParishioner && <Spinner className="h-3.5 w-3.5" />}
                 {savingParishioner ? "Saving..." : "Save Parishioner"}
               </button>
             </form>
@@ -792,6 +919,20 @@ export default function AdminRegistryPage() {
             <p className="text-xs text-muted-stone">
               Only parish administrators and secretaries may register new households.
             </p>
+          )}
+          {(parishionerError || parishionerNotice) && (
+            <div className="mt-4 space-y-2">
+              {parishionerError && (
+                <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-sm text-crimson-deep">
+                  {parishionerError}
+                </p>
+              )}
+              {parishionerNotice && (
+                <p role="status" className="rounded-xl border border-olive/30 bg-olive-wash p-3 text-sm text-olive">
+                  {parishionerNotice}
+                </p>
+              )}
+            </div>
           )}
         </Card>
 
@@ -834,8 +975,9 @@ export default function AdminRegistryPage() {
                 <button
                   type="submit"
                   disabled={savingMinistry}
-                  className="whitespace-nowrap rounded-full bg-ink px-4 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-ink-secondary disabled:opacity-60"
+                  className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-ink px-4 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-ink-secondary disabled:opacity-60"
                 >
+                  {savingMinistry && <Spinner className="h-3.5 w-3.5" />}
                   {savingMinistry ? "Adding..." : "Add Ministry"}
                 </button>
               </div>
@@ -854,7 +996,29 @@ export default function AdminRegistryPage() {
               </div>
             </form>
           )}
-          <ul className="divide-y divide-parchment text-sm">
+          {(ministryError || ministryNotice) && (
+            <div className="mb-4 space-y-2">
+              {ministryError && (
+                <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-sm text-crimson-deep">
+                  {ministryError}
+                </p>
+              )}
+              {ministryNotice && (
+                <p role="status" className="rounded-xl border border-olive/30 bg-olive-wash p-3 text-sm text-olive">
+                  {ministryNotice}
+                </p>
+              )}
+            </div>
+          )}
+          {refreshing && !loading && (
+            <div className="mb-3 flex justify-end">
+              <InlineRefreshBadge label="Refreshing ministries..." />
+            </div>
+          )}
+          {loading ? (
+            <SectionLoader label="Loading ministries..." rows={3} />
+          ) : (
+            <ul className="divide-y divide-parchment text-sm">
             {ministries.length === 0 ? (
               <li className="py-6 text-center text-xs text-muted-stone">
                 No ministries added yet.
@@ -908,6 +1072,7 @@ export default function AdminRegistryPage() {
               ))
             )}
           </ul>
+          )}
         </Card>
       </div>
 
@@ -959,15 +1124,40 @@ export default function AdminRegistryPage() {
               <button
                 type="submit"
                 disabled={savingFamily}
-                className="whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+                className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
               >
+                {savingFamily && <Spinner className="h-3.5 w-3.5" />}
                 {savingFamily ? "Adding..." : "Add Family"}
               </button>
             </div>
           </form>
         )}
 
-        <ul className="divide-y divide-parchment text-sm">
+        {(familyError || familyNotice) && (
+          <div className="mb-4 space-y-2">
+            {familyError && (
+              <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-sm text-crimson-deep">
+                {familyError}
+              </p>
+            )}
+            {familyNotice && (
+              <p role="status" className="rounded-xl border border-olive/30 bg-olive-wash p-3 text-sm text-olive">
+                {familyNotice}
+              </p>
+            )}
+          </div>
+        )}
+
+        {refreshing && !loading && (
+          <div className="mb-3 flex justify-end">
+            <InlineRefreshBadge label="Refreshing households..." />
+          </div>
+        )}
+
+        {loading ? (
+          <SectionLoader label="Loading households..." rows={3} />
+        ) : (
+          <ul className="divide-y divide-parchment text-sm">
           {families.length === 0 ? (
             <li className="py-6 text-center text-xs text-muted-stone">
               No families registered yet.
@@ -1016,6 +1206,7 @@ export default function AdminRegistryPage() {
             ))
           )}
         </ul>
+        )}
       </Card>
 
       <Card eyebrow="Registered Households" title="Parishioner Directory">
@@ -1041,8 +1232,10 @@ export default function AdminRegistryPage() {
           </div>
           <button
             type="submit"
-            className="min-h-6 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover"
+            disabled={searching}
+            className="inline-flex min-h-6 items-center gap-2 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
           >
+            {searching && <Spinner className="h-3.5 w-3.5" />}
             Search
           </button>
           {activeQuery && (
@@ -1059,6 +1252,21 @@ export default function AdminRegistryPage() {
           )}
         </form>
 
+        {directoryNotice && (
+          <p role="status" className="mb-4 rounded-xl border border-olive/30 bg-olive-wash p-3 text-sm text-olive">
+            {directoryNotice}
+          </p>
+        )}
+
+        {refreshing && !loading && !searching && (
+          <div className="mb-3 flex justify-end">
+            <InlineRefreshBadge label="Refreshing directory..." />
+          </div>
+        )}
+
+        {(loading || searching) ? (
+          <SectionLoader label={searching ? "Searching parishioners..." : "Loading parishioner directory..."} rows={4} />
+        ) : (
         <ul className="divide-y divide-parchment text-sm">
           {parishioners.length === 0 ? (
             <li className="py-6 text-center text-xs text-muted-stone">
@@ -1126,6 +1334,7 @@ export default function AdminRegistryPage() {
             ))
           )}
         </ul>
+        )}
       </Card>
 
       <Card eyebrow="Volunteer Roster" title="Ministry Memberships & Roster">
@@ -1196,14 +1405,39 @@ export default function AdminRegistryPage() {
               <button
                 type="submit"
                 disabled={savingMembership || activeMinistries.length === 0 || activeParishioners.length === 0}
-                className="whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+                className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
               >
+                {savingMembership && <Spinner className="h-3.5 w-3.5" />}
                 {savingMembership ? "Assigning..." : "Assign Member"}
               </button>
             </div>
           </form>
         )}
 
+        {(membershipError || membershipNotice) && (
+          <div className="mb-4 space-y-2">
+            {membershipError && (
+              <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-sm text-crimson-deep">
+                {membershipError}
+              </p>
+            )}
+            {membershipNotice && (
+              <p role="status" className="rounded-xl border border-olive/30 bg-olive-wash p-3 text-sm text-olive">
+                {membershipNotice}
+              </p>
+            )}
+          </div>
+        )}
+
+        {refreshing && !loading && (
+          <div className="mb-3 flex justify-end">
+            <InlineRefreshBadge label="Refreshing roster..." />
+          </div>
+        )}
+
+        {loading ? (
+          <SectionLoader label="Loading ministry memberships..." rows={3} />
+        ) : (
         <ul className="divide-y divide-parchment text-sm">
           {memberships.length === 0 ? (
             <li className="py-6 text-center text-xs text-muted-stone">
@@ -1254,6 +1488,7 @@ export default function AdminRegistryPage() {
             ))
           )}
         </ul>
+        )}
       </Card>
 
       {editingFam && (
@@ -1361,8 +1596,9 @@ export default function AdminRegistryPage() {
                 <button
                   type="submit"
                   disabled={editFamBusy}
-                  className="rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+                  className="inline-flex items-center gap-2 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
                 >
+                  {editFamBusy && <Spinner className="h-3.5 w-3.5" />}
                   {editFamBusy ? "Saving..." : "Save Family"}
                 </button>
               </div>
@@ -1496,8 +1732,9 @@ export default function AdminRegistryPage() {
                 <button
                   type="submit"
                   disabled={editParBusy}
-                  className="rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+                  className="inline-flex items-center gap-2 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
                 >
+                  {editParBusy && <Spinner className="h-3.5 w-3.5" />}
                   {editParBusy ? "Saving..." : "Save Parishioner Profile"}
                 </button>
               </div>
@@ -1590,8 +1827,9 @@ export default function AdminRegistryPage() {
                 <button
                   type="submit"
                   disabled={editMinBusy}
-                  className="rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+                  className="inline-flex items-center gap-2 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
                 >
+                  {editMinBusy && <Spinner className="h-3.5 w-3.5" />}
                   {editMinBusy ? "Saving..." : "Save Ministry"}
                 </button>
               </div>
@@ -1685,8 +1923,9 @@ export default function AdminRegistryPage() {
                 <button
                   type="submit"
                   disabled={editMemBusy}
-                  className="rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+                  className="inline-flex items-center gap-2 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
                 >
+                  {editMemBusy && <Spinner className="h-3.5 w-3.5" />}
                   {editMemBusy ? "Saving..." : "Save Membership"}
                 </button>
               </div>

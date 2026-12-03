@@ -8,6 +8,7 @@ import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
+import { safeRevalidatePaths } from "@/lib/revalidate";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 import { isValidUuid } from "@/lib/time-slots";
 import "@/lib/masses/sync-applier";
@@ -142,6 +143,7 @@ export async function PATCH(
       return rows[0];
     });
 
+    safeRevalidatePaths(["/"]);
     return jsonOk({ schedule: updated });
   } catch (err) {
     return jsonError(err);
@@ -220,6 +222,7 @@ export async function DELETE(
       });
     });
 
+    safeRevalidatePaths(["/"]);
     return jsonOk({ deleted: true, id });
   } catch (err) {
     return jsonError(err);

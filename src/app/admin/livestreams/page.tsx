@@ -4,6 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
+import { useToast } from "@/components/ui/toast";
+import { getCached, setCached } from "@/lib/client-cache";
 import {
   formatDatePht,
   formatTimePht,
@@ -28,10 +31,24 @@ interface StreamRow {
   celebrantName: string | null;
 }
 
+interface LivestreamsCacheData {
+  streams: StreamRow[];
+  schedules: ScheduleOption[];
+}
+
+const LIVESTREAMS_CACHE_KEY = "admin:livestreams";
+
 export default function AdminLivestreamsPage() {
   const router = useRouter();
-  const [streams, setStreams] = useState<StreamRow[]>([]);
-  const [schedules, setSchedules] = useState<ScheduleOption[]>([]);
+  const toast = useToast();
+  const initialCached = getCached<LivestreamsCacheData>(LIVESTREAMS_CACHE_KEY);
+
+  const [streams, setStreams] = useState<StreamRow[]>(() => initialCached?.streams ?? []);
+  const [schedules, setSchedules] = useState<ScheduleOption[]>(
+    () => initialCached?.schedules ?? []
+  );
+  const [loading, setLoading] = useState(!initialCached);
+  const [refreshing, setRefreshing] = useState(false);
 
   const [title, setTitle] = useState("");
   const [platform, setPlatform] = useState<"YOUTUBE" | "FACEBOOK">("YOUTUBE");
@@ -43,8 +60,10 @@ export default function AdminLivestreamsPage() {
   const [schedTime, setSchedTime] = useState("09:00");
   const [publishing, setPublishing] = useState(false);
 
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [publishError, setPublishError] = useState<string | null>(null);
+  const [publishNotice, setPublishNotice] = useState<string | null>(null);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+  const [sessionsNotice, setSessionsNotice] = useState<string | null>(null);
 
   // Edit Livestream modal
   const [editingStream, setEditingStream] = useState<StreamRow | null>(null);
@@ -70,6 +89,11 @@ export default function AdminLivestreamsPage() {
   const [confirmError, setConfirmError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (getCached<LivestreamsCacheData>(LIVESTREAMS_CACHE_KEY)) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     try {
       const res = await fetch("/api/admin/livestreams");
       if (res.status === 401) {
@@ -78,17 +102,25 @@ export default function AdminLivestreamsPage() {
       }
       if (!res.ok) {
         const errJson = (await res.json().catch(() => ({}))) as { error?: string };
-        setError(errJson.error ?? "Failed to load livestream sessions");
+        setSessionsError(errJson.error ?? "Failed to load livestream sessions");
         return;
       }
       const json = (await res.json()) as {
         streams: StreamRow[];
         schedules?: ScheduleOption[];
       };
-      setStreams(json.streams ?? []);
-      setSchedules(json.schedules ?? []);
+      const payload: LivestreamsCacheData = {
+        streams: json.streams ?? [],
+        schedules: json.schedules ?? [],
+      };
+      setCached(LIVESTREAMS_CACHE_KEY, payload);
+      setStreams(payload.streams);
+      setSchedules(payload.schedules);
     } catch {
-      setError("Network error while loading livestream sessions");
+      setSessionsError("Network error while loading livestream sessions");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
     }
   }, [router]);
 
@@ -110,12 +142,12 @@ export default function AdminLivestreamsPage() {
   async function publish(e: React.FormEvent) {
     e.preventDefault();
     if (publishing) return;
-    setError(null);
-    setNotice(null);
+    setPublishError(null);
+    setPublishNotice(null);
 
     const scheduledStartAt = phtDateTimeToIso(schedDate, schedTime);
     if (!scheduledStartAt) {
-      setError("Enter a valid PHT date and broadcast time.");
+      setPublishError("Enter a valid PHT date and broadcast time.");
       return;
     }
 
@@ -140,16 +172,22 @@ export default function AdminLivestreamsPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setError(data.error ?? "Failed to publish stream");
+        const msg = data.error ?? "Failed to publish stream";
+        setPublishError(msg);
+        toast.error(msg);
         return;
       }
       setTitle("");
       setSourceUrl("");
       setCelebrantName("");
-      setNotice("Broadcast session published.");
+      const msg = "Broadcast session published.";
+      setPublishNotice(msg);
+      toast.success(msg);
       await load();
     } catch {
-      setError("Network error while publishing livestream");
+      const msg = "Network error while publishing livestream";
+      setPublishError(msg);
+      toast.error(msg);
     } finally {
       setPublishing(false);
     }
@@ -206,10 +244,15 @@ export default function AdminLivestreamsPage() {
         return;
       }
       setEditingStream(null);
-      setNotice("Livestream session updated.");
+      setSessionsError(null);
+      const msg = "Livestream session updated.";
+      setSessionsNotice(msg);
+      toast.success(msg);
       await load();
     } catch {
-      setEditError("Network error while updating livestream session");
+      const msg = "Network error while updating livestream session";
+      setEditError(msg);
+      toast.error(msg);
     } finally {
       setEditBusy(false);
     }
@@ -244,14 +287,20 @@ export default function AdminLivestreamsPage() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setConfirmError(data.error ?? "Action failed");
+        const errMsg = data.error ?? "Action failed";
+        setConfirmError(errMsg);
+        toast.error(errMsg);
         return;
       }
       setConfirmState(null);
-      setNotice(msg);
+      setSessionsError(null);
+      setSessionsNotice(msg);
+      toast.success(msg);
       await load();
     } catch {
-      setConfirmError("Network error while updating broadcast");
+      const errMsg = "Network error while updating broadcast";
+      setConfirmError(errMsg);
+      toast.error(errMsg);
     } finally {
       setConfirmBusy(false);
     }
@@ -404,26 +453,50 @@ export default function AdminLivestreamsPage() {
             <button
               type="submit"
               disabled={publishing}
-              className="whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
             >
-              {publishing ? "Publishing..." : "Publish Stream"}
+              {publishing ? (
+                <>
+                  <Spinner className="h-4 w-4" />
+                  <span>Publishing...</span>
+                </>
+              ) : (
+                "Publish Stream"
+              )}
             </button>
           </div>
         </form>
-        {error && (
+        {publishError && (
           <p role="alert" className="mt-3 rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
-            {error}
+            {publishError}
           </p>
         )}
-        {notice && (
+        {publishNotice && (
           <p role="status" className="mt-3 rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
-            {notice}
+            {publishNotice}
           </p>
         )}
       </Card>
 
-      <Card eyebrow="Broadcast History" title="Broadcast Sessions">
-        <ul className="divide-y divide-parchment text-sm">
+      <Card
+        eyebrow="Broadcast History"
+        title="Broadcast Sessions"
+        action={<InlineRefreshBadge visible={refreshing} />}
+      >
+        {sessionsError && (
+          <p role="alert" className="mb-4 rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
+            {sessionsError}
+          </p>
+        )}
+        {sessionsNotice && (
+          <p role="status" className="mb-4 rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
+            {sessionsNotice}
+          </p>
+        )}
+        {loading ? (
+          <SectionLoader label="Loading broadcast sessions..." rows={3} />
+        ) : (
+          <ul className="divide-y divide-parchment text-sm">
           {streams.length === 0 ? (
             <li className="py-8 text-center text-xs text-muted-stone">
               No broadcast sessions configured yet.
@@ -493,7 +566,8 @@ export default function AdminLivestreamsPage() {
               );
             })
           )}
-        </ul>
+          </ul>
+        )}
       </Card>
 
       {editingStream && (
@@ -649,9 +723,16 @@ export default function AdminLivestreamsPage() {
                 <button
                   type="submit"
                   disabled={editBusy}
-                  className="rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
                 >
-                  {editBusy ? "Saving..." : "Save Broadcast"}
+                  {editBusy ? (
+                    <>
+                      <Spinner className="h-3.5 w-3.5" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    "Save Broadcast"
+                  )}
                 </button>
               </div>
             </form>

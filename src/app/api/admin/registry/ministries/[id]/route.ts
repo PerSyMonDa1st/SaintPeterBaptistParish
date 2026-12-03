@@ -13,6 +13,7 @@ import { writeAuditLog } from "@/lib/audit";
 import { hasCapability, requireStaffCapability, requireStaffUser } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
+import { safeRevalidatePaths } from "@/lib/revalidate";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 import { isValidUuid } from "@/lib/time-slots";
 import "@/lib/facilities/sync-applier";
@@ -124,6 +125,7 @@ export async function PATCH(
       return rows[0];
     });
 
+    safeRevalidatePaths(["/", "/ministries"]);
     return jsonOk({ ministry: updated });
   } catch (err) {
     return jsonError(err);
@@ -191,6 +193,7 @@ export async function DELETE(
       });
     });
 
+    safeRevalidatePaths(["/", "/ministries"]);
     return jsonOk({ deleted: true, id });
   } catch (err) {
     return jsonError(err);

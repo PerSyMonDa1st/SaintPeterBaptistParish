@@ -1,7 +1,9 @@
 import { headers } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { AdminSessionProvider } from "@/components/admin/admin-session-context";
 import { AdminNav } from "@/components/layout/admin-nav";
+import { AdminSignOutButton } from "@/components/layout/admin-sign-out-button";
 import { ParishEmblem } from "@/components/layout/parish-emblem";
 import { getRoleCapabilities } from "@/lib/auth/rbac";
 import { getCurrentStaffUser } from "@/lib/auth/session";
@@ -19,7 +21,6 @@ function formatRoleLabel(role: string): string {
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const user = await getCurrentStaffUser();
-  const pathname = (await headers()).get("x-pathname") ?? "";
   const env = getEnv();
 
   const nodePillClass =
@@ -30,6 +31,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const nodeLabel = env.NODE_ORIGIN === "local" ? "Local Office Node" : "Cloud Node";
 
   if (!user) {
+    const pathname = (await headers()).get("x-pathname") ?? "";
     if (pathname && pathname !== "/admin/login") {
       redirect("/admin/login");
     }
@@ -107,19 +109,22 @@ export default async function AdminLayout({ children }: { children: React.ReactN
               >
                 Public Site
               </Link>
-              <form action="/api/admin/auth/logout" method="POST">
-                <button
-                  type="submit"
-                  className="whitespace-nowrap rounded-full bg-umber px-4 py-1.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
-                >
-                  Sign Out
-                </button>
-              </form>
+              <AdminSignOutButton />
             </div>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-5 py-8 sm:px-8">{children}</main>
+        <AdminSessionProvider
+          user={{
+            id: user.id,
+            email: user.email,
+            fullName: user.fullName,
+            role: user.role,
+            ministryId: user.ministryId,
+          }}
+        >
+          <main className="mx-auto w-full max-w-6xl flex-1 px-5 py-8 sm:px-8">{children}</main>
+        </AdminSessionProvider>
       </div>
     </div>
   );
