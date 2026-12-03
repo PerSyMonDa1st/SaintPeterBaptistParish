@@ -62,7 +62,7 @@ export default function AdminLoginPage() {
           <div aria-hidden="true" className="closing-sanctuary-scrim pointer-events-none absolute inset-0" />
 
           <div className="relative z-10 flex items-center gap-3">
-            <ParishEmblem className="h-9 w-9 shrink-0 text-brass-soft" />
+            <ParishEmblem priority className="h-11 w-11 shrink-0" />
             <div>
               <div className="font-serif text-lg font-medium text-walnut-ink">
                 San Pedro Bautista Parish

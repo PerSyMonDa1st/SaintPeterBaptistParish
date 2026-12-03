@@ -6,6 +6,7 @@ import {
   AdminDashboardMetrics,
   type AdminMetricItem,
 } from "@/components/admin/admin-dashboard-metrics";
+import { StaffRoleBadge } from "@/components/admin/staff-identity-badge";
 import { InView } from "@/components/motion-primitives";
 import { Card } from "@/components/ui/card";
 import { getDb } from "@/db";
@@ -16,6 +17,7 @@ import { syncConflicts } from "@/db/schema/sync";
 import { hasCapability, type Capability } from "@/lib/auth/rbac";
 import { getCurrentStaffUser } from "@/lib/auth/session";
 import { getEnv } from "@/lib/env";
+import { formatStaffDisplayName } from "@/lib/staff-identity";
 
 export const dynamic = "force-dynamic";
 
@@ -74,6 +76,12 @@ const WORKSPACE_SHORTCUTS: readonly WorkspaceShortcut[] = [
     title: "Parishioners & Ministries",
     detail: "Manage parishioner households, ministries, and volunteer rosters.",
     requiredAny: ["registry:read", "registry:own_ministry"],
+  },
+  {
+    href: "/admin/priests",
+    title: "Clergy & Assigned Priests",
+    detail: "Maintain current and past priests assigned to San Pedro Bautista Parish.",
+    requiredAny: ["priests:manage"],
   },
   {
     href: "/admin/sync",
@@ -228,8 +236,9 @@ export default async function AdminDashboardPage() {
       <InView>
         <Card
           eyebrow="Parish Staff Desk"
-          title={`Welcome, ${user.fullName}`}
+          title={`Welcome, ${formatStaffDisplayName(user.fullName, user.honorific, user.role)}`}
           subtitle={`Active workspace on ${env.NODE_ID} (${env.NODE_ORIGIN} node)`}
+          action={<StaffRoleBadge role={user.role} titleLabel={user.titleLabel} />}
         >
           <div className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
             {visibleShortcuts.map((item) => (

@@ -165,6 +165,10 @@ export async function cleanupQaTestRecords(): Promise<void> {
       WHERE resolution_rule LIKE 'QA_TEST_%' OR local_snapshot::text ILIKE '%[QA-TEST]%'
     `);
     await client.query(`
+      DELETE FROM parish_priests
+      WHERE full_name ILIKE '%[QA-TEST]%' OR bio ILIKE '%[QA-TEST]%'
+    `);
+    await client.query(`
       DELETE FROM staff_sessions
       WHERE staff_user_id IN (
         SELECT id FROM staff_users WHERE email LIKE 'qa-test-%' OR full_name ILIKE '%[QA-TEST]%'

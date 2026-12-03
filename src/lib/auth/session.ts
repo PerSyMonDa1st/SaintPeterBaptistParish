@@ -5,6 +5,7 @@ import { NextRequest } from "next/server";
 import { and, eq, gt } from "drizzle-orm";
 import { getDb } from "@/db";
 import { staffSessions, staffUsers } from "@/db/schema/auth";
+import { ministries } from "@/db/schema/base-lookup";
 import type { StaffRole } from "@/db/schema/common";
 import { getEnv } from "@/lib/env";
 import { HttpError } from "@/lib/http";
@@ -16,8 +17,11 @@ export interface StaffSessionUser {
   id: string;
   email: string;
   fullName: string;
+  honorific: string | null;
+  titleLabel: string | null;
   role: StaffRole;
   ministryId: string | null;
+  ministryName: string | null;
   sessionId: string;
 }
 
@@ -59,13 +63,17 @@ export const getCurrentStaffUser = cache(async (): Promise<StaffSessionUser | nu
       id: staffUsers.id,
       email: staffUsers.email,
       fullName: staffUsers.fullName,
+      honorific: staffUsers.honorific,
+      titleLabel: staffUsers.titleLabel,
       role: staffUsers.role,
       ministryId: staffUsers.ministryId,
+      ministryName: ministries.name,
       isActive: staffUsers.isActive,
       sessionId: staffSessions.id,
     })
     .from(staffSessions)
     .innerJoin(staffUsers, eq(staffSessions.staffUserId, staffUsers.id))
+    .leftJoin(ministries, eq(staffUsers.ministryId, ministries.id))
     .where(and(eq(staffSessions.id, sessionId), gt(staffSessions.expiresAt, new Date())))
     .limit(1);
 
@@ -76,8 +84,11 @@ export const getCurrentStaffUser = cache(async (): Promise<StaffSessionUser | nu
     id: user.id,
     email: user.email,
     fullName: user.fullName,
+    honorific: user.honorific,
+    titleLabel: user.titleLabel,
     role: user.role,
     ministryId: user.ministryId,
+    ministryName: user.ministryName,
     sessionId: user.sessionId,
   };
 });

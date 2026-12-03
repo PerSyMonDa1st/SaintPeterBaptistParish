@@ -10,6 +10,7 @@ import * as sacraments from "./schema/sacraments";
 import * as masses from "./schema/masses";
 import * as facilitiesRegistry from "./schema/facilities-registry";
 import * as blogs from "./schema/blogs";
+import * as priests from "./schema/priests";
 import { getEnv } from "@/lib/env";
 
 export const fullSchema = {
@@ -23,6 +24,7 @@ export const fullSchema = {
   ...masses,
   ...facilitiesRegistry,
   ...blogs,
+  ...priests,
 };
 
 export type AppDb = NodePgDatabase<typeof fullSchema>;

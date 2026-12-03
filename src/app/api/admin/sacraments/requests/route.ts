@@ -12,6 +12,7 @@ import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { generateTrackingCode, uuidv7 } from "@/lib/ids";
+import { formatStaffDisplayName } from "@/lib/staff-identity";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 import "@/lib/sacraments/service";
 
@@ -40,6 +41,8 @@ export async function GET(req: NextRequest) {
           ...getTableColumns(sacramentalRequests),
           venueName: facilities.name,
           celebrantName: staffUsers.fullName,
+          celebrantHonorific: staffUsers.honorific,
+          celebrantRole: staffUsers.role,
         })
         .from(sacramentalRequests)
         .leftJoin(facilities, eq(sacramentalRequests.venueId, facilities.id))
@@ -69,6 +72,8 @@ export async function GET(req: NextRequest) {
         .select({
           id: staffUsers.id,
           fullName: staffUsers.fullName,
+          honorific: staffUsers.honorific,
+          titleLabel: staffUsers.titleLabel,
           role: staffUsers.role,
         })
         .from(staffUsers)
@@ -89,9 +94,18 @@ export async function GET(req: NextRequest) {
     }
 
     return jsonOk({
-      requests: rows.map((r) => ({ ...r, attachments: byReq.get(r.id) ?? [] })),
+      requests: rows.map((r) => ({
+        ...r,
+        celebrantName: r.celebrantName
+          ? formatStaffDisplayName(r.celebrantName, r.celebrantHonorific, r.celebrantRole ?? undefined)
+          : null,
+        attachments: byReq.get(r.id) ?? [],
+      })),
       venues,
-      celebrants,
+      celebrants: celebrants.map((c) => ({
+        ...c,
+        fullName: formatStaffDisplayName(c.fullName, c.honorific, c.role),
+      })),
     });
   } catch (err) {
     return jsonError(err);

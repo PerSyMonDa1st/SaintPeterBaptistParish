@@ -7,8 +7,11 @@ export interface AdminSessionInfo {
   id: string;
   email: string;
   fullName: string;
+  honorific: string | null;
+  titleLabel: string | null;
   role: StaffRole;
   ministryId: string | null;
+  ministryName: string | null;
 }
 
 const AdminSessionContext = createContext<AdminSessionInfo | null>(null);

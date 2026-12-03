@@ -2,22 +2,16 @@ import { headers } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AdminSessionProvider } from "@/components/admin/admin-session-context";
+import { StaffAvatar, StaffRoleBadge } from "@/components/admin/staff-identity-badge";
 import { AdminNav } from "@/components/layout/admin-nav";
 import { AdminSignOutButton } from "@/components/layout/admin-sign-out-button";
 import { ParishEmblem } from "@/components/layout/parish-emblem";
 import { getRoleCapabilities } from "@/lib/auth/rbac";
 import { getCurrentStaffUser } from "@/lib/auth/session";
 import { getEnv } from "@/lib/env";
+import { formatStaffDisplayName } from "@/lib/staff-identity";
 
 export const dynamic = "force-dynamic";
-
-function formatRoleLabel(role: string): string {
-  return role
-    .toLowerCase()
-    .split("_")
-    .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ""))
-    .join(" ");
-}
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const user = await getCurrentStaffUser();
@@ -40,7 +34,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         <header className="border-b border-chiseled bg-paper">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-5 py-4 sm:px-8">
             <Link href="/" className="flex min-w-0 items-center gap-2.5 text-umber">
-              <ParishEmblem className="h-7 w-7 shrink-0" />
+              <ParishEmblem priority className="h-9 w-9 shrink-0" />
               <span className="truncate font-serif text-base font-medium text-ink sm:text-lg">
                 {env.PARISH_NAME}
               </span>
@@ -69,7 +63,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         <div className="space-y-6">
           <div className="flex items-center justify-between gap-2 lg:block">
             <Link href="/admin" className="flex items-center gap-3 text-umber">
-              <ParishEmblem className="h-8 w-8 shrink-0" />
+              <ParishEmblem priority className="h-10 w-10 shrink-0" />
               <div className="min-w-0">
                 <div className="font-serif text-base font-medium leading-tight text-ink">
                   {env.PARISH_NAME}
@@ -96,11 +90,22 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 border-b border-chiseled bg-paper">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-3.5 sm:px-8">
-            <div className="flex items-center gap-2.5 text-xs">
-              <span className="font-semibold text-ink">{user.fullName}</span>
-              <span className="rounded-full border border-chiseled bg-limestone px-3 py-1 font-medium text-muted-stone">
-                {formatRoleLabel(user.role)}
+            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+              <StaffAvatar
+                fullName={user.fullName}
+                honorific={user.honorific}
+                role={user.role}
+                size="sm"
+              />
+              <span className={user.role === "PARISH_PRIEST" ? "font-serif text-sm font-medium text-ink" : "font-semibold text-ink"}>
+                {formatStaffDisplayName(user.fullName, user.honorific, user.role)}
               </span>
+              <StaffRoleBadge role={user.role} titleLabel={user.titleLabel} />
+              {user.ministryName && (
+                <span className="rounded-full border border-chiseled bg-limestone px-2.5 py-0.5 text-[11px] font-medium text-muted-stone">
+                  {user.ministryName}
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2.5 text-xs">
               <Link
@@ -119,8 +124,11 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             id: user.id,
             email: user.email,
             fullName: user.fullName,
+            honorific: user.honorific,
+            titleLabel: user.titleLabel,
             role: user.role,
             ministryId: user.ministryId,
+            ministryName: user.ministryName,
           }}
         >
           <main className="mx-auto w-full max-w-6xl flex-1 px-5 py-8 sm:px-8">{children}</main>

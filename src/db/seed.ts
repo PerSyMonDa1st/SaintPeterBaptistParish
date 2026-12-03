@@ -4,6 +4,7 @@ import { facilities, ministries } from "@/db/schema/base-lookup";
 import { blogPosts } from "@/db/schema/blogs";
 import { funds } from "@/db/schema/finance";
 import { massSchedules } from "@/db/schema/masses";
+import { parishPriests } from "@/db/schema/priests";
 import { hashPassword } from "@/lib/auth/password";
 import { getEnv } from "@/lib/env";
 
@@ -37,6 +38,9 @@ const SEED_IDS = {
     sundayMorning: "01900000-0000-7000-8000-000000000031",
     sundayFiesta: "01900000-0000-7000-8000-000000000032",
     sundayEvening: "01900000-0000-7000-8000-000000000033",
+  },
+  priests: {
+    frEmmanuelMojica: "01900000-0000-7000-8000-000000000061",
   },
   superAdmin: "01900000-0000-7000-8000-000000000099",
 } as const;
@@ -248,6 +252,26 @@ async function seed() {
         },
       });
   }
+
+  await db
+    .insert(parishPriests)
+    .values({
+      id: SEED_IDS.priests.frEmmanuelMojica,
+      honorific: "Rev. Fr.",
+      fullName: "Emmanuel G. Mojica",
+      clergyRole: "PARISH_PRIEST",
+      assignmentStatus: "CURRENT",
+      termStart: "Current Assignment",
+      termEnd: null,
+      ordinationYear: null,
+      portraitUrl: null,
+      bio: "Currently serving as Parish Priest of San Pedro Bautista Parish in Barangay Old Moriones, Ocampo, Camarines Sur under the Roman Catholic Archdiocese of Caceres.",
+      motto: null,
+      sortOrder: 1,
+      staffUserId: null,
+      originNode,
+    })
+    .onConflictDoNothing({ target: parishPriests.id });
 
   console.log("Seed completed (admin@spbp.local).");
   await getPool().end();

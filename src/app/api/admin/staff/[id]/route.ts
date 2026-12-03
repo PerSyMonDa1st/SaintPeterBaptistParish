@@ -15,6 +15,8 @@ const idParamSchema = z.string().uuid("Invalid staff user ID");
 
 const patchStaffSchema = z.object({
   fullName: z.string().trim().min(2).max(160).optional(),
+  honorific: z.string().trim().max(32).nullable().optional(),
+  titleLabel: z.string().trim().max(80).nullable().optional(),
   email: z.string().trim().email().optional(),
   password: z.string().min(8).optional(),
   role: z
@@ -46,6 +48,8 @@ export async function GET(
         id: staffUsers.id,
         email: staffUsers.email,
         fullName: staffUsers.fullName,
+        honorific: staffUsers.honorific,
+        titleLabel: staffUsers.titleLabel,
         role: staffUsers.role,
         ministryId: staffUsers.ministryId,
         ministryName: ministries.name,
@@ -88,6 +92,18 @@ export async function PATCH(
         body.ministryId !== undefined ? body.ministryId : current.ministryId;
       const nextEmail = body.email ? body.email.trim().toLowerCase() : current.email;
       const nextFullName = body.fullName ?? current.fullName;
+      const nextHonorific =
+        body.honorific !== undefined
+          ? body.honorific?.trim()
+            ? body.honorific.trim()
+            : null
+          : current.honorific;
+      const nextTitleLabel =
+        body.titleLabel !== undefined
+          ? body.titleLabel?.trim()
+            ? body.titleLabel.trim()
+            : null
+          : current.titleLabel;
 
       if (id === actor.id) {
         if (!nextIsActive) {
@@ -137,6 +153,8 @@ export async function PATCH(
         .update(staffUsers)
         .set({
           fullName: nextFullName,
+          honorific: nextHonorific,
+          titleLabel: nextTitleLabel,
           email: nextEmail,
           ...(nextPasswordHash ? { passwordHash: nextPasswordHash } : {}),
           role: nextRole,
@@ -171,6 +189,8 @@ export async function PATCH(
         entityId: id,
         beforeState: {
           fullName: current.fullName,
+          honorific: current.honorific,
+          titleLabel: current.titleLabel,
           email: current.email,
           role: current.role,
           ministryId: current.ministryId,
@@ -178,6 +198,8 @@ export async function PATCH(
         },
         afterState: {
           fullName: rows[0].fullName,
+          honorific: rows[0].honorific,
+          titleLabel: rows[0].titleLabel,
           email: rows[0].email,
           role: rows[0].role,
           ministryId: rows[0].ministryId,
@@ -195,6 +217,8 @@ export async function PATCH(
         id: updated.id,
         email: updated.email,
         fullName: updated.fullName,
+        honorific: updated.honorific,
+        titleLabel: updated.titleLabel,
         role: updated.role,
         ministryId: updated.ministryId,
         isActive: updated.isActive,

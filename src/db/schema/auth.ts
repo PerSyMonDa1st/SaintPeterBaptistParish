@@ -6,6 +6,8 @@ export const staffUsers = pgTable("staff_users", {
   id: uuid("id").primaryKey(),
   email: varchar("email", { length: 255 }).notNull().unique(),
   fullName: varchar("full_name", { length: 160 }).notNull(),
+  honorific: varchar("honorific", { length: 32 }),
+  titleLabel: varchar("title_label", { length: 80 }),
   passwordHash: text("password_hash").notNull(),
   role: staffRoleEnum("role").notNull(),
   ministryId: uuid("ministry_id").references(() => ministries.id),

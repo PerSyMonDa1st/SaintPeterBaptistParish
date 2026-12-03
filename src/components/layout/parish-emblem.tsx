@@ -1,33 +1,24 @@
-import React from "react";
+import Image from "next/image";
+import { cn } from "@/lib/utils";
 
-/** Minimal Franciscan Tau cross framed inside an architectural bell-arch. */
-export function ParishEmblem({ className = "h-8 w-8" }: { className?: string }) {
+/** Official circular seal of St. Peter Baptist Parish (Old Moriones, Ocampo, Cam. Sur). */
+export function ParishEmblem({
+  className = "h-9 w-9",
+  alt = "",
+  priority = false,
+}: {
+  className?: string;
+  alt?: string;
+  priority?: boolean;
+}) {
   return (
-    <svg
-      viewBox="0 0 36 36"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className={className}
-      aria-hidden="true"
-    >
-      <path
-        d="M6 31V15C6 8.373 11.373 3 18 3C24.627 3 30 8.373 30 15V31"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-      />
-      <path
-        d="M11 14.5H25M18 14.5V27"
-        stroke="#9E6E2B"
-        strokeWidth="2.1"
-        strokeLinecap="round"
-      />
-      <path
-        d="M4.5 31H31.5"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
-    </svg>
+    <Image
+      src="/images/parish-logo.png"
+      alt={alt}
+      width={128}
+      height={128}
+      priority={priority}
+      className={cn("aspect-square object-contain", className)}
+    />
   );
 }

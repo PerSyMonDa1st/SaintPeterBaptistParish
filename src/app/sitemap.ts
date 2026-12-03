@@ -12,6 +12,8 @@ const PUBLIC_ROUTES: Array<{
   priority: number;
 }> = [
   { path: "", changeFrequency: "daily", priority: 1.0 },
+  { path: "/about", changeFrequency: "monthly", priority: 0.8 },
+  { path: "/priests", changeFrequency: "monthly", priority: 0.8 },
   { path: "/masses", changeFrequency: "weekly", priority: 0.9 },
   { path: "/live", changeFrequency: "daily", priority: 0.9 },
   { path: "/give", changeFrequency: "monthly", priority: 0.9 },

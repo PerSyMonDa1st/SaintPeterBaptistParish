@@ -12,6 +12,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 
 const NAV_LINKS = [
+  { href: "/about", label: "About" },
+  { href: "/priests", label: "Priests" },
   { href: "/masses", label: "Masses" },
   { href: "/sacraments", label: "Sacraments" },
   { href: "/ministries", label: "Ministries" },
@@ -72,7 +74,7 @@ export function PublicHeader({ parishName }: { parishName: string }) {
         />
       )}
 
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-3 sm:px-8">
         <Link
           href="/"
           className={cn(
@@ -80,7 +82,10 @@ export function PublicHeader({ parishName }: { parishName: string }) {
             overHero ? "text-walnut-ink" : "text-umber"
           )}
         >
-          <ParishEmblem className="h-7 w-7 shrink-0 transition-transform duration-300 group-hover:scale-105" />
+          <ParishEmblem
+            priority
+            className="h-9 w-9 shrink-0 transition-transform duration-300 group-hover:scale-105 sm:h-10 sm:w-10"
+          />
           <span
             className={cn(
               "whitespace-nowrap font-serif text-lg font-medium leading-none tracking-normal [font-optical-sizing:auto] [font-variant-ligatures:none] sm:text-xl",

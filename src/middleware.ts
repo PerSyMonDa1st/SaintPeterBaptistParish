@@ -5,8 +5,8 @@ const CSP_HEADER = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "frame-src 'self' https://www.youtube-nocookie.com https://www.facebook.com",
+  "img-src 'self' data: blob: https:",
+  "frame-src 'self' https://www.youtube-nocookie.com https://www.facebook.com https://maps.google.com https://www.google.com",
   "connect-src 'self'",
   "frame-ancestors 'self'",
 ].join("; ");

@@ -3,6 +3,7 @@ import type { DbTx } from "@/db";
 import { auditLogs, staffUsers } from "@/db/schema/auth";
 import { facilities, ministries } from "@/db/schema/base-lookup";
 import { blogPosts } from "@/db/schema/blogs";
+import { parishPriests, type ClergyRole, type PriestAssignmentStatus } from "@/db/schema/priests";
 import type { NodeOrigin } from "@/db/schema/common";
 import { documentAttachments, notificationOutbox } from "@/db/schema/documents-notifications";
 import {
@@ -103,6 +104,8 @@ export async function applyRemoteSyncEvent(
           id,
           email: String(p.email),
           fullName: String(p.fullName),
+          honorific: (p.honorific as string | null) ?? null,
+          titleLabel: (p.titleLabel as string | null) ?? null,
           passwordHash: String(p.passwordHash),
           role: p.role as typeof staffUsers.$inferInsert.role,
           ministryId: (p.ministryId as string | null) ?? null,
@@ -116,6 +119,8 @@ export async function applyRemoteSyncEvent(
           set: {
             email: String(p.email),
             fullName: String(p.fullName),
+            honorific: (p.honorific as string | null) ?? null,
+            titleLabel: (p.titleLabel as string | null) ?? null,
             passwordHash: String(p.passwordHash),
             role: p.role as typeof staffUsers.$inferInsert.role,
             ministryId: (p.ministryId as string | null) ?? null,
@@ -543,6 +548,79 @@ export async function applyRemoteSyncEvent(
               updatedAt: asDate(p.updatedAt),
             })
             .where(eq(blogPosts.id, id));
+        }
+      }
+      break;
+    }
+
+    case "parish_priests": {
+      const id = String(p.id ?? event.entityId);
+      if (p._deleted === true) {
+        await tx.delete(parishPriests).where(eq(parishPriests.id, id));
+        break;
+      }
+      const existing = await tx.select().from(parishPriests).where(eq(parishPriests.id, id));
+      const ordinationYear =
+        typeof p.ordinationYear === "number" && Number.isFinite(p.ordinationYear)
+          ? p.ordinationYear
+          : null;
+      const sortOrder =
+        typeof p.sortOrder === "number" && Number.isFinite(p.sortOrder) ? p.sortOrder : 0;
+
+      if (!existing[0]) {
+        await tx.insert(parishPriests).values({
+          id,
+          honorific: String(p.honorific ?? "Rev. Fr."),
+          fullName: String(p.fullName),
+          clergyRole: String(p.clergyRole) as ClergyRole,
+          assignmentStatus: String(p.assignmentStatus ?? "CURRENT") as PriestAssignmentStatus,
+          termStart: String(p.termStart),
+          termEnd: (p.termEnd as string | null) ?? null,
+          ordinationYear,
+          portraitUrl: (p.portraitUrl as string | null) ?? null,
+          bio: (p.bio as string | null) ?? null,
+          motto: (p.motto as string | null) ?? null,
+          sortOrder,
+          staffUserId: (p.staffUserId as string | null) ?? null,
+          originNode: event.originNode,
+          updatedAt: asDate(p.updatedAt),
+          createdAt: asDate(p.createdAt),
+        });
+      } else {
+        const winner = resolveMutableLww(
+          {
+            version: 1,
+            updatedAt: existing[0].updatedAt,
+            originNode: existing[0].originNode,
+          },
+          {
+            version: 1,
+            updatedAt: asDate(p.updatedAt),
+            originNode: event.originNode,
+          }
+        );
+        if (winner === "remote") {
+          await tx
+            .update(parishPriests)
+            .set({
+              honorific: String(p.honorific ?? existing[0].honorific),
+              fullName: String(p.fullName),
+              clergyRole: String(p.clergyRole) as ClergyRole,
+              assignmentStatus: String(
+                p.assignmentStatus ?? existing[0].assignmentStatus
+              ) as PriestAssignmentStatus,
+              termStart: String(p.termStart),
+              termEnd: (p.termEnd as string | null) ?? null,
+              ordinationYear,
+              portraitUrl: (p.portraitUrl as string | null) ?? null,
+              bio: (p.bio as string | null) ?? null,
+              motto: (p.motto as string | null) ?? null,
+              sortOrder,
+              staffUserId: (p.staffUserId as string | null) ?? null,
+              originNode: event.originNode,
+              updatedAt: asDate(p.updatedAt),
+            })
+            .where(eq(parishPriests.id, id));
         }
       }
       break;

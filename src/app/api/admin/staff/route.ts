@@ -16,6 +16,8 @@ const createStaffSchema = z
   .object({
     email: z.string().trim().email(),
     fullName: z.string().trim().min(2).max(160),
+    honorific: z.string().trim().max(32).nullable().optional(),
+    titleLabel: z.string().trim().max(80).nullable().optional(),
     password: z.string().min(8),
     role: z.enum(["SUPER_ADMIN", "PARISH_PRIEST", "SECRETARY_STAFF", "TREASURER_FINANCE", "MINISTRY_LEAD"]),
     ministryId: z.string().uuid().nullable().optional(),
@@ -38,6 +40,8 @@ export async function GET(req: NextRequest) {
         id: staffUsers.id,
         email: staffUsers.email,
         fullName: staffUsers.fullName,
+        honorific: staffUsers.honorific,
+        titleLabel: staffUsers.titleLabel,
         role: staffUsers.role,
         ministryId: staffUsers.ministryId,
         ministryName: ministries.name,
@@ -76,11 +80,19 @@ export async function POST(req: NextRequest) {
     const originNode = getEnv().NODE_ORIGIN;
     const now = new Date();
     const passwordHash = await hashPassword(body.password);
+    const trimmedHonorific = body.honorific?.trim() ? body.honorific.trim() : null;
+    const trimmedTitleLabel = body.titleLabel?.trim() ? body.titleLabel.trim() : null;
+    const resolvedHonorific =
+      trimmedHonorific ?? (body.role === "PARISH_PRIEST" ? "Rev. Fr." : null);
+    const resolvedTitleLabel =
+      trimmedTitleLabel ?? (body.role === "PARISH_PRIEST" ? "Parish Priest" : null);
 
     const row = {
       id,
       email: body.email.trim().toLowerCase(),
       fullName: body.fullName,
+      honorific: resolvedHonorific,
+      titleLabel: resolvedTitleLabel,
       passwordHash,
       role: body.role,
       ministryId: body.ministryId ?? null,
@@ -105,7 +117,13 @@ export async function POST(req: NextRequest) {
         action: "STAFF_USER_CREATED",
         entityType: "staff_users",
         entityId: id,
-        afterState: { email: row.email, role: row.role, ministryId: row.ministryId },
+        afterState: {
+          email: row.email,
+          role: row.role,
+          honorific: row.honorific,
+          titleLabel: row.titleLabel,
+          ministryId: row.ministryId,
+        },
         originNode,
       });
     });
@@ -116,6 +134,8 @@ export async function POST(req: NextRequest) {
           id: row.id,
           email: row.email,
           fullName: row.fullName,
+          honorific: row.honorific,
+          titleLabel: row.titleLabel,
           role: row.role,
           ministryId: row.ministryId,
           ministryName,

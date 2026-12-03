@@ -20,7 +20,7 @@ export default function PublicLayout({ children }: { children: React.ReactNode }
           <div className="grid gap-12 border-b border-walnut-edge pb-14 lg:grid-cols-12">
             <div className="space-y-5 lg:col-span-5">
               <div className="flex items-center gap-3 text-walnut-ink">
-                <ParishEmblem className="h-8 w-8 shrink-0 text-brass-soft" />
+                <ParishEmblem className="h-11 w-11 shrink-0" />
                 <span className="font-serif text-2xl font-normal tracking-[-0.02em]">
                   {parishName}
                 </span>
@@ -53,6 +53,16 @@ export default function PublicLayout({ children }: { children: React.ReactNode }
                   Worship &amp; Community
                 </h2>
                 <ul className="space-y-2.5 text-sm text-walnut-body">
+                  <li>
+                    <Link href="/about" className="transition-colors hover:text-walnut-ink">
+                      About the Parish
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="/priests" className="transition-colors hover:text-walnut-ink">
+                      Assigned Priests
+                    </Link>
+                  </li>
                   <li>
                     <Link href="/live" className="transition-colors hover:text-walnut-ink">
                       Live Mass &amp; Archive

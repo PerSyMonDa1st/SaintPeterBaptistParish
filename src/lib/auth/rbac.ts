@@ -33,6 +33,7 @@ export type Capability =
   | "registry:read"
   | "registry:manage"
   | "registry:own_ministry"
+  | "priests:manage"
   | "blogs:manage"
   | "audit:all"
   | "audit:finance";
@@ -41,6 +42,7 @@ const ROLE_CAPABILITIES: Record<StaffRole, ReadonlySet<Capability>> = {
   SUPER_ADMIN: new Set<Capability>([
     "staff:read",
     "staff:manage",
+    "priests:manage",
     "sync:read",
     "sync:trigger",
     "sync:resolve",
@@ -74,6 +76,7 @@ const ROLE_CAPABILITIES: Record<StaffRole, ReadonlySet<Capability>> = {
   ]),
   PARISH_PRIEST: new Set<Capability>([
     "staff:read",
+    "priests:manage",
     "sync:read",
     "giving:read",
     "funds:read",
@@ -97,6 +100,7 @@ const ROLE_CAPABILITIES: Record<StaffRole, ReadonlySet<Capability>> = {
     "audit:finance",
   ]),
   SECRETARY_STAFF: new Set<Capability>([
+    "priests:manage",
     "sync:read",
     "sync:trigger",
     "giving:read",
