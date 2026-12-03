@@ -10,9 +10,21 @@ import {
   Play,
   Search,
 } from "lucide-react";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { PublicPageHero } from "@/components/layout/public-page-hero";
 import { InView } from "@/components/motion-primitives";
+import { getServerI18n } from "@/i18n/server";
+
+export const dynamic = "force-dynamic";
+
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getServerI18n();
+  return {
+    title: t.contact.metadata.title,
+    description: t.contact.metadata.description,
+  };
+}
 
 const GOOGLE_MAPS_QUERY =
   "San Pedro Bautista Parish, Old Moriones, Ocampo, Camarines Sur, Philippines";
@@ -26,50 +38,40 @@ const GOOGLE_MAPS_DIRECTIONS_URL = `https://www.google.com/maps/dir/?api=1&desti
   GOOGLE_MAPS_QUERY
 )}`;
 
-const OFFICE_LINKS = [
-  {
-    href: "/live",
-    icon: Play,
-    label: "Mass Broadcast",
-    title: "Watch Live Mass",
-    description: "Join live YouTube and Facebook celebrations or watch recent Sunday Mass replays.",
-    cta: "Open Live Stream Hub",
-  },
-  {
-    href: "/facilities",
-    icon: Building2,
-    label: "Halls & Events",
-    title: "Events & Parish Halls",
-    description: "See the upcoming parish calendar or request the Main Church, Parish Hall, or Adoration Chapel.",
-    cta: "View Events & Facilities",
-  },
-  {
-    href: "/track",
-    icon: Search,
-    label: "Request Lookup",
-    title: "Track Request or Receipt",
-    description: "Check approval status or download your Official Receipt PDF using your SPBP tracking code.",
-    cta: "Track Submission",
-  },
-  {
-    href: "/give",
-    icon: HeartHandshake,
-    label: "Support Parish Life",
-    title: "Online Donations & Pledges",
-    description: "Donate via GCash, MariBank QR Ph, or bank transfer and receive an Official Parish Receipt.",
-    cta: "Go to Online Donations",
-  },
-] as const;
+export default async function ContactPage() {
+  const { t } = await getServerI18n();
 
-export default function ContactPage() {
+  const officeLinks = [
+    {
+      href: "/live",
+      icon: Play,
+      ...t.contact.servicesSection.links.live,
+    },
+    {
+      href: "/facilities",
+      icon: Building2,
+      ...t.contact.servicesSection.links.facilities,
+    },
+    {
+      href: "/track",
+      icon: Search,
+      ...t.contact.servicesSection.links.track,
+    },
+    {
+      href: "/give",
+      icon: HeartHandshake,
+      ...t.contact.servicesSection.links.give,
+    },
+  ] as const;
+
   return (
     <div>
       <PublicPageHero
-        eyebrow="Parish Office & Location"
-        title="Contact & Visit the Parish"
-        description="Find San Pedro Bautista Parish in Barangay Old Moriones, Ocampo, Camarines Sur, check walk-in office services, or follow up on an online request."
+        eyebrow={t.contact.hero.eyebrow}
+        title={t.contact.hero.title}
+        description={t.contact.hero.description}
         image="/images/parish-courtyard.jpg"
-        imageAlt="Sunlit stone cloister and courtyard of San Pedro Bautista Parish"
+        imageAlt={t.contact.hero.imageAlt}
       />
 
       <div className="mx-auto max-w-7xl space-y-14 px-5 py-14 sm:px-8 sm:py-20">
@@ -80,13 +82,13 @@ export default function ContactPage() {
               <div className="space-y-6">
                 <div>
                   <p className="font-serif text-sm italic text-brass-deep">
-                    Location &amp; Walk-In Desk
+                    {t.contact.locationCard.eyebrow}
                   </p>
                   <h2 className="mt-1.5 font-serif text-3xl font-normal text-ink">
-                    San Pedro Bautista Parish
+                    {t.contact.locationCard.title}
                   </h2>
                   <p className="mt-1 text-xs text-muted-stone">
-                    Roman Catholic Archdiocese of Caceres · Vicariate of St. Clare of Assisi
+                    {t.contact.locationCard.subtitle}
                   </p>
                 </div>
 
@@ -94,9 +96,11 @@ export default function ContactPage() {
                   <div className="flex items-start gap-3">
                     <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-umber" aria-hidden="true" />
                     <div>
-                      <div className="font-semibold text-ink">Parish Address</div>
+                      <div className="font-semibold text-ink">
+                        {t.contact.locationCard.addressLabel}
+                      </div>
                       <p className="mt-0.5 text-muted-stone">
-                        Barangay Old Moriones, Ocampo, Camarines Sur, 4419, Philippines
+                        {t.contact.locationCard.addressValue}
                       </p>
                     </div>
                   </div>
@@ -104,13 +108,14 @@ export default function ContactPage() {
                   <div className="flex items-start gap-3">
                     <Compass className="mt-0.5 h-4 w-4 shrink-0 text-umber" aria-hidden="true" />
                     <div>
-                      <div className="font-semibold text-ink">Landmarks &amp; Directions</div>
+                      <div className="font-semibold text-ink">
+                        {t.contact.locationCard.landmarksLabel}
+                      </div>
                       <p className="mt-0.5 leading-relaxed text-muted-stone">
-                        Located in Old Moriones near the foot of Mount Isarog, accessible from
-                        Ocampo town proper and the Naga–Pili–Ocampo national corridor.
+                        {t.contact.locationCard.landmarksValue}
                       </p>
                       <p className="mt-1 font-mono text-xs text-ash-stone">
-                        Ocampo Reference: 13.5614° N, 123.3761° E
+                        {t.contact.locationCard.coordinatesLabel}
                       </p>
                     </div>
                   </div>
@@ -118,10 +123,11 @@ export default function ContactPage() {
                   <div className="flex items-start gap-3">
                     <Clock className="mt-0.5 h-4 w-4 shrink-0 text-umber" aria-hidden="true" />
                     <div>
-                      <div className="font-semibold text-ink">Parish Office Services</div>
+                      <div className="font-semibold text-ink">
+                        {t.contact.locationCard.officeServicesLabel}
+                      </div>
                       <p className="mt-0.5 leading-relaxed text-muted-stone">
-                        Our parish secretaries handle Mass intentions, baptism and marriage scheduling,
-                        certificate releases, and walk-in cash Official Receipts in Philippine Time (PHT).
+                        {t.contact.locationCard.officeServicesValue}
                       </p>
                     </div>
                   </div>
@@ -137,7 +143,7 @@ export default function ContactPage() {
                     className="inline-flex items-center gap-1.5 rounded-md bg-umber px-4 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
                   >
                     <Navigation className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Get Directions</span>
+                    <span>{t.contact.locationCard.getDirections}</span>
                     <ExternalLink className="h-3 w-3 opacity-80" aria-hidden="true" />
                   </a>
                   <a
@@ -146,26 +152,26 @@ export default function ContactPage() {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 rounded-md border border-chiseled bg-paper px-4 py-2.5 text-xs font-semibold text-ink transition-colors hover:border-brass"
                   >
-                    <span>Open in Google Maps</span>
+                    <span>{t.contact.locationCard.openMaps}</span>
                     <ExternalLink className="h-3 w-3 text-muted-stone" aria-hidden="true" />
                   </a>
                 </div>
 
                 <div className="flex flex-wrap gap-3 pt-1 text-xs">
                   <Link href="/about" className="font-semibold text-umber hover:underline">
-                    About the Parish
+                    {t.contact.locationCard.quickLinks.about}
                   </Link>
                   <span className="text-ash-stone">·</span>
                   <Link href="/priests" className="font-semibold text-umber hover:underline">
-                    Assigned Priests
+                    {t.contact.locationCard.quickLinks.priests}
                   </Link>
                   <span className="text-ash-stone">·</span>
                   <Link href="/masses" className="font-semibold text-umber hover:underline">
-                    Mass Schedules
+                    {t.contact.locationCard.quickLinks.masses}
                   </Link>
                   <span className="text-ash-stone">·</span>
                   <Link href="/sacraments" className="font-semibold text-umber hover:underline">
-                    Sacrament Requests
+                    {t.contact.locationCard.quickLinks.sacraments}
                   </Link>
                 </div>
               </div>
@@ -174,18 +180,20 @@ export default function ContactPage() {
             <div className="flex flex-col overflow-hidden rounded-3xl border border-chiseled bg-paper shadow-xs lg:col-span-7">
               <div className="flex items-center justify-between gap-3 border-b border-parchment px-6 py-4">
                 <div>
-                  <div className="text-xs font-semibold text-brass-deep">Interactive Parish Map</div>
+                  <div className="text-xs font-semibold text-brass-deep">
+                    {t.contact.map.eyebrow}
+                  </div>
                   <div className="font-serif text-lg text-ink">
-                    Old Moriones, Ocampo, Camarines Sur
+                    {t.contact.map.location}
                   </div>
                 </div>
                 <span className="rounded-full border border-chiseled bg-travertine px-3 py-1 text-xs font-medium text-muted-stone">
-                  Camarines Sur
+                  {t.contact.map.provinceBadge}
                 </span>
               </div>
               <div className="relative min-h-[340px] flex-1 bg-travertine">
                 <iframe
-                  title="Map of San Pedro Bautista Parish in Old Moriones, Ocampo, Camarines Sur"
+                  title={t.contact.map.iframeTitle}
                   src={GOOGLE_MAPS_EMBED_URL}
                   loading="lazy"
                   referrerPolicy="no-referrer-when-downgrade"
@@ -200,14 +208,16 @@ export default function ContactPage() {
         <InView>
           <section className="space-y-5">
             <div>
-              <p className="font-serif text-sm italic text-brass-deep">Online &amp; Walk-In Desk</p>
+              <p className="font-serif text-sm italic text-brass-deep">
+                {t.contact.servicesSection.eyebrow}
+              </p>
               <h2 className="mt-1 font-serif text-2xl font-normal text-ink sm:text-3xl">
-                Common Parish Transactions
+                {t.contact.servicesSection.title}
               </h2>
             </div>
 
             <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-              {OFFICE_LINKS.map((item) => {
+              {officeLinks.map((item) => {
                 const Icon = item.icon;
                 return (
                   <Link

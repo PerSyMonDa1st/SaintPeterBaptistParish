@@ -16,6 +16,8 @@ import {
 import { Card, StatusBadge } from "@/components/ui/card";
 import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
+import { useLocale } from "@/i18n/context";
+import { formatLocalizedDate, formatStatusLabel, interpolate } from "@/i18n/format";
 import { getCached, setCached } from "@/lib/client-cache";
 
 interface StreamSession {
@@ -36,6 +38,7 @@ interface LivestreamCacheData {
 const LIVESTREAM_CACHE_KEY = "public:livestream";
 
 export default function LiveStreamHubPage() {
+  const { locale, t } = useLocale();
   const toast = useToast();
   const initialCached = getCached<LivestreamCacheData>(LIVESTREAM_CACHE_KEY);
 
@@ -99,17 +102,19 @@ export default function LiveStreamHubPage() {
       });
       const data = (await res.json()) as { trackingCode?: string; error?: string };
       if (res.ok) {
-        const msg = `Submitted. Tracking code: ${data.trackingCode}`;
+        const msg = interpolate(t.live.prayerForm.submittedStatus, {
+          code: data.trackingCode ?? "",
+        });
         setIntentionStatus(msg);
         setOfferedFor("");
         toast.success(msg);
       } else {
-        const errMsg = data.error ?? "Failed to submit";
+        const errMsg = data.error ?? t.live.prayerForm.submitFailed;
         setIntentionStatus(errMsg);
         toast.error(errMsg);
       }
     } catch {
-      const errMsg = "Network error while sending prayer intention.";
+      const errMsg = t.live.prayerForm.networkError;
       setIntentionStatus(errMsg);
       toast.error(errMsg);
     } finally {
@@ -120,11 +125,11 @@ export default function LiveStreamHubPage() {
   return (
     <div>
       <PublicPageHero
-        eyebrow="Live Mass"
-        title="Parish Live Stream Hub"
-        description="Join our live YouTube and Facebook Mass broadcasts, send a prayer intention, or share an offering during Mass."
+        eyebrow={t.live.hero.eyebrow}
+        title={t.live.hero.title}
+        description={t.live.hero.description}
         image="/images/liturgy-altar.jpg"
-        imageAlt="Lit beeswax altar candles inside San Pedro Bautista Parish"
+        imageAlt={t.live.hero.imageAlt}
       >
         <div className="flex flex-wrap items-center gap-3.5">
           <Link
@@ -132,14 +137,14 @@ export default function LiveStreamHubPage() {
             className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-walnut-ink px-6 py-3 text-xs font-semibold text-ink transition-colors hover:bg-brass-wash sm:text-sm"
           >
             <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>View Mass Schedules</span>
+            <span>{t.live.hero.viewSchedulesCta}</span>
           </Link>
           <button
             type="button"
             onClick={() => setShowDonate((v) => !v)}
             className="inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-walnut-ink/30 bg-ink/75 px-6 py-3 text-xs font-semibold text-walnut-ink transition-colors hover:border-walnut-ink/60 hover:bg-walnut-ink/15 sm:text-sm"
           >
-            <span>{showDonate ? "Hide Quick Donate" : "Quick Donate During Mass"}</span>
+            <span>{showDonate ? t.live.hero.hideDonateCta : t.live.hero.showDonateCta}</span>
             <ChevronDown
               className={`h-4 w-4 transition-transform duration-300 ${showDonate ? "rotate-180" : ""}`}
               aria-hidden="true"
@@ -151,7 +156,7 @@ export default function LiveStreamHubPage() {
       <div className="mx-auto max-w-7xl space-y-10 px-5 py-14 sm:px-8 sm:py-20">
         <Disclosure open={showDonate} onOpenChange={setShowDonate}>
           <DisclosureTrigger className="sr-only">
-            Toggle Quick Donate Form
+            {t.live.hero.toggleDonateSr}
           </DisclosureTrigger>
           <DisclosureContent>
             <div className="pb-2">
@@ -162,23 +167,31 @@ export default function LiveStreamHubPage() {
 
         <InView>
           <Card
-            eyebrow={liveNow ? "Streaming Live" : "Live Mass Player"}
-            title={liveNow ? liveNow.title : "Parish Live Mass"}
+            eyebrow={liveNow ? t.live.player.eyebrowLive : t.live.player.eyebrowDefault}
+            title={liveNow ? liveNow.title : t.live.player.defaultTitle}
             subtitle={
               liveNow
-                ? `Streaming on ${liveNow.platform}${liveNow.celebrantName ? `: Celebrant ${liveNow.celebrantName}` : ""}`
-                : "Broadcast player activates automatically when parish media staff goes live."
+                ? `${interpolate(t.live.player.streamingPrefix, {
+                    platform: liveNow.platform,
+                  })}${
+                    liveNow.celebrantName
+                      ? interpolate(t.live.player.celebrantSuffix, {
+                          name: liveNow.celebrantName,
+                        })
+                      : ""
+                  }`
+                : t.live.player.defaultSubtitle
             }
             action={
               liveNow ? (
-                <StatusBadge status="LIVE" />
+                <StatusBadge status="LIVE" label={formatStatusLabel("LIVE", locale)} />
               ) : refreshingStream && !loadingStream ? (
-                <InlineRefreshBadge label="Checking stream..." />
+                <InlineRefreshBadge label={t.live.player.checkingStream} />
               ) : undefined
             }
           >
             {loadingStream ? (
-              <SectionLoader label="Checking live broadcast status..." rows={4} />
+              <SectionLoader label={t.live.player.loadingStatus} rows={4} />
             ) : liveNow ? (
               <div className="aspect-video w-full overflow-hidden rounded-2xl border border-chiseled bg-ink">
                 <iframe
@@ -193,7 +206,7 @@ export default function LiveStreamHubPage() {
               <div className="relative overflow-hidden rounded-2xl border border-chiseled bg-ink px-6 py-16 text-center text-walnut-ink sm:py-24">
                 <Image
                   src="/images/chapel-evening.jpg"
-                  alt="Quiet candlelit side chapel before Mass broadcast"
+                  alt={t.live.player.offlineImageAlt}
                   fill
                   sizes="(min-width: 1024px) 80vw, 100vw"
                   className="object-cover object-center opacity-50"
@@ -202,20 +215,20 @@ export default function LiveStreamHubPage() {
                 <div className="relative z-10 mx-auto max-w-lg space-y-4">
                   <span className="inline-flex items-center gap-2 rounded-full border border-walnut-ink/25 bg-ink/80 px-3.5 py-1 text-xs font-medium text-walnut-arch">
                     <Radio className="h-3.5 w-3.5" aria-hidden="true" />
-                    Currently offline
+                    {t.live.player.offlineBadge}
                   </span>
                   <h3 className="font-serif text-2xl font-normal sm:text-3xl">
-                    No Mass is broadcasting live right now
+                    {t.live.player.offlineTitle}
                   </h3>
                   <p className="text-sm leading-relaxed text-walnut-body/90">
-                    Browse archived celebrations below or submit a prayer intention for the next scheduled Mass.
+                    {t.live.player.offlineBody}
                   </p>
                   <div className="pt-2">
                     <Link
                       href="/masses"
                       className="inline-flex items-center gap-1.5 rounded-full border border-walnut-ink/30 bg-ink/80 px-5 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:border-walnut-ink/60"
                     >
-                      <span>Check Weekly Mass Times</span>
+                      <span>{t.live.player.checkMassTimesCta}</span>
                       <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                     </Link>
                   </div>
@@ -228,15 +241,15 @@ export default function LiveStreamHubPage() {
         <div className="grid gap-8 lg:grid-cols-12 lg:items-start">
           <InView className="lg:col-span-7">
             <Card
-              eyebrow="Prayer Petition"
-              title="Submit Live Prayer / Mass Intention"
-              subtitle="Send a prayer request for today's parish liturgy."
+              eyebrow={t.live.prayerForm.eyebrow}
+              title={t.live.prayerForm.title}
+              subtitle={t.live.prayerForm.subtitle}
             >
               <form onSubmit={submitLivePrayer} className="space-y-5 text-sm">
                 <div className="grid gap-5 sm:grid-cols-2">
                   <div>
                     <label htmlFor="live-intention-type" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                      Intention Type
+                      {t.live.prayerForm.typeLabel}
                     </label>
                     <select
                       id="live-intention-type"
@@ -244,21 +257,21 @@ export default function LiveStreamHubPage() {
                       onChange={(e) => setIntentionType(e.target.value)}
                       className="w-full rounded-xl border px-4 py-3"
                     >
-                      <option value="THANKSGIVING">Thanksgiving</option>
-                      <option value="SOUL">Eternal Repose (Soul)</option>
-                      <option value="PETITION">Special Petition</option>
-                      <option value="HEALING">Healing &amp; Recovery</option>
+                      <option value="THANKSGIVING">{t.live.prayerForm.types.THANKSGIVING}</option>
+                      <option value="SOUL">{t.live.prayerForm.types.SOUL}</option>
+                      <option value="PETITION">{t.live.prayerForm.types.PETITION}</option>
+                      <option value="HEALING">{t.live.prayerForm.types.HEALING}</option>
                     </select>
                   </div>
                   <div>
                     <label htmlFor="live-requester-name" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                      Your Name
+                      {t.live.prayerForm.yourNameLabel}
                     </label>
                     <input
                       id="live-requester-name"
                       type="text"
                       required
-                      placeholder="Juan Dela Cruz"
+                      placeholder={t.live.prayerForm.yourNamePlaceholder}
                       value={requestedByName}
                       onChange={(e) => setRequestedByName(e.target.value)}
                       className="w-full rounded-xl border px-4 py-3"
@@ -268,13 +281,13 @@ export default function LiveStreamHubPage() {
 
                 <div>
                   <label htmlFor="live-offered-for" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                    Offered For
+                    {t.live.prayerForm.offeredForLabel}
                   </label>
                   <textarea
                     id="live-offered-for"
                     required
                     rows={3}
-                    placeholder="Names or prayer request"
+                    placeholder={t.live.prayerForm.offeredForPlaceholder}
                     value={offeredFor}
                     onChange={(e) => setOfferedFor(e.target.value)}
                     className="w-full rounded-xl border px-4 py-3"
@@ -294,7 +307,11 @@ export default function LiveStreamHubPage() {
                     className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-umber px-7 py-3 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60 sm:text-sm"
                   >
                     {submittingPrayer && <Spinner className="h-4 w-4" />}
-                    <span>{submittingPrayer ? "Sending Intention..." : "Send Intention"}</span>
+                    <span>
+                      {submittingPrayer
+                        ? t.live.prayerForm.submitting
+                        : t.live.prayerForm.submit}
+                    </span>
                     {!submittingPrayer && <ArrowUpRight className="h-4 w-4" aria-hidden="true" />}
                   </button>
                 </Magnetic>
@@ -304,16 +321,16 @@ export default function LiveStreamHubPage() {
 
           <InView className="lg:col-span-5">
             <Card
-              eyebrow="Replay Library"
-              title="Archived Mass Recordings"
-              subtitle="Recent recorded celebrations from the parish."
+              eyebrow={t.live.archive.eyebrow}
+              title={t.live.archive.title}
+              subtitle={t.live.archive.subtitle}
             >
               {loadingStream ? (
-                <SectionLoader label="Loading replay library..." rows={3} />
+                <SectionLoader label={t.live.archive.loading} rows={3} />
               ) : archived.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-chiseled bg-limestone p-10 text-center">
                   <Video className="mx-auto h-6 w-6 text-ash-stone" aria-hidden="true" />
-                  <p className="mt-3 text-sm text-muted-stone">No archived recordings yet.</p>
+                  <p className="mt-3 text-sm text-muted-stone">{t.live.archive.empty}</p>
                 </div>
               ) : (
                 <ul className="divide-y divide-parchment text-sm">
@@ -322,7 +339,7 @@ export default function LiveStreamHubPage() {
                       <div className="min-w-0">
                         <div className="font-serif text-base font-medium text-ink">{a.title}</div>
                         <div className="mt-0.5 text-xs text-muted-stone">
-                          {a.platform} ({new Date(a.scheduledStartAt).toLocaleDateString()})
+                          {a.platform} ({formatLocalizedDate(a.scheduledStartAt, locale, "short")})
                         </div>
                       </div>
                       <a
@@ -332,7 +349,7 @@ export default function LiveStreamHubPage() {
                         className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-chiseled bg-limestone px-4 py-2 text-xs font-semibold text-umber transition-colors hover:border-brass hover:bg-paper"
                       >
                         <Play className="h-3 w-3 fill-current" aria-hidden="true" />
-                        <span>Watch</span>
+                        <span>{t.live.archive.watchCta}</span>
                       </a>
                     </li>
                   ))}

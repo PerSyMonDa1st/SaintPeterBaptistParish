@@ -30,7 +30,7 @@ export default defineConfig({
     },
     {
       name: "chromium",
-      testMatch: /e2e\/parish-platform\.spec\.ts/,
+      testMatch: /e2e\/(?:parish-platform|i18n)\.spec\.ts/,
       use: { ...devices["Desktop Chrome"] },
     },
     {

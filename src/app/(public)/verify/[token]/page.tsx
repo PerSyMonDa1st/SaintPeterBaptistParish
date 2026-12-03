@@ -1,12 +1,23 @@
 import { ArrowRight, QrCode } from "lucide-react";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { ParishEmblem } from "@/components/layout/parish-emblem";
 import { PublicPageHero } from "@/components/layout/public-page-hero";
 import { InView } from "@/components/motion-primitives";
 import { Card, StatusBadge } from "@/components/ui/card";
+import { formatStatusLabel } from "@/i18n/format";
+import { getServerI18n } from "@/i18n/server";
 import { lookupVerificationToken } from "@/lib/verify-lookup";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getServerI18n();
+  return {
+    title: t.verify.metadata.title,
+    description: t.verify.metadata.description,
+  };
+}
 
 export default async function VerifyDocumentPage({
   params,
@@ -14,77 +25,105 @@ export default async function VerifyDocumentPage({
   params: Promise<{ token: string }>;
 }) {
   const { token } = await params;
+  const { locale, t } = await getServerI18n();
+  const documentTypeLabels = t.verify.card.documentTypes as Record<string, string>;
+  const summaryLabels = t.verify.card.summaryLabels as Record<string, string>;
+  const sacramentLabels = t.common.sacraments as Record<string, string>;
+
   let result: Awaited<ReturnType<typeof lookupVerificationToken>> | null = null;
   let error: string | null = null;
 
   try {
     result = await lookupVerificationToken(decodeURIComponent(token));
-    if (!result) error = "Document not found";
+    if (!result) error = t.verify.card.notFoundError;
   } catch (err) {
-    error = err instanceof Error ? err.message : "Invalid verification token";
+    if (
+      err instanceof Error &&
+      err.message === "Verification token is invalid or unrecognized"
+    ) {
+      error = t.verify.card.invalidTokenError;
+    } else {
+      error = err instanceof Error ? err.message : t.verify.card.invalidTokenError;
+    }
   }
 
   return (
     <div>
       <PublicPageHero
-        eyebrow="Document Verification"
-        title="Parish Document QR Verification"
-        description="Confirm the authenticity and current validity of San Pedro Bautista Parish Official Receipts and Sacramental Certificates."
+        eyebrow={t.verify.hero.eyebrow}
+        title={t.verify.hero.title}
+        description={t.verify.hero.description}
         image="/images/chapel-evening.jpg"
-        imageAlt="Candlelit sanctuary chapel at dusk"
+        imageAlt={t.verify.hero.imageAlt}
       />
 
       <div className="mx-auto max-w-7xl px-5 py-14 sm:px-8 sm:py-20">
         <div className="grid gap-10 lg:grid-cols-12 lg:items-start">
           <InView className="lg:col-span-8">
             <Card
-              eyebrow="Registry Record"
-              title="Verification Record"
-              subtitle="Official parish document verification lookup."
+              eyebrow={t.verify.card.eyebrow}
+              title={t.verify.card.title}
+              subtitle={t.verify.card.subtitle}
               action={<ParishEmblem className="h-8 w-8 text-umber" />}
             >
               {error || !result ? (
                 <div className="rounded-2xl border border-crimson/25 bg-crimson-wash p-5 text-sm text-crimson-deep">
-                  {error ?? "Unable to verify this document."}
+                  {error ?? t.verify.card.fallbackError}
                 </div>
               ) : (
                 <dl className="divide-y divide-parchment text-sm">
                   <div className="flex items-center justify-between py-4">
-                    <dt className="font-medium text-muted-stone">Status</dt>
+                    <dt className="font-medium text-muted-stone">{t.verify.card.statusLabel}</dt>
                     <dd>
-                      <StatusBadge status={result.status} />
+                      <StatusBadge
+                        status={result.status}
+                        label={formatStatusLabel(result.status, locale)}
+                      />
                     </dd>
                   </div>
                   <div className="flex items-center justify-between py-4">
-                    <dt className="font-medium text-muted-stone">Document Type</dt>
+                    <dt className="font-medium text-muted-stone">
+                      {t.verify.card.documentTypeLabel}
+                    </dt>
                     <dd className="font-semibold text-ink">
-                      {result.documentType.replace(/_/g, " ")}
+                      {documentTypeLabels[result.documentType] ??
+                        result.documentType.replace(/_/g, " ")}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between py-4">
-                    <dt className="font-medium text-muted-stone">Document No.</dt>
+                    <dt className="font-medium text-muted-stone">
+                      {t.verify.card.documentNumberLabel}
+                    </dt>
                     <dd className="tabular-nums font-semibold tracking-wide text-ink">
                       {result.documentNumber}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between py-4">
-                    <dt className="font-medium text-muted-stone">Issued (PHT)</dt>
+                    <dt className="font-medium text-muted-stone">
+                      {t.verify.card.issuedPhtLabel}
+                    </dt>
                     <dd className="tabular-nums text-ink">{result.issuedAtPht}</dd>
                   </div>
                   {result.statusChangedAtPht && (
                     <div className="flex items-center justify-between py-4 text-crimson-deep">
-                      <dt className="font-medium">Status Changed (PHT)</dt>
+                      <dt className="font-medium">{t.verify.card.statusChangedPhtLabel}</dt>
                       <dd className="tabular-nums font-medium">{result.statusChangedAtPht}</dd>
                     </div>
                   )}
-                  {Object.entries(result.summary).map(([k, v]) => (
-                    <div key={k} className="flex items-center justify-between py-4">
-                      <dt className="font-medium capitalize text-muted-stone">
-                        {k.replace(/([A-Z])/g, " $1")}
-                      </dt>
-                      <dd className="tabular-nums text-right text-ink">{String(v)}</dd>
-                    </div>
-                  ))}
+                  {Object.entries(result.summary).map(([k, v]) => {
+                    const displayValue =
+                      k === "sacramentType" && typeof v === "string"
+                        ? (sacramentLabels[v.toUpperCase()] ?? v)
+                        : String(v);
+                    return (
+                      <div key={k} className="flex items-center justify-between py-4">
+                        <dt className="font-medium capitalize text-muted-stone">
+                          {summaryLabels[k] ?? k.replace(/([A-Z])/g, " $1")}
+                        </dt>
+                        <dd className="tabular-nums text-right text-ink">{displayValue}</dd>
+                      </div>
+                    );
+                  })}
                 </dl>
               )}
             </Card>
@@ -94,19 +133,19 @@ export default async function VerifyDocumentPage({
             <aside className="space-y-4 rounded-3xl border border-chiseled bg-travertine p-6 sm:p-8">
               <div className="flex items-center gap-2 text-xs font-semibold text-olive">
                 <QrCode className="h-4 w-4" aria-hidden="true" />
-                <span>QR Authenticity Check</span>
+                <span>{t.verify.sidebar.badge}</span>
               </div>
               <h2 className="font-serif text-2xl font-normal text-ink">
-                Official Parish Records
+                {t.verify.sidebar.title}
               </h2>
               <p className="text-xs leading-relaxed text-muted-stone">
-                Official Receipts and Sacramental Certificates reflect live void or revocation status directly from the parish ledger.
+                {t.verify.sidebar.body}
               </p>
               <Link
                 href="/track"
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-umber underline decoration-brass underline-offset-4 hover:text-ink"
               >
-                <span>Look up a request tracking code</span>
+                <span>{t.verify.sidebar.trackLink}</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
             </aside>

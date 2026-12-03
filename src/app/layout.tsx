@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
 import { Newsreader, Plus_Jakarta_Sans } from "next/font/google";
+import { headers } from "next/headers";
 import { MotionProvider } from "@/components/motion/motion-provider";
 import { NavigationProgressProvider } from "@/components/ui/navigation-progress";
 import { ToastProvider } from "@/components/ui/toast";
+import { DEFAULT_LOCALE, LOCALE_META, getDictionary } from "@/i18n";
+import { getServerLocale } from "@/i18n/server";
 import "./globals.css";
 
 const newsreader = Newsreader({
@@ -32,38 +35,56 @@ function resolveMetadataBase(): URL {
   return new URL("http://localhost:3000");
 }
 
-const SITE_TITLE = "San Pedro Bautista Parish | Old Moriones, Ocampo, Camarines Sur";
-const SITE_DESCRIPTION =
-  "Mass schedules, live Mass, intentions, sacraments, ministries, parish news, and online donations for San Pedro Bautista Parish in Old Moriones, Ocampo, Camarines Sur.";
+async function resolvePublicOrAdminLocale() {
+  let pathname = "";
+  try {
+    pathname = (await headers()).get("x-pathname") ?? "";
+  } catch {
+    pathname = "";
+  }
+  const isAdmin = pathname === "/admin" || pathname.startsWith("/admin/");
+  if (isAdmin) {
+    return DEFAULT_LOCALE;
+  }
+  return getServerLocale();
+}
 
-export const metadata: Metadata = {
-  metadataBase: resolveMetadataBase(),
-  title: SITE_TITLE,
-  description: SITE_DESCRIPTION,
-  openGraph: {
-    type: "website",
-    locale: "en_PH",
-    siteName: "San Pedro Bautista Parish",
-    title: SITE_TITLE,
-    description: SITE_DESCRIPTION,
-    images: [
-      {
-        url: "/images/hero-sanctuary.jpg",
-        alt: "Sunlit sanctuary interior of San Pedro Bautista Parish",
-      },
-    ],
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: SITE_TITLE,
-    description: SITE_DESCRIPTION,
-    images: ["/images/hero-sanctuary.jpg"],
-  },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const locale = await resolvePublicOrAdminLocale();
+  const t = getDictionary(locale);
+  const meta = LOCALE_META[locale];
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return {
+    metadataBase: resolveMetadataBase(),
+    title: t.common.metadata.title,
+    description: t.common.metadata.description,
+    openGraph: {
+      type: "website",
+      locale: meta.ogLocale,
+      siteName: t.common.siteName,
+      title: t.common.metadata.title,
+      description: t.common.metadata.description,
+      images: [
+        {
+          url: "/images/hero-sanctuary.jpg",
+          alt: t.common.metadata.ogImageAlt,
+        },
+      ],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: t.common.metadata.title,
+      description: t.common.metadata.description,
+      images: ["/images/hero-sanctuary.jpg"],
+    },
+  };
+}
+
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const htmlLang = await resolvePublicOrAdminLocale();
+
   return (
-    <html lang="en" className={`${newsreader.variable} ${plusJakarta.variable}`}>
+    <html lang={htmlLang} className={`${newsreader.variable} ${plusJakarta.variable}`}>
       <body className="min-h-screen bg-limestone font-sans text-ink antialiased selection:bg-umber/15 selection:text-ink">
         <MotionProvider>
           <NavigationProgressProvider>

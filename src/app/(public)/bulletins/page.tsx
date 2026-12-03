@@ -1,12 +1,23 @@
 import { desc, eq } from "drizzle-orm";
+import type { Metadata } from "next";
 import { BlogIndex, type PublicBlogPostItem } from "@/components/blogs/blog-index";
 import { PublicPageHero } from "@/components/layout/public-page-hero";
 import { getDb } from "@/db";
 import { blogPosts } from "@/db/schema/blogs";
+import { getServerI18n } from "@/i18n/server";
 
-export const revalidate = 60;
+export const dynamic = "force-dynamic";
+
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getServerI18n();
+  return {
+    title: t.bulletins.metadata.title,
+    description: t.bulletins.metadata.description,
+  };
+}
 
 export default async function BulletinsPage() {
+  const { t } = await getServerI18n();
   let posts: PublicBlogPostItem[] = [];
 
   try {
@@ -34,11 +45,11 @@ export default async function BulletinsPage() {
   return (
     <div>
       <PublicPageHero
-        eyebrow="Parish Bulletins"
-        title="Parish Bulletins, Homilies & News"
-        description="Weekly parish bulletins, messages from our priests, sacramental guides, and community updates from Old Moriones, Ocampo."
+        eyebrow={t.bulletins.hero.eyebrow}
+        title={t.bulletins.hero.title}
+        description={t.bulletins.hero.description}
         image="/images/liturgy-altar.jpg"
-        imageAlt="Beeswax candles lit on the linen-covered stone altar"
+        imageAlt={t.bulletins.hero.imageAlt}
       />
 
       <div className="mx-auto max-w-7xl px-5 py-14 sm:px-8 sm:py-20">

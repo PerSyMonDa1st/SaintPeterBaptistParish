@@ -44,6 +44,14 @@ import {
 } from "@/components/motion-primitives";
 import { useNavigationPending } from "@/components/ui/navigation-progress";
 import { Spinner } from "@/components/ui/spinner";
+import { useLocale } from "@/i18n/context";
+import {
+  formatDayOfWeek,
+  formatLocalizedDate,
+  formatMassLanguage,
+  formatTime24To12h,
+  interpolate,
+} from "@/i18n/format";
 import { cn } from "@/lib/utils";
 
 export interface HomeLiveSession {
@@ -79,91 +87,6 @@ export interface HomeBlogPreview {
   publishedAtIso: string;
 }
 
-const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-
-function formatTime12h(time24: string): string {
-  const [hourStr = "0", minuteStr = "00"] = time24.split(":");
-  const hour = Number(hourStr);
-  if (!Number.isFinite(hour)) return time24.slice(0, 5);
-  const period = hour >= 12 ? "PM" : "AM";
-  const hour12 = hour % 12 === 0 ? 12 : hour % 12;
-  return `${hour12}:${minuteStr} ${period}`;
-}
-
-const MARQUEE_ITEMS = [
-  "Old Moriones, Ocampo, Camarines Sur",
-  "Sunday & Weekday Masses",
-  "Online Donations (GCash & QR Ph)",
-  "Baptism, Wedding & Certificate Requests",
-  "Official Parish Receipts",
-  "YouTube & Facebook Live Mass",
-  "Walk-In & Online Parish Office",
-] as const;
-
-const BLOG_CATEGORY_LABELS: Record<string, string> = {
-  HOMILY: "Homily & Reflection",
-  PARISH_NEWS: "Parish News",
-  FORMATION: "Faith Formation",
-  MINISTRY_STORY: "Ministry Story",
-  ANNOUNCEMENT: "Announcement",
-};
-
-const MINISTRY_CATEGORY_LABELS: Record<string, string> = {
-  LITURGICAL: "Liturgical",
-  SOCIAL_ACTION: "Social Action",
-  YOUTH: "Youth",
-  FORMATION: "Formation",
-  FINANCE_ADMIN: "Parish Finance",
-};
-
-const TRUST_FAQS = [
-  {
-    id: "no-login",
-    question: "Do parishioners need to create an account or password?",
-    answer:
-      "No. You can request a Mass intention, book a sacrament or certificate, reserve a parish hall, or send a donation without creating an account. Each submission gives you a tracking code to check updates anytime.",
-  },
-  {
-    id: "payments",
-    question: "How are GCash and QR Ph transfers verified?",
-    answer:
-      "Send your offering via GCash or our MariBank InstaPay / QR Ph code and attach your screenshot on the Donate page. Our parish office verifies transfers during office hours, after which you can download your Official Receipt PDF.",
-  },
-  {
-    id: "privacy",
-    question: "Are sacramental documents and PSA records kept private?",
-    answer:
-      "Yes. Uploaded PSA certificates and valid IDs are stored securely and can only be viewed by authorized parish office staff handling your request.",
-  },
-  {
-    id: "offline-sync",
-    question: "Can I still visit the parish office in person?",
-    answer:
-      "Yes. Our parish office in Old Moriones, Ocampo serves walk-in parishioners every day, even when the internet is down. Walk-in receipts and bookings sync automatically once the connection returns.",
-  },
-] as const;
-
-const GIVING_CHANNELS = [
-  {
-    title: "GCash Express Send (0994 301 6583)",
-    detail: "Send directly via GCash and upload your confirmation screenshot for Official Receipt issuance.",
-  },
-  {
-    title: "MariBank · InstaPay / QR Ph",
-    detail: "Scan our parish QR code from MariBank, GCash, Maya, BDO, BPI, LandBank, or any InstaPay bank app.",
-  },
-  {
-    title: "Regular Monthly Pledges",
-    detail:
-      "Set up weekly, monthly, quarterly, or yearly support for the parish, maintenance, or Caritas.",
-  },
-  {
-    title: "Official Parish Receipt",
-    detail:
-      "Every confirmed donation in PHP includes a downloadable PDF receipt with QR verification.",
-  },
-] as const;
-
 export function HeroSanctuary({
   liveNow,
   nextMassLabel,
@@ -171,6 +94,7 @@ export function HeroSanctuary({
   liveNow: HomeLiveSession | null;
   nextMassLabel: string;
 }) {
+  const { t } = useLocale();
   const heroRef = useRef<HTMLElement | null>(null);
   const prefersReduced = useReducedMotion();
   const { scrollYProgress } = useScroll({
@@ -193,7 +117,7 @@ export function HeroSanctuary({
       >
         <Image
           src="/images/hero-sanctuary.jpg"
-          alt="Sunlit stone arches and dark timber pews inside San Pedro Bautista Parish"
+          alt={t.home.hero.imageAlt}
           fill
           priority
           sizes="100vw"
@@ -225,14 +149,14 @@ export function HeroSanctuary({
             >
               <span className="inline-flex items-center gap-1.5 rounded-sm bg-crimson px-2.5 py-1 text-xs font-semibold text-walnut-ink">
                 <Radio className="h-3 w-3 animate-pulse" aria-hidden="true" />
-                Live Now
+                {t.home.hero.liveNowBadge}
               </span>
               <span className="text-xs font-medium text-walnut-ink sm:text-sm">{liveNow.title}</span>
               <Link
                 href="/live"
                 className="whitespace-nowrap text-xs font-semibold text-brass-wash underline decoration-brass-soft underline-offset-4 transition-colors hover:text-walnut-ink"
               >
-                Watch Live
+                {t.home.hero.watchLiveLink}
               </Link>
             </motion.div>
           )}
@@ -243,10 +167,11 @@ export function HeroSanctuary({
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             className="font-serif text-base italic tracking-[0.01em] text-walnut-arch sm:text-lg"
           >
-            Archdiocese of Caceres
+            {t.home.hero.eyebrow}
           </motion.p>
 
           <TextEffect
+            key={t.home.hero.title}
             as="h1"
             per="word"
             preset="fade-in-blur"
@@ -254,7 +179,7 @@ export function HeroSanctuary({
             speedReveal={1.4}
             className="mt-3 font-serif text-[clamp(2.35rem,4.05vw,3.65rem)] font-normal leading-[1.04] tracking-[-0.025em] text-walnut-ink"
           >
-            Welcome to San Pedro Bautista Parish
+            {t.home.hero.title}
           </TextEffect>
 
           <motion.p
@@ -263,7 +188,7 @@ export function HeroSanctuary({
             transition={{ duration: 0.24, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
             className="mt-5 max-w-lg text-base leading-relaxed text-walnut-body/92 sm:text-lg"
           >
-            Join Mass live, request intentions, or schedule sacraments online.
+            {t.home.hero.subtitle}
           </motion.p>
 
           <motion.div
@@ -278,7 +203,7 @@ export function HeroSanctuary({
                 className="inline-flex items-center gap-2 whitespace-nowrap rounded-md bg-walnut-ink px-7 py-3.5 text-sm font-semibold text-ink shadow-lg transition-colors duration-200 hover:bg-brass-wash"
               >
                 <CalendarClock className="h-4 w-4" aria-hidden="true" />
-                <span>Mass Schedule</span>
+                <span>{t.home.hero.massScheduleCta}</span>
               </a>
             </Magnetic>
 
@@ -287,14 +212,14 @@ export function HeroSanctuary({
               className="inline-flex items-center gap-2 whitespace-nowrap rounded-md border border-walnut-ink/30 bg-ink/75 px-6 py-3.5 text-sm font-semibold text-walnut-ink transition-colors duration-200 hover:border-walnut-ink/60 hover:bg-walnut-ink/15"
             >
               <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-              <span>Watch Live Mass</span>
+              <span>{t.home.hero.watchLiveCta}</span>
             </Link>
 
             <Link
               href="/masses"
               className="whitespace-nowrap px-3 py-3 text-sm font-medium text-walnut-body underline decoration-brass-soft/80 underline-offset-8 transition-colors hover:text-walnut-ink"
             >
-              Offer Mass Intention
+              {t.home.hero.offerIntentionCta}
             </Link>
           </motion.div>
         </div>
@@ -305,39 +230,39 @@ export function HeroSanctuary({
         <div className="mx-auto grid max-w-7xl divide-y divide-walnut-ink/12 px-5 sm:grid-cols-3 sm:divide-x sm:divide-y-0 sm:px-8">
           <div className="py-3 sm:py-4 sm:pr-6">
             <div className="text-xs font-medium text-walnut-muted">
-              Sunday Mass
+              {t.home.hero.sundayMassLabel}
             </div>
             <div className="mt-0.5 text-sm font-medium text-walnut-ink">{nextMassLabel}</div>
           </div>
 
           <div className="hidden py-3 sm:block sm:px-6 sm:py-4">
             <div className="text-xs font-medium text-walnut-muted">
-              Online Donations
+              {t.home.hero.onlineDonationsLabel}
             </div>
             <Link
               href="/give"
               className="mt-0.5 inline-block text-sm font-medium text-walnut-ink transition-colors hover:text-brass-wash"
             >
-              GCash, QR Ph &amp; Official Receipts
+              {t.home.hero.onlineDonationsValue}
             </Link>
           </div>
 
           <div className="flex items-center justify-between gap-4 py-3 sm:py-4 sm:pl-6">
             <div>
               <div className="text-xs font-medium text-walnut-muted">
-                Already submitted?
+                {t.home.hero.alreadySubmittedLabel}
               </div>
               <Link
                 href="/track"
                 className="mt-0.5 inline-flex items-center gap-1.5 text-sm font-medium text-walnut-arch transition-colors hover:text-walnut-ink"
               >
-                <span>Track Request or Receipt</span>
+                <span>{t.home.hero.trackCta}</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
             </div>
             <a
               href="#mass-schedule"
-              aria-label="Scroll to weekly Mass schedule"
+              aria-label={t.home.hero.scrollAriaLabel}
               className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-walnut-ink/25 bg-walnut-ink/10 text-walnut-ink transition-colors hover:border-walnut-ink/55 hover:bg-walnut-ink/20"
             >
               <ArrowDown className="h-4 w-4" aria-hidden="true" />
@@ -350,17 +275,18 @@ export function HeroSanctuary({
 }
 
 export function ParishMarqueeBand() {
+  const { locale, t } = useLocale();
   const [paused, setPaused] = useState(false);
 
   return (
     <section
-      aria-label="Parish ministries and services"
+      aria-label={t.home.marquee.ariaLabel}
       className="relative border-b border-chiseled bg-paper py-4"
     >
       <div className="mx-auto flex max-w-7xl items-center gap-4 px-5 sm:px-8">
         <div className="relative min-w-0 flex-1 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_5%,black_95%,transparent)]">
-          <InfiniteSlider gap={40} speed={34} speedOnHover={12} paused={paused}>
-            {MARQUEE_ITEMS.map((item) => (
+          <InfiniteSlider key={locale} gap={40} speed={34} speedOnHover={12} paused={paused}>
+            {t.home.marquee.items.map((item) => (
               <span
                 key={item}
                 className="flex shrink-0 items-center gap-10 whitespace-nowrap font-serif text-base text-ink-secondary sm:text-[17px]"
@@ -378,18 +304,18 @@ export function ParishMarqueeBand() {
           type="button"
           onClick={() => setPaused((p) => !p)}
           aria-pressed={paused}
-          aria-label={paused ? "Resume services marquee" : "Pause services marquee"}
+          aria-label={paused ? t.home.marquee.resumeAriaLabel : t.home.marquee.pauseAriaLabel}
           className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-chiseled bg-limestone px-3 py-1.5 text-xs font-medium text-muted-stone transition-colors hover:border-brass hover:text-ink"
         >
           {paused ? (
             <>
               <Play className="h-3 w-3 fill-current" aria-hidden="true" />
-              <span>Play</span>
+              <span>{t.home.marquee.playLabel}</span>
             </>
           ) : (
             <>
               <Pause className="h-3 w-3" aria-hidden="true" />
-              <span>Pause</span>
+              <span>{t.home.marquee.pauseLabel}</span>
             </>
           )}
         </button>
@@ -399,15 +325,16 @@ export function ParishMarqueeBand() {
 }
 
 export function MassScheduleSpread({ schedules }: { schedules: HomeMassSchedule[] }) {
+  const { locale, t } = useLocale();
   const [filter, setFilter] = useState<"all" | "sunday" | "weekday">("all");
 
   const filterTabs = [
-    { id: "all", label: "All Masses" },
-    { id: "sunday", label: "Sunday" },
-    { id: "weekday", label: "Weekdays & Saturday" },
+    { id: "all", label: t.home.massSpread.tabs.all },
+    { id: "sunday", label: t.home.massSpread.tabs.sunday },
+    { id: "weekday", label: t.home.massSpread.tabs.weekday },
   ] as const;
 
-  const activeIndex = filterTabs.findIndex((t) => t.id === filter);
+  const activeIndex = filterTabs.findIndex((tItem) => tItem.id === filter);
 
   const groupedLists = useMemo(() => {
     const sunday = schedules.filter((s) => s.dayOfWeek === 0);
@@ -415,18 +342,21 @@ export function MassScheduleSpread({ schedules }: { schedules: HomeMassSchedule[
     return [schedules, sunday, weekday];
   }, [schedules]);
 
+  const currentCount = groupedLists[activeIndex]?.length ?? 0;
+
   return (
     <section id="mass-schedule" className="mx-auto max-w-7xl px-5 py-24 sm:px-8 sm:py-32">
       <div className="grid gap-14 lg:grid-cols-12 lg:items-start">
         <div className="space-y-8 lg:sticky lg:top-28 lg:col-span-5">
           <InView>
-            <p className="font-serif text-sm italic text-brass">Mass Times</p>
+            <p className="font-serif text-sm italic text-brass">{t.home.massSpread.eyebrow}</p>
             <h2 className="mt-2 font-serif text-4xl font-normal leading-[1.05] tracking-[-0.025em] text-ink sm:text-5xl">
-              Weekly Mass Schedule
+              {t.home.massSpread.title}
             </h2>
             <p className="mt-4 max-w-md text-sm leading-relaxed text-muted-stone sm:text-base">
-              Join us in church at Old Moriones, Ocampo, Camarines Sur or pray with us online. All schedules are in{" "}
-              <span className="font-medium text-ink">Philippine Time (PHT)</span>.
+              {t.home.massSpread.descriptionBeforePht}
+              <span className="font-medium text-ink">{t.home.massSpread.descriptionPht}</span>
+              {t.home.massSpread.descriptionAfterPht}
             </p>
           </InView>
 
@@ -434,7 +364,7 @@ export function MassScheduleSpread({ schedules }: { schedules: HomeMassSchedule[
             <div className="group relative aspect-[4/4.2] w-full overflow-hidden rounded-3xl border border-chiseled bg-ink shadow-md">
               <Image
                 src="/images/liturgy-altar.jpg"
-                alt="Lit beeswax altar candles in antique hammered brass candlesticks on woven linen"
+                alt={t.home.massSpread.altarImageAlt}
                 fill
                 sizes="(min-width: 1024px) 40vw, 100vw"
                 className="object-cover"
@@ -448,21 +378,21 @@ export function MassScheduleSpread({ schedules }: { schedules: HomeMassSchedule[
               />
               <div className="absolute inset-x-0 bottom-0 z-10 p-6 text-walnut-ink">
                 <p className="font-serif text-xl font-normal leading-snug">
-                  Offer a Mass intention for thanksgiving, healing, or a departed loved one.
+                  {t.home.massSpread.altarCaption}
                 </p>
                 <div className="mt-4 flex flex-wrap gap-2.5">
                   <Link
                     href="/masses"
                     className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-walnut-ink px-4 py-2 text-xs font-semibold text-ink transition-colors hover:bg-brass-wash"
                   >
-                    <span>Offer a Mass Intention</span>
+                    <span>{t.home.massSpread.offerIntentionCta}</span>
                     <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </Link>
                   <Link
                     href="/live"
                     className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-walnut-ink/35 bg-ink/80 px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-walnut-ink/15"
                   >
-                    <span>Watch Live Mass</span>
+                    <span>{t.home.massSpread.watchLiveCta}</span>
                   </Link>
                 </div>
               </div>
@@ -475,7 +405,7 @@ export function MassScheduleSpread({ schedules }: { schedules: HomeMassSchedule[
             <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
               <div
                 role="tablist"
-                aria-label="Filter Mass schedules by day"
+                aria-label={t.home.massSpread.filterAriaLabel}
                 className="inline-flex flex-wrap items-center gap-1 rounded-full border border-chiseled bg-paper p-1"
               >
                 <AnimatedBackground
@@ -510,8 +440,12 @@ export function MassScheduleSpread({ schedules }: { schedules: HomeMassSchedule[
               </div>
 
               <span className="text-xs font-medium text-ash-stone tabular-nums">
-                {groupedLists[activeIndex]?.length ?? 0} scheduled{" "}
-                {(groupedLists[activeIndex]?.length ?? 0) === 1 ? "Mass" : "Masses"}
+                {interpolate(
+                  currentCount === 1
+                    ? t.home.massSpread.countSingular
+                    : t.home.massSpread.countPlural,
+                  { count: currentCount }
+                )}
               </span>
             </div>
 
@@ -521,8 +455,8 @@ export function MassScheduleSpread({ schedules }: { schedules: HomeMassSchedule[
                   {list.length === 0 ? (
                     <div className="rounded-3xl border border-dashed border-chiseled bg-paper p-12 text-center text-sm text-muted-stone">
                       {schedules.length === 0
-                        ? "Weekly schedules will appear here once updated by the Parish Office."
-                        : "No Masses listed for this day yet."}
+                        ? t.home.massSpread.emptyInitial
+                        : t.home.massSpread.emptyFiltered}
                     </div>
                   ) : (
                     <div className="divide-y divide-chiseled border-y border-chiseled">
@@ -535,16 +469,16 @@ export function MassScheduleSpread({ schedules }: { schedules: HomeMassSchedule[
                             <div className="flex flex-wrap items-center gap-2.5">
                               <span className="font-serif text-xl font-medium text-ink sm:text-2xl">
                                 {s.dayOfWeek !== null
-                                  ? DAYS[s.dayOfWeek]
-                                  : s.specialDate ?? "Special"}
+                                  ? formatDayOfWeek(s.dayOfWeek, locale)
+                                  : s.specialDate ?? t.home.massSpread.specialLabel}
                               </span>
                               <span className="rounded-full border border-chiseled bg-limestone px-2.5 py-0.5 text-[11px] font-medium text-muted-stone">
-                                {s.language}
+                                {formatMassLanguage(s.language, locale)}
                               </span>
                               {s.isLivestreamed && (
                                 <span className="inline-flex items-center gap-1 rounded-full border border-crimson/25 bg-crimson-wash px-2.5 py-0.5 text-[11px] font-medium text-crimson-deep">
                                   <span className="h-1.5 w-1.5 rounded-full bg-crimson" aria-hidden="true" />
-                                  Livestreamed
+                                  {t.home.massSpread.livestreamedBadge}
                                 </span>
                               )}
                             </div>
@@ -552,7 +486,7 @@ export function MassScheduleSpread({ schedules }: { schedules: HomeMassSchedule[
                           </div>
 
                           <div className="tabular-nums font-serif text-2xl font-normal text-umber transition-transform duration-300 group-hover:translate-x-1 sm:text-3xl">
-                            {formatTime12h(s.startTimePht)}
+                            {formatTime24To12h(s.startTimePht)}
                           </div>
                         </div>
                       ))}
@@ -564,23 +498,27 @@ export function MassScheduleSpread({ schedules }: { schedules: HomeMassSchedule[
 
             <div className="mt-8 grid gap-5 rounded-3xl border border-chiseled bg-paper p-6 sm:grid-cols-2 sm:p-7">
               <div className="space-y-1.5">
-                <div className="text-xs font-semibold text-brass">Mass Intentions</div>
+                <div className="text-xs font-semibold text-brass">
+                  {t.home.massSpread.intentionsCardTitle}
+                </div>
                 <p className="text-sm leading-relaxed text-muted-stone">
-                  Submit thanksgiving, soul, healing, or anniversary intentions online anytime. Confirmed names are included on the Mass intention sheet.
+                  {t.home.massSpread.intentionsCardBody}
                 </p>
               </div>
               <div className="flex flex-col justify-between gap-4 border-t border-parchment pt-4 sm:border-l sm:border-t-0 sm:pl-6 sm:pt-0">
                 <div className="space-y-1">
-                  <div className="text-xs font-semibold text-olive">Parish Office Desk</div>
+                  <div className="text-xs font-semibold text-olive">
+                    {t.home.massSpread.officeDeskTitle}
+                  </div>
                   <p className="text-sm leading-relaxed text-muted-stone">
-                    Prefer to submit in person? Visit the parish office window before or after Mass.
+                    {t.home.massSpread.officeDeskBody}
                   </p>
                 </div>
                 <Link
                   href="/masses"
                   className="inline-flex w-fit items-center gap-1.5 text-xs font-semibold text-umber underline decoration-brass underline-offset-4 transition-colors hover:text-ink"
                 >
-                  <span>Schedule a Mass Intention</span>
+                  <span>{t.home.massSpread.scheduleIntentionCta}</span>
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </Link>
               </div>
@@ -599,22 +537,28 @@ export function ParishJournalAndMinistriesSpread({
   posts: HomeBlogPreview[];
   ministries: HomeMinistryPreview[];
 }) {
+  const { locale, t } = useLocale();
+  const blogCategoryLabels = t.common.blogCategories as Record<string, string>;
+  const ministryCategoryLabels = t.common.ministryShortCategories as Record<string, string>;
+
   return (
     <section className="border-t border-chiseled bg-paper py-20 sm:py-28">
       <div className="mx-auto max-w-7xl px-5 sm:px-8">
         <InView>
           <div className="flex flex-wrap items-end justify-between gap-6 border-b border-chiseled pb-8">
             <div>
-              <p className="font-serif text-sm italic text-brass">Parish Bulletins &amp; Reflections</p>
+              <p className="font-serif text-sm italic text-brass">
+                {t.home.journalAndMinistries.eyebrow}
+              </p>
               <h2 className="mt-2 font-serif text-4xl font-normal leading-[1.06] tracking-[-0.025em] text-ink sm:text-5xl">
-                Stories from Our Parish
+                {t.home.journalAndMinistries.title}
               </h2>
             </div>
             <Link
               href="/bulletins"
               className="inline-flex items-center gap-2 border-b border-umber pb-1 text-xs font-semibold text-umber transition-colors hover:text-ink"
             >
-              <span>Read all parish bulletins</span>
+              <span>{t.home.journalAndMinistries.viewAllBulletins}</span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Link>
           </div>
@@ -644,14 +588,10 @@ export function ParishJournalAndMinistriesSpread({
                   </div>
                   <div className="mt-4 flex items-center justify-between gap-2 text-xs text-muted-stone">
                     <span className="font-medium text-brass">
-                      {BLOG_CATEGORY_LABELS[post.category] ?? post.category}
+                      {blogCategoryLabels[post.category] ?? post.category}
                     </span>
                     <time dateTime={post.publishedAtIso} className="tabular-nums">
-                      {new Date(post.publishedAtIso).toLocaleDateString("en-PH", {
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                      })}
+                      {formatLocalizedDate(post.publishedAtIso, locale, "short")}
                     </time>
                   </div>
                   <h3 className="mt-2 font-serif text-2xl font-normal leading-snug text-ink transition-colors group-hover:text-umber">
@@ -662,7 +602,7 @@ export function ParishJournalAndMinistriesSpread({
                   </p>
                 </div>
                 <div className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-umber">
-                  <span>Read article</span>
+                  <span>{t.home.journalAndMinistries.readArticle}</span>
                   <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </div>
               </Link>
@@ -676,19 +616,19 @@ export function ParishJournalAndMinistriesSpread({
               <div className="space-y-4 lg:col-span-5">
                 <div className="inline-flex items-center gap-2 text-xs font-semibold text-olive">
                   <Users className="h-4 w-4" aria-hidden="true" />
-                  <span>Active Parish Organizations</span>
+                  <span>{t.home.journalAndMinistries.ministriesEyebrow}</span>
                 </div>
                 <h3 className="font-serif text-3xl font-normal leading-tight text-ink">
-                  Serve with our parish ministries
+                  {t.home.journalAndMinistries.ministriesTitle}
                 </h3>
                 <p className="text-sm leading-relaxed text-muted-stone">
-                  Join a choir, Caritas, youth, or catechetical group serving Old Moriones, Ocampo, and nearby barangays every week.
+                  {t.home.journalAndMinistries.ministriesBody}
                 </p>
                 <Link
                   href="/ministries"
                   className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-umber px-5 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
                 >
-                  <span>Explore All Ministries</span>
+                  <span>{t.home.journalAndMinistries.exploreMinistries}</span>
                   <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </Link>
               </div>
@@ -711,7 +651,7 @@ export function ParishJournalAndMinistriesSpread({
                       )}
                     </div>
                     <span className="shrink-0 whitespace-nowrap rounded-full border border-chiseled bg-paper px-3 py-1 text-[11px] font-medium text-muted-stone">
-                      {MINISTRY_CATEGORY_LABELS[m.category] ?? m.category}
+                      {ministryCategoryLabels[m.category] ?? m.category}
                     </span>
                   </Link>
                 ))}
@@ -725,19 +665,23 @@ export function ParishJournalAndMinistriesSpread({
 }
 
 export function ParishServicesBento() {
+  const { t } = useLocale();
+
   return (
     <section className="border-y border-chiseled bg-travertine py-24 sm:py-32">
       <div className="mx-auto max-w-7xl px-5 sm:px-8">
         <InView>
           <div className="grid gap-6 lg:grid-cols-12 lg:items-end">
             <div className="lg:col-span-7">
-              <p className="font-serif text-sm italic text-brass">Parish Office Services</p>
+              <p className="font-serif text-sm italic text-brass">
+                {t.home.servicesBento.eyebrow}
+              </p>
               <h2 className="mt-2 font-serif text-4xl font-normal leading-[1.05] tracking-[-0.025em] text-ink sm:text-5xl">
-                Online Services &amp; Parish Desk
+                {t.home.servicesBento.title}
               </h2>
             </div>
             <p className="text-sm leading-relaxed text-muted-stone lg:col-span-5 lg:pl-8 sm:text-base">
-              Online requests, donations, and bookings go straight to the same records our parish office uses every day.
+              {t.home.servicesBento.subtitle}
             </p>
           </div>
         </InView>
@@ -747,7 +691,7 @@ export function ParishServicesBento() {
             <div className="group relative flex min-h-[470px] h-full flex-col justify-between overflow-hidden rounded-3xl border border-chiseled bg-ink text-walnut-ink shadow-md">
               <Image
                 src="/images/parish-courtyard.jpg"
-                alt="Sunlit stone cloister arcade and open wooden sanctuary doors of the parish"
+                alt={t.home.servicesBento.giving.courtyardImageAlt}
                 fill
                 sizes="(min-width: 1024px) 58vw, 100vw"
                 className="object-cover"
@@ -763,28 +707,28 @@ export function ParishServicesBento() {
               <div className="relative z-10 flex items-center justify-between p-7 sm:p-9">
                 <span className="inline-flex items-center gap-2 rounded-full border border-walnut-ink/25 bg-ink/80 px-3.5 py-1.5 text-xs font-medium text-walnut-ink">
                   <HeartHandshake className="h-3.5 w-3.5 text-brass-wash" aria-hidden="true" />
-                  Online Donations
+                  {t.home.servicesBento.giving.badge}
                 </span>
 
                 <MorphingDialog>
                   <MorphingDialogTrigger className="rounded-full border border-walnut-ink/25 bg-ink/80 px-3.5 py-1.5 text-xs font-medium text-walnut-ink transition-colors hover:bg-ink">
-                    Donation channels
+                    {t.home.servicesBento.giving.channelsButton}
                   </MorphingDialogTrigger>
                   <MorphingDialogContainer>
                     <MorphingDialogContent className="p-6 sm:p-8">
                       <div className="flex items-start justify-between gap-4">
                         <div>
                           <p className="font-serif text-sm italic text-brass">
-                            Official Parish Channels
+                            {t.home.servicesBento.giving.dialogEyebrow}
                           </p>
                           <h3 className="mt-1 font-serif text-2xl font-medium text-ink">
-                            Ways to support the parish
+                            {t.home.servicesBento.giving.dialogTitle}
                           </h3>
                         </div>
                         <MorphingDialogClose />
                       </div>
                       <div className="mt-6 space-y-4">
-                        {GIVING_CHANNELS.map((channel) => (
+                        {t.home.servicesBento.giving.channels.map((channel) => (
                           <div
                             key={channel.title}
                             className="flex gap-3 rounded-2xl border border-chiseled bg-limestone p-4"
@@ -807,7 +751,7 @@ export function ParishServicesBento() {
                           href="/give"
                           className="inline-flex items-center gap-1.5 rounded-full bg-umber px-5 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
                         >
-                          <span>Go to Online Donations</span>
+                          <span>{t.home.servicesBento.giving.dialogCta}</span>
                           <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                         </Link>
                       </div>
@@ -818,17 +762,17 @@ export function ParishServicesBento() {
 
               <div className="relative z-10 max-w-xl p-7 pt-20 sm:p-9">
                 <h3 className="font-serif text-3xl font-normal leading-tight text-walnut-ink sm:text-4xl">
-                  Support parish life, church upkeep, and Caritas outreach
+                  {t.home.servicesBento.giving.headline}
                 </h3>
                 <p className="mt-3 text-sm leading-relaxed text-walnut-body/90 sm:text-base">
-                  Donate via GCash, MariBank QR Ph, bank transfer, or a regular monthly pledge. Every confirmed donation receives an Official Receipt in PHP.
+                  {t.home.servicesBento.giving.body}
                 </p>
                 <div className="mt-6 flex flex-wrap items-center gap-4">
                   <Link
                     href="/give"
                     className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-walnut-ink px-6 py-3 text-xs font-semibold text-ink transition-colors hover:bg-brass-wash sm:text-sm"
                   >
-                    <span>Donate Online</span>
+                    <span>{t.home.servicesBento.giving.cta}</span>
                     <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
                   </Link>
                 </div>
@@ -849,7 +793,7 @@ export function ParishServicesBento() {
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-2 text-xs font-semibold text-olive">
                     <ScrollText className="h-4 w-4" aria-hidden="true" />
-                    Sacraments &amp; Certificates
+                    {t.home.servicesBento.sacraments.eyebrow}
                   </span>
                   <ArrowUpRight
                     className="h-4 w-4 text-ash-stone transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-umber"
@@ -857,15 +801,17 @@ export function ParishServicesBento() {
                   />
                 </div>
                 <h3 className="mt-5 font-serif text-2xl font-normal leading-snug text-ink sm:text-[1.75rem]">
-                  Sacraments &amp; Certificates
+                  {t.home.servicesBento.sacraments.title}
                 </h3>
                 <p className="mt-2.5 text-sm leading-relaxed text-muted-stone">
-                  Book Baptism, Wedding, Confirmation, Funeral, or Anointing, or request certified church certificates online.
+                  {t.home.servicesBento.sacraments.body}
                 </p>
               </div>
               <div className="mt-7 flex items-center justify-between border-t border-parchment pt-4 text-xs font-semibold text-umber">
-                <span>Request sacrament or certificate</span>
-                <span className="text-ash-stone font-normal">Private document uploads</span>
+                <span>{t.home.servicesBento.sacraments.cta}</span>
+                <span className="text-ash-stone font-normal">
+                  {t.home.servicesBento.sacraments.note}
+                </span>
               </div>
             </Link>
 
@@ -877,7 +823,7 @@ export function ParishServicesBento() {
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-2 text-xs font-semibold text-umber">
                     <Building2 className="h-4 w-4" aria-hidden="true" />
-                    Church &amp; Parish Hall
+                    {t.home.servicesBento.facilities.eyebrow}
                   </span>
                   <ArrowUpRight
                     className="h-4 w-4 text-ash-stone transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-umber"
@@ -885,15 +831,17 @@ export function ParishServicesBento() {
                   />
                 </div>
                 <h3 className="mt-5 font-serif text-2xl font-normal leading-snug text-ink sm:text-[1.75rem]">
-                  Events &amp; Parish Halls
+                  {t.home.servicesBento.facilities.title}
                 </h3>
                 <p className="mt-2.5 text-sm leading-relaxed text-muted-stone">
-                  See upcoming parish events and request the Main Church, Parish Hall, or Adoration Chapel for gatherings.
+                  {t.home.servicesBento.facilities.body}
                 </p>
               </div>
               <div className="mt-7 flex items-center justify-between border-t border-chiseled pt-4 text-xs font-semibold text-umber">
-                <span>View calendar &amp; reserve hall</span>
-                <span className="text-ash-stone font-normal">Checked by office staff</span>
+                <span>{t.home.servicesBento.facilities.cta}</span>
+                <span className="text-ash-stone font-normal">
+                  {t.home.servicesBento.facilities.note}
+                </span>
               </div>
             </Link>
           </AnimatedGroup>
@@ -905,13 +853,13 @@ export function ParishServicesBento() {
               <div className="lg:col-span-5">
                 <div className="flex items-center gap-2 text-xs font-semibold text-brass">
                   <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                  <span>Track Your Request</span>
+                  <span>{t.home.servicesBento.quickTrack.eyebrow}</span>
                 </div>
                 <h3 className="mt-1.5 font-serif text-2xl font-normal text-ink">
-                  Track a Request or Official Receipt
+                  {t.home.servicesBento.quickTrack.title}
                 </h3>
                 <p className="mt-1 text-sm text-muted-stone">
-                  Enter your tracking code to check approval updates or download your Official Receipt PDF.
+                  {t.home.servicesBento.quickTrack.body}
                 </p>
               </div>
               <div className="lg:col-span-7">
@@ -926,6 +874,7 @@ export function ParishServicesBento() {
 }
 
 function EditorialQuickTrackForm() {
+  const { t } = useLocale();
   const router = useRouter();
   const { startNavigation } = useNavigationPending();
   const [code, setCode] = useState("");
@@ -951,8 +900,8 @@ function EditorialQuickTrackForm() {
           type="text"
           value={code}
           onChange={(e) => setCode(e.target.value)}
-          placeholder="Enter code (SPBP-XXXX-XXXX-XXXX-XXXX)"
-          aria-label="Tracking code"
+          placeholder={t.home.servicesBento.quickTrack.placeholder}
+          aria-label={t.home.servicesBento.quickTrack.ariaLabel}
           className="w-full rounded-full border border-chiseled bg-limestone py-3.5 pl-11 pr-5 text-sm text-ink placeholder:text-ash-stone focus:bg-paper"
         />
       </div>
@@ -962,7 +911,11 @@ function EditorialQuickTrackForm() {
         className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-umber px-6 py-3.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60 sm:text-sm"
       >
         {checking && <Spinner className="h-3.5 w-3.5" />}
-        <span>{checking ? "Checking..." : "Check Status"}</span>
+        <span>
+          {checking
+            ? t.home.servicesBento.quickTrack.checking
+            : t.home.servicesBento.quickTrack.submit}
+        </span>
         {!checking && <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />}
       </button>
     </form>
@@ -970,23 +923,25 @@ function EditorialQuickTrackForm() {
 }
 
 export function ParishTrustAccordion() {
+  const { t } = useLocale();
+
   return (
     <section className="mx-auto max-w-7xl px-5 py-24 sm:px-8 sm:py-32">
       <div className="grid gap-12 lg:grid-cols-12 lg:items-start">
         <InView className="lg:col-span-5">
-          <p className="font-serif text-sm italic text-brass">Common Questions</p>
+          <p className="font-serif text-sm italic text-brass">{t.home.trustAccordion.eyebrow}</p>
           <h2 className="mt-2 font-serif text-4xl font-normal leading-[1.06] tracking-[-0.025em] text-ink sm:text-5xl">
-            How the Parish Office Works Online
+            {t.home.trustAccordion.title}
           </h2>
           <p className="mt-4 max-w-md text-sm leading-relaxed text-muted-stone sm:text-base">
-            Whether you live in Old Moriones, Ocampo or work abroad, your online requests are handled by the same parish office staff who serve walk-in families.
+            {t.home.trustAccordion.body}
           </p>
           <div className="mt-7">
             <Link
               href="/track"
               className="inline-flex items-center gap-2 text-sm font-semibold text-umber underline decoration-brass underline-offset-8 transition-colors hover:text-ink"
             >
-              <span>Verify an Official Receipt or Tracking Code</span>
+              <span>{t.home.trustAccordion.verifyLink}</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
           </div>
@@ -997,7 +952,7 @@ export function ParishTrustAccordion() {
             defaultValue="no-login"
             className="divide-y divide-chiseled border-y border-chiseled"
           >
-            {TRUST_FAQS.map((item) => (
+            {t.home.trustAccordion.faqs.map((item) => (
               <AccordionItem key={item.id} value={item.id} className="py-1">
                 <AccordionTrigger className="py-5 text-left transition-colors hover:text-umber">
                   <span className="pr-6 font-serif text-xl font-normal text-ink sm:text-2xl">
@@ -1022,11 +977,13 @@ export function ParishTrustAccordion() {
 }
 
 export function ClosingSanctuaryBand() {
+  const { t } = useLocale();
+
   return (
     <section className="relative overflow-hidden bg-ink text-walnut-ink">
       <Image
         src="/images/chapel-evening.jpg"
-        alt="Rows of flickering votive candles inside the historic stone side chapel at dusk"
+        alt={t.home.closingBand.imageAlt}
         fill
         sizes="100vw"
         className="object-cover object-center opacity-55"
@@ -1037,13 +994,13 @@ export function ClosingSanctuaryBand() {
       <div className="relative z-10 mx-auto max-w-4xl px-5 py-24 text-center sm:px-8 sm:py-32">
         <InView>
           <p className="font-serif text-base italic text-walnut-arch">
-            San Pedro Bautista Parish, Old Moriones, Ocampo
+            {t.home.closingBand.eyebrow}
           </p>
           <h2 className="mt-3 font-serif text-4xl font-normal leading-[1.06] tracking-[-0.025em] text-walnut-ink sm:text-5xl lg:text-6xl">
-            Pray with our parish, wherever you are
+            {t.home.closingBand.title}
           </h2>
           <p className="mx-auto mt-5 max-w-xl text-sm leading-relaxed text-walnut-body/90 sm:text-base">
-            Watch Mass live online, offer a prayer intention for the next celebration, or support our parish ministries.
+            {t.home.closingBand.body}
           </p>
           <div className="mt-9 flex flex-wrap justify-center gap-3.5">
             <Magnetic intensity={0.16} range={90}>
@@ -1052,14 +1009,14 @@ export function ClosingSanctuaryBand() {
                 className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-brass-soft px-7 py-3.5 text-sm font-semibold text-ink transition-colors hover:bg-brass-wash"
               >
                 <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                <span>Watch Live Mass</span>
+                <span>{t.home.closingBand.watchLiveCta}</span>
               </Link>
             </Magnetic>
             <Link
               href="/give"
               className="inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-walnut-ink/30 bg-ink/80 px-7 py-3.5 text-sm font-semibold text-walnut-ink transition-colors hover:border-brass-soft hover:bg-walnut-ink/15"
             >
-              <span>Donate Online</span>
+              <span>{t.home.closingBand.donateCta}</span>
               <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
             </Link>
           </div>

@@ -7,6 +7,8 @@ import { AnimatedGroup, InView, Magnetic } from "@/components/motion-primitives"
 import { Card } from "@/components/ui/card";
 import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
+import { useLocale } from "@/i18n/context";
+import { formatLocalizedDateTime, formatLocalizedTime12h, interpolate } from "@/i18n/format";
 import { getCached, setCached } from "@/lib/client-cache";
 
 interface FacilityOption {
@@ -31,6 +33,7 @@ interface FacilitiesCacheData {
 const FACILITIES_CACHE_KEY = "public:facilities";
 
 export default function PublicFacilitiesPage() {
+  const { locale, t } = useLocale();
   const toast = useToast();
   const initialCached = getCached<FacilitiesCacheData>(FACILITIES_CACHE_KEY);
 
@@ -100,7 +103,7 @@ export default function PublicFacilitiesPage() {
       });
       const data = (await res.json()) as { trackingCode?: string; error?: string };
       if (!res.ok) {
-        const errMsg = data.error ?? "Reservation request failed";
+        const errMsg = data.error ?? t.facilities.formCard.errors.failed;
         setError(errMsg);
         toast.error(errMsg);
         return;
@@ -108,10 +111,12 @@ export default function PublicFacilitiesPage() {
       setTrackingCode(data.trackingCode ?? null);
       setPurpose("");
       if (data.trackingCode) {
-        toast.success(`Reservation submitted. Tracking code: ${data.trackingCode}`);
+        toast.success(
+          interpolate(t.facilities.formCard.toasts.submitted, { code: data.trackingCode })
+        );
       }
     } catch {
-      const errMsg = "Network error while submitting reservation request.";
+      const errMsg = t.facilities.formCard.errors.network;
       setError(errMsg);
       toast.error(errMsg);
     } finally {
@@ -122,11 +127,11 @@ export default function PublicFacilitiesPage() {
   return (
     <div>
       <PublicPageHero
-        eyebrow="Church & Parish Hall"
-        title="Parish Events & Facility Reservations"
-        description="View upcoming community events and request parish halls, chapels, or meeting spaces with zero double-booking conflicts."
+        eyebrow={t.facilities.hero.eyebrow}
+        title={t.facilities.hero.title}
+        description={t.facilities.hero.description}
         image="/images/parish-courtyard.jpg"
-        imageAlt="Sunlit stone cloister and courtyard of San Pedro Bautista Parish"
+        imageAlt={t.facilities.hero.imageAlt}
       />
 
       <div className="mx-auto max-w-7xl px-5 py-14 sm:px-8 sm:py-20">
@@ -134,22 +139,22 @@ export default function PublicFacilitiesPage() {
           <div className="space-y-6 lg:col-span-5">
             <InView>
               <Card
-                eyebrow="Calendar"
-                title="Upcoming Parish Events"
-                subtitle="Published parish activities, feast celebrations, and ministry gatherings."
+                eyebrow={t.facilities.eventsCard.eyebrow}
+                title={t.facilities.eventsCard.title}
+                subtitle={t.facilities.eventsCard.subtitle}
                 action={
                   refreshingData && !loadingData ? (
-                    <InlineRefreshBadge label="Refreshing..." />
+                    <InlineRefreshBadge label={t.facilities.eventsCard.refreshing} />
                   ) : undefined
                 }
               >
                 {loadingData ? (
-                  <SectionLoader label="Loading upcoming events..." rows={3} />
+                  <SectionLoader label={t.facilities.eventsCard.loading} rows={3} />
                 ) : events.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-chiseled bg-limestone p-8 text-center">
                     <CalendarDays className="mx-auto h-6 w-6 text-ash-stone" aria-hidden="true" />
                     <p className="mt-3 text-sm text-muted-stone">
-                      No upcoming public events listed right now.
+                      {t.facilities.eventsCard.empty}
                     </p>
                   </div>
                 ) : (
@@ -158,8 +163,9 @@ export default function PublicFacilitiesPage() {
                       <div key={ev.id} className="py-4 first:pt-0 last:pb-0">
                         <div className="font-serif text-lg font-medium text-ink">{ev.title}</div>
                         <div className="tabular-nums mt-1 text-xs font-medium text-brass">
-                          {new Date(ev.startsAt).toLocaleString()} to{" "}
-                          {new Date(ev.endsAt).toLocaleTimeString()}
+                          {formatLocalizedDateTime(ev.startsAt, locale)}{" "}
+                          {t.facilities.eventsCard.timeToConnector}{" "}
+                          {formatLocalizedTime12h(ev.endsAt)}
                         </div>
                         <p className="mt-1.5 text-xs leading-relaxed text-muted-stone">
                           {ev.description}
@@ -176,14 +182,18 @@ export default function PublicFacilitiesPage() {
                 <div className="rounded-3xl border border-chiseled bg-travertine p-6 sm:p-7">
                   <div className="flex items-center gap-2 text-xs font-semibold text-umber">
                     <Building2 className="h-4 w-4" aria-hidden="true" />
-                    <span>Available Spaces</span>
+                    <span>{t.facilities.spacesCard.title}</span>
                   </div>
                   <ul className="mt-4 divide-y divide-chiseled text-sm">
                     {facilities.map((f) => (
                       <li key={f.id} className="flex items-center justify-between gap-3 py-3">
                         <span className="font-medium text-ink">{f.name}</span>
                         <span className="tabular-nums text-xs text-muted-stone">
-                          {f.capacity ? `Up to ${f.capacity} guests` : "Open capacity"}
+                          {f.capacity
+                            ? interpolate(t.facilities.spacesCard.capacityLimit, {
+                                capacity: f.capacity,
+                              })
+                            : t.facilities.spacesCard.openCapacity}
                         </span>
                       </li>
                     ))}
@@ -195,14 +205,14 @@ export default function PublicFacilitiesPage() {
 
           <InView className="lg:col-span-7">
             <Card
-              eyebrow="Venue Application"
-              title="Request Parish Facility Reservation"
-              subtitle="Requests enter as Pending Approval and do not block the venue until approved by the Parish Office."
+              eyebrow={t.facilities.formCard.eyebrow}
+              title={t.facilities.formCard.title}
+              subtitle={t.facilities.formCard.subtitle}
             >
               <form onSubmit={submitReservation} className="space-y-6 text-sm">
                 <div>
                   <label htmlFor="fac-venue" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                    Venue / Facility
+                    {t.facilities.formCard.venueLabel}
                   </label>
                   <select
                     id="fac-venue"
@@ -213,11 +223,16 @@ export default function PublicFacilitiesPage() {
                     className="w-full rounded-xl border px-4 py-3"
                   >
                     {loadingData && facilities.length === 0 ? (
-                      <option value="">Loading venues...</option>
+                      <option value="">{t.facilities.formCard.loadingVenues}</option>
                     ) : (
                       facilities.map((f) => (
                         <option key={f.id} value={f.id}>
-                          {f.name} {f.capacity ? `(Capacity: ${f.capacity})` : ""}
+                          {f.name}{" "}
+                          {f.capacity
+                            ? interpolate(t.facilities.formCard.capacityOption, {
+                                capacity: f.capacity,
+                              })
+                            : ""}
                         </option>
                       ))
                     )}
@@ -227,7 +242,7 @@ export default function PublicFacilitiesPage() {
                 <div className="grid gap-5 sm:grid-cols-3">
                   <div>
                     <label htmlFor="fac-date" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                      Date
+                      {t.facilities.formCard.dateLabel}
                     </label>
                     <input
                       id="fac-date"
@@ -240,7 +255,7 @@ export default function PublicFacilitiesPage() {
                   </div>
                   <div>
                     <label htmlFor="fac-start" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                      Start Time (PHT)
+                      {t.facilities.formCard.startTimeLabel}
                     </label>
                     <input
                       id="fac-start"
@@ -253,7 +268,7 @@ export default function PublicFacilitiesPage() {
                   </div>
                   <div>
                     <label htmlFor="fac-end" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                      End Time (PHT)
+                      {t.facilities.formCard.endTimeLabel}
                     </label>
                     <input
                       id="fac-end"
@@ -269,13 +284,13 @@ export default function PublicFacilitiesPage() {
                 <div className="grid gap-5 sm:grid-cols-2">
                   <div>
                     <label htmlFor="fac-name" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                      Your Name
+                      {t.facilities.formCard.nameLabel}
                     </label>
                     <input
                       id="fac-name"
                       type="text"
                       required
-                      placeholder="Requester name"
+                      placeholder={t.facilities.formCard.namePlaceholder}
                       value={requesterName}
                       onChange={(e) => setRequesterName(e.target.value)}
                       className="w-full rounded-xl border px-4 py-3"
@@ -283,13 +298,13 @@ export default function PublicFacilitiesPage() {
                   </div>
                   <div>
                     <label htmlFor="fac-phone" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                      Mobile Phone
+                      {t.facilities.formCard.phoneLabel}
                     </label>
                     <input
                       id="fac-phone"
                       type="text"
                       required
-                      placeholder="+63 9XX XXX XXXX"
+                      placeholder={t.facilities.formCard.phonePlaceholder}
                       value={requesterPhone}
                       onChange={(e) => setRequesterPhone(e.target.value)}
                       className="w-full rounded-xl border px-4 py-3"
@@ -299,12 +314,12 @@ export default function PublicFacilitiesPage() {
 
                 <div>
                   <label htmlFor="fac-email" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                    Email (optional)
+                    {t.facilities.formCard.emailLabel}
                   </label>
                   <input
                     id="fac-email"
                     type="email"
-                    placeholder="For confirmation notice"
+                    placeholder={t.facilities.formCard.emailPlaceholder}
                     value={requesterEmail}
                     onChange={(e) => setRequesterEmail(e.target.value)}
                     className="w-full rounded-xl border px-4 py-3"
@@ -313,13 +328,13 @@ export default function PublicFacilitiesPage() {
 
                 <div>
                   <label htmlFor="fac-purpose" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                    Purpose / Activity
+                    {t.facilities.formCard.purposeLabel}
                   </label>
                   <textarea
                     id="fac-purpose"
                     required
                     rows={3}
-                    placeholder="Ministry meeting, formation seminar, or parish event"
+                    placeholder={t.facilities.formCard.purposePlaceholder}
                     value={purpose}
                     onChange={(e) => setPurpose(e.target.value)}
                     className="w-full rounded-xl border px-4 py-3"
@@ -334,7 +349,7 @@ export default function PublicFacilitiesPage() {
 
                 {trackingCode && (
                   <p className="rounded-2xl border border-olive/25 bg-olive-wash p-4 text-xs font-semibold text-olive">
-                    Submitted (Pending Approval). Tracking Code:{" "}
+                    {t.facilities.formCard.submittedPrefix}{" "}
                     <span className="font-mono">{trackingCode}</span>
                   </p>
                 )}
@@ -347,7 +362,11 @@ export default function PublicFacilitiesPage() {
                       className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-umber px-7 py-3.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
                     >
                       {submitting && <Spinner className="h-4 w-4" />}
-                      <span>{submitting ? "Sending Request..." : "Submit Request"}</span>
+                      <span>
+                        {submitting
+                          ? t.facilities.formCard.submitting
+                          : t.facilities.formCard.submit}
+                      </span>
                       {!submitting && <ArrowUpRight className="h-4 w-4" aria-hidden="true" />}
                     </button>
                   </Magnetic>

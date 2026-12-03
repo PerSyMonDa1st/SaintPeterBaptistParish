@@ -1,4 +1,5 @@
 import { and, asc, count, eq } from "drizzle-orm";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { PublicPageHero } from "@/components/layout/public-page-hero";
@@ -9,10 +10,20 @@ import {
 import { getDb } from "@/db";
 import { ministries } from "@/db/schema/base-lookup";
 import { ministryMemberships } from "@/db/schema/facilities-registry";
+import { getServerI18n } from "@/i18n/server";
 
-export const revalidate = 60;
+export const dynamic = "force-dynamic";
+
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getServerI18n();
+  return {
+    title: t.ministries.metadata.title,
+    description: t.ministries.metadata.description,
+  };
+}
 
 export default async function MinistriesPage() {
+  const { t } = await getServerI18n();
   let items: PublicMinistryItem[] = [];
 
   try {
@@ -50,11 +61,11 @@ export default async function MinistriesPage() {
   return (
     <div>
       <PublicPageHero
-        eyebrow="Fellowship & Service"
-        title="Parish Ministries & Organizations"
-        description="Meet the choirs, Caritas volunteers, youth groups, and catechists serving San Pedro Bautista Parish in Old Moriones, Ocampo each week."
+        eyebrow={t.ministries.hero.eyebrow}
+        title={t.ministries.hero.title}
+        description={t.ministries.hero.description}
         image="/images/parish-courtyard.jpg"
-        imageAlt="Sunlit stone cloister arcade of San Pedro Bautista Parish"
+        imageAlt={t.ministries.hero.imageAlt}
       />
 
       <div className="mx-auto max-w-7xl space-y-12 px-5 py-14 sm:px-8 sm:py-20">
@@ -63,17 +74,17 @@ export default async function MinistriesPage() {
         <div className="flex flex-wrap items-center justify-between gap-6 rounded-2xl border border-chiseled bg-travertine p-7 sm:p-9">
           <div className="max-w-xl space-y-1.5">
             <h2 className="font-serif text-2xl font-normal text-ink">
-              Want to read parish updates and stories?
+              {t.ministries.bottomBanner.title}
             </h2>
             <p className="text-sm text-muted-stone">
-              Browse parish news, homilies, and reflections from our community.
+              {t.ministries.bottomBanner.body}
             </p>
           </div>
           <Link
             href="/bulletins"
             className="inline-flex items-center gap-2 whitespace-nowrap rounded-md bg-umber px-5 py-3 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
           >
-            <span>Read Parish Bulletins</span>
+            <span>{t.ministries.bottomBanner.cta}</span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </div>

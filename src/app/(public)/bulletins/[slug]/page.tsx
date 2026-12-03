@@ -6,16 +6,10 @@ import { notFound } from "next/navigation";
 import { InView } from "@/components/motion-primitives";
 import { getDb } from "@/db";
 import { blogPosts } from "@/db/schema/blogs";
+import { formatLocalizedDate, interpolate } from "@/i18n/format";
+import { getServerI18n } from "@/i18n/server";
 
-export const revalidate = 60;
-
-const CATEGORY_LABELS: Record<string, string> = {
-  HOMILY: "Homily & Reflection",
-  PARISH_NEWS: "Parish News",
-  FORMATION: "Faith Formation",
-  MINISTRY_STORY: "Ministry Story",
-  ANNOUNCEMENT: "Announcement",
-};
+export const dynamic = "force-dynamic";
 
 export default async function BulletinDetailPage({
   params,
@@ -23,6 +17,8 @@ export default async function BulletinDetailPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
+  const { locale, t } = await getServerI18n();
+  const categoryLabels = t.common.blogCategories as Record<string, string>;
   const db = getDb();
 
   const rows = await db
@@ -41,11 +37,7 @@ export default async function BulletinDetailPage({
     .orderBy(desc(blogPosts.publishedAt), desc(blogPosts.createdAt))
     .limit(2);
 
-  const publishedDate = (post.publishedAt ?? post.createdAt).toLocaleDateString("en-PH", {
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  });
+  const publishedDate = formatLocalizedDate(post.publishedAt ?? post.createdAt, locale, "long");
 
   const paragraphs = post.content
     .split(/\n{2,}/)
@@ -60,14 +52,14 @@ export default async function BulletinDetailPage({
           className="inline-flex items-center gap-2 text-xs font-semibold text-umber transition-colors hover:text-ink"
         >
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Back to Parish Bulletins</span>
+          <span>{t.bulletins.detail.backToBulletins}</span>
         </Link>
       </div>
 
       <header className="mx-auto max-w-3xl text-center">
         <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-muted-stone">
           <span className="font-serif text-sm italic text-brass">
-            {CATEGORY_LABELS[post.category] ?? post.category}
+            {categoryLabels[post.category] ?? post.category}
           </span>
           <span>·</span>
           <time dateTime={(post.publishedAt ?? post.createdAt).toISOString()} className="tabular-nums">
@@ -84,7 +76,7 @@ export default async function BulletinDetailPage({
         </p>
 
         <div className="mt-5 text-xs font-medium text-ink-secondary">
-          Written by {post.authorName}
+          {interpolate(t.bulletins.detail.writtenBy, { author: post.authorName })}
         </div>
       </header>
 
@@ -111,13 +103,13 @@ export default async function BulletinDetailPage({
         <section className="mx-auto mt-16 max-w-5xl border-t border-chiseled pt-12">
           <div className="flex items-center justify-between gap-4">
             <h2 className="font-serif text-2xl font-normal text-ink">
-              More Parish Bulletins
+              {t.bulletins.detail.moreTitle}
             </h2>
             <Link
               href="/bulletins"
               className="text-xs font-semibold text-umber underline decoration-brass underline-offset-4 hover:text-ink"
             >
-              View all bulletins
+              {t.bulletins.detail.viewAll}
             </Link>
           </div>
 
@@ -130,7 +122,7 @@ export default async function BulletinDetailPage({
               >
                 <div>
                   <span className="font-serif text-xs italic text-brass">
-                    {CATEGORY_LABELS[item.category] ?? item.category}
+                    {categoryLabels[item.category] ?? item.category}
                   </span>
                   <h3 className="mt-1.5 font-serif text-xl font-normal text-ink transition-colors group-hover:text-umber">
                     {item.title}
@@ -140,7 +132,7 @@ export default async function BulletinDetailPage({
                   </p>
                 </div>
                 <div className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-umber">
-                  <span>Read bulletin</span>
+                  <span>{t.bulletins.detail.readBulletin}</span>
                   <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </div>
               </Link>

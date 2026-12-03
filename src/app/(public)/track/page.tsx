@@ -7,6 +7,8 @@ import { PublicPageHero } from "@/components/layout/public-page-hero";
 import { InView, Magnetic } from "@/components/motion-primitives";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { SectionLoader, Spinner } from "@/components/ui/spinner";
+import { useLocale } from "@/i18n/context";
+import { formatLocalizedDateTime, formatStatusLabel, interpolate } from "@/i18n/format";
 
 interface TrackResult {
   entityType: string;
@@ -20,31 +22,35 @@ interface TrackResult {
 }
 
 export default function TrackRequestPage() {
+  const { locale, t } = useLocale();
   const [code, setCode] = useState("");
   const [result, setResult] = useState<TrackResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const lookup = useCallback(async (targetCode: string) => {
-    const clean = targetCode.trim();
-    if (!clean) return;
-    setLoading(true);
-    setError(null);
-    setResult(null);
-    try {
-      const res = await fetch(`/api/public/track/${encodeURIComponent(clean)}`);
-      const data = (await res.json()) as TrackResult & { error?: string };
-      if (!res.ok) {
-        setError(data.error ?? "Tracking code not found");
-        return;
+  const lookup = useCallback(
+    async (targetCode: string) => {
+      const clean = targetCode.trim();
+      if (!clean) return;
+      setLoading(true);
+      setError(null);
+      setResult(null);
+      try {
+        const res = await fetch(`/api/public/track/${encodeURIComponent(clean)}`);
+        const data = (await res.json()) as TrackResult & { error?: string };
+        if (!res.ok) {
+          setError(data.error ?? t.track.lookupCard.notFound);
+          return;
+        }
+        setResult(data);
+      } catch {
+        setError(t.track.lookupCard.lookupError);
+      } finally {
+        setLoading(false);
       }
-      setResult(data);
-    } catch {
-      setError("Unable to look up tracking code right now.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    [t.track.lookupCard.lookupError, t.track.lookupCard.notFound]
+  );
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -58,11 +64,11 @@ export default function TrackRequestPage() {
   return (
     <div>
       <PublicPageHero
-        eyebrow="Instant Registry Lookup"
-        title="Track Your Parish Request or Donation"
-        description="Enter the tracking code shown after submission or sent to your email to check approval progress and download Official Receipts."
+        eyebrow={t.track.hero.eyebrow}
+        title={t.track.hero.title}
+        description={t.track.hero.description}
         image="/images/chapel-evening.jpg"
-        imageAlt="Candlelit side chapel inside San Pedro Bautista Parish"
+        imageAlt={t.track.hero.imageAlt}
       />
 
       <div className="mx-auto max-w-7xl px-5 py-14 sm:px-8 sm:py-20">
@@ -70,9 +76,9 @@ export default function TrackRequestPage() {
           <div className="space-y-6 lg:col-span-8">
             <InView>
               <Card
-                eyebrow="Public Status Check"
-                title="Tracking Code Lookup"
-                subtitle="Works for online donations, walk-in cash receipts, Mass intentions, sacraments, and facility reservations."
+                eyebrow={t.track.lookupCard.eyebrow}
+                title={t.track.lookupCard.title}
+                subtitle={t.track.lookupCard.subtitle}
               >
                 <form
                   onSubmit={(e) => {
@@ -90,8 +96,8 @@ export default function TrackRequestPage() {
                       type="text"
                       value={code}
                       onChange={(e) => setCode(e.target.value)}
-                      placeholder="SPBP-XXXX-XXXX-XXXX-XXXX"
-                      aria-label="Tracking code"
+                      placeholder={t.track.lookupCard.placeholder}
+                      aria-label={t.track.lookupCard.inputAria}
                       className="w-full rounded-full border border-chiseled bg-limestone py-3.5 pl-11 pr-5 text-sm text-ink placeholder:text-ash-stone focus:bg-paper"
                       required
                     />
@@ -103,7 +109,9 @@ export default function TrackRequestPage() {
                       className="inline-flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-full bg-umber px-7 py-3.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60 sm:w-auto"
                     >
                       {loading && <Spinner className="h-4 w-4" />}
-                      <span>{loading ? "Checking..." : "Track"}</span>
+                      <span>
+                        {loading ? t.track.lookupCard.checking : t.track.lookupCard.submit}
+                      </span>
                       {!loading && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
                     </button>
                   </Magnetic>
@@ -119,24 +127,40 @@ export default function TrackRequestPage() {
 
             {loading && !result && (
               <Card>
-                <SectionLoader label="Looking up tracking code..." rows={3} />
+                <SectionLoader label={t.track.lookupCard.loadingResult} rows={3} />
               </Card>
             )}
 
             {result && (
               <InView>
-                <Card title={result.title} subtitle={`Tracking Code: ${result.trackingCode}`}>
+                <Card
+                  title={result.title}
+                  subtitle={interpolate(t.track.resultCard.trackingCodeSubtitle, {
+                    code: result.trackingCode,
+                  })}
+                >
                   <div className="space-y-5 text-sm">
                     <div className="flex items-center justify-between border-b border-parchment pb-4">
-                      <span className="font-medium text-muted-stone">Current Status</span>
-                      <StatusBadge status={result.status} />
+                      <span className="font-medium text-muted-stone">
+                        {t.track.resultCard.currentStatus}
+                      </span>
+                      <StatusBadge
+                        status={result.status}
+                        label={formatStatusLabel(result.status, locale)}
+                      />
                     </div>
                     <p className="rounded-2xl border border-parchment bg-limestone p-5 text-ink">
                       {result.publicStatusNote}
                     </p>
                     <div className="tabular-nums flex flex-wrap gap-x-6 gap-y-1.5 text-xs text-muted-stone">
-                      <span>Submitted: {new Date(result.submittedAt).toLocaleString()}</span>
-                      <span>Last updated: {new Date(result.updatedAt).toLocaleString()}</span>
+                      <span>
+                        {t.track.resultCard.submittedLabel}{" "}
+                        {formatLocalizedDateTime(result.submittedAt, locale)}
+                      </span>
+                      <span>
+                        {t.track.resultCard.updatedLabel}{" "}
+                        {formatLocalizedDateTime(result.updatedAt, locale)}
+                      </span>
                     </div>
                     {result.receiptPdfUrl && (
                       <a
@@ -146,7 +170,7 @@ export default function TrackRequestPage() {
                         className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-olive px-6 py-3 text-xs font-semibold text-walnut-ink transition-opacity hover:opacity-90"
                       >
                         <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Download Official Receipt PDF</span>
+                        <span>{t.track.resultCard.downloadPdf}</span>
                       </a>
                     )}
                   </div>
@@ -159,27 +183,36 @@ export default function TrackRequestPage() {
             <aside className="space-y-5 rounded-3xl border border-chiseled bg-travertine p-6 sm:p-8">
               <div className="flex items-center gap-2 text-xs font-semibold text-olive">
                 <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                <span>Tracking Reference Guide</span>
+                <span>{t.track.guideSidebar.badge}</span>
               </div>
               <h2 className="font-serif text-2xl font-normal text-ink">
-                Codes &amp; Receipts
+                {t.track.guideSidebar.title}
               </h2>
               <ul className="space-y-3 border-t border-chiseled pt-4 text-xs leading-relaxed text-ink-secondary">
                 <li>
-                  <span className="font-semibold text-umber">SPBP-</span> prefixes track donations, Mass intentions, sacraments, and facility reservations without login.
+                  <span className="font-semibold text-umber">
+                    {t.track.guideSidebar.bullet1Prefix}
+                  </span>
+                  {t.track.guideSidebar.bullet1Body}
                 </li>
                 <li>
-                  <span className="font-semibold text-umber">WEB-</span> and{" "}
-                  <span className="font-semibold text-umber">LOC-</span> Official Receipt PDFs include a scannable QR verification link.
+                  <span className="font-semibold text-umber">
+                    {t.track.guideSidebar.bullet2Prefix1}
+                  </span>
+                  {t.track.guideSidebar.bullet2Middle}
+                  <span className="font-semibold text-umber">
+                    {t.track.guideSidebar.bullet2Prefix2}
+                  </span>
+                  {t.track.guideSidebar.bullet2Body}
                 </li>
               </ul>
               <div className="flex flex-col gap-2 border-t border-chiseled pt-4 text-xs font-semibold">
                 <Link href="/give" className="inline-flex items-center gap-1.5 text-umber hover:text-ink">
-                  <span>Make an online offering</span>
+                  <span>{t.track.guideSidebar.giveLink}</span>
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </Link>
                 <Link href="/sacraments" className="inline-flex items-center gap-1.5 text-umber hover:text-ink">
-                  <span>Book a sacrament or certificate</span>
+                  <span>{t.track.guideSidebar.sacramentsLink}</span>
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </Link>
               </div>

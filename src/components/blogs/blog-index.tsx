@@ -9,6 +9,8 @@ import {
   AnimatedGroup,
   InView,
 } from "@/components/motion-primitives";
+import { useLocale } from "@/i18n/context";
+import { formatLocalizedDate, interpolate } from "@/i18n/format";
 import { cn } from "@/lib/utils";
 
 export interface PublicBlogPostItem {
@@ -22,30 +24,28 @@ export interface PublicBlogPostItem {
   publishedAtIso: string;
 }
 
-const BLOG_TABS = [
-  { id: "ALL", label: "All Entries" },
-  { id: "PARISH_NEWS", label: "Parish News" },
-  { id: "HOMILY", label: "Homilies" },
-  { id: "MINISTRY_STORY", label: "Ministry Stories" },
-  { id: "FORMATION", label: "Formation" },
-  { id: "ANNOUNCEMENT", label: "Announcements" },
-] as const;
-
-const CATEGORY_LABELS: Record<string, string> = {
-  HOMILY: "Homily & Reflection",
-  PARISH_NEWS: "Parish News",
-  FORMATION: "Faith Formation",
-  MINISTRY_STORY: "Ministry Story",
-  ANNOUNCEMENT: "Announcement",
-};
-
 export function BlogIndex({ posts }: { posts: PublicBlogPostItem[] }) {
+  const { locale, t } = useLocale();
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
+
+  const blogTabs = useMemo(
+    () => [
+      { id: "ALL", label: t.bulletins.tabs.ALL },
+      { id: "PARISH_NEWS", label: t.bulletins.tabs.PARISH_NEWS },
+      { id: "HOMILY", label: t.bulletins.tabs.HOMILY },
+      { id: "MINISTRY_STORY", label: t.bulletins.tabs.MINISTRY_STORY },
+      { id: "FORMATION", label: t.bulletins.tabs.FORMATION },
+      { id: "ANNOUNCEMENT", label: t.bulletins.tabs.ANNOUNCEMENT },
+    ],
+    [t]
+  );
+
+  const categoryLabels = t.common.blogCategories as Record<string, string>;
 
   const availableTabs = useMemo(() => {
     const present = new Set(posts.map((p) => p.category));
-    return BLOG_TABS.filter((t) => t.id === "ALL" || present.has(t.id));
-  }, [posts]);
+    return blogTabs.filter((tab) => tab.id === "ALL" || present.has(tab.id));
+  }, [blogTabs, posts]);
 
   const filteredPosts = useMemo(() => {
     if (selectedCategory === "ALL") return posts;
@@ -61,7 +61,7 @@ export function BlogIndex({ posts }: { posts: PublicBlogPostItem[] }) {
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-chiseled pb-6">
           <div
             role="tablist"
-            aria-label="Filter Parish Bulletins articles by category"
+            aria-label={t.bulletins.tabs.ariaLabel}
             className="inline-flex flex-wrap items-center gap-1 rounded-md border border-chiseled bg-paper p-1"
           >
             <AnimatedBackground
@@ -94,8 +94,12 @@ export function BlogIndex({ posts }: { posts: PublicBlogPostItem[] }) {
           </div>
 
           <span className="tabular-nums text-xs font-medium text-muted-stone">
-            {filteredPosts.length} published{" "}
-            {filteredPosts.length === 1 ? "article" : "articles"}
+            {interpolate(
+              filteredPosts.length === 1
+                ? t.bulletins.countSingular
+                : t.bulletins.countPlural,
+              { count: filteredPosts.length }
+            )}
           </span>
         </div>
       </InView>
@@ -104,7 +108,7 @@ export function BlogIndex({ posts }: { posts: PublicBlogPostItem[] }) {
         <div className="rounded-2xl border border-dashed border-chiseled bg-paper p-14 text-center">
           <BookOpenText className="mx-auto h-6 w-6 text-ash-stone" aria-hidden="true" />
           <p className="mt-3 text-sm text-muted-stone">
-            No Parish Bulletins have been published in this category yet.
+            {t.bulletins.empty}
           </p>
         </div>
       ) : (
@@ -129,15 +133,11 @@ export function BlogIndex({ posts }: { posts: PublicBlogPostItem[] }) {
               <div className="space-y-4 lg:col-span-5 lg:pl-2">
                 <div className="flex flex-wrap items-center gap-3 text-xs text-muted-stone">
                   <span className="font-serif italic text-brass">
-                    {CATEGORY_LABELS[leadPost.category] ?? leadPost.category}
+                    {categoryLabels[leadPost.category] ?? leadPost.category}
                   </span>
                   <span>·</span>
                   <time dateTime={leadPost.publishedAtIso} className="tabular-nums">
-                    {new Date(leadPost.publishedAtIso).toLocaleDateString("en-PH", {
-                      month: "long",
-                      day: "numeric",
-                      year: "numeric",
-                    })}
+                    {formatLocalizedDate(leadPost.publishedAtIso, locale, "long")}
                   </time>
                 </div>
 
@@ -152,7 +152,7 @@ export function BlogIndex({ posts }: { posts: PublicBlogPostItem[] }) {
                 <div className="flex items-center justify-between border-t border-parchment pt-4 text-xs">
                   <span className="font-medium text-ink-secondary">{leadPost.authorName}</span>
                   <span className="inline-flex items-center gap-1.5 font-semibold text-umber">
-                    <span>Read full article</span>
+                    <span>{t.bulletins.readFullArticle}</span>
                     <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </span>
                 </div>
@@ -184,14 +184,10 @@ export function BlogIndex({ posts }: { posts: PublicBlogPostItem[] }) {
                     </div>
                     <div className="mt-4 flex items-center justify-between gap-2 text-xs text-muted-stone">
                       <span className="font-medium text-brass">
-                        {CATEGORY_LABELS[post.category] ?? post.category}
+                        {categoryLabels[post.category] ?? post.category}
                       </span>
                       <time dateTime={post.publishedAtIso} className="tabular-nums">
-                        {new Date(post.publishedAtIso).toLocaleDateString("en-PH", {
-                          month: "short",
-                          day: "numeric",
-                          year: "numeric",
-                        })}
+                        {formatLocalizedDate(post.publishedAtIso, locale, "short")}
                       </time>
                     </div>
                     <h3 className="mt-2 font-serif text-2xl font-normal leading-snug text-ink transition-colors group-hover:text-umber">
@@ -205,7 +201,7 @@ export function BlogIndex({ posts }: { posts: PublicBlogPostItem[] }) {
                   <div className="mt-6 flex items-center justify-between border-t border-parchment pt-4 text-xs">
                     <span className="text-muted-stone">{post.authorName}</span>
                     <span className="inline-flex items-center gap-1 font-semibold text-umber">
-                      <span>Read</span>
+                      <span>{t.bulletins.readShort}</span>
                       <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                     </span>
                   </div>

@@ -16,21 +16,13 @@ import { getDb } from "@/db";
 import { ministries } from "@/db/schema/base-lookup";
 import { blogPosts } from "@/db/schema/blogs";
 import { livestreamSessions, massSchedules } from "@/db/schema/masses";
+import { formatDayOfWeek, formatMassLanguage, formatTime24To12h } from "@/i18n/format";
+import { getServerI18n } from "@/i18n/server";
 
-export const revalidate = 60;
-
-const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-
-function formatTime12h(time24: string): string {
-  const [hourStr = "0", minuteStr = "00"] = time24.split(":");
-  const hour = Number(hourStr);
-  if (!Number.isFinite(hour)) return time24.slice(0, 5);
-  const period = hour >= 12 ? "PM" : "AM";
-  const hour12 = hour % 12 === 0 ? 12 : hour % 12;
-  return `${hour12}:${minuteStr} ${period}`;
-}
+export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
+  const { locale, t } = await getServerI18n();
   let liveNow: HomeLiveSession | null = null;
   let schedules: HomeMassSchedule[] = [];
   let recentPosts: HomeBlogPreview[] = [];
@@ -102,8 +94,12 @@ export default async function HomePage() {
 
   const firstSchedule = schedules[0];
   const nextMassLabel = firstSchedule
-    ? `${firstSchedule.dayOfWeek !== null ? DAYS[firstSchedule.dayOfWeek] : firstSchedule.specialDate ?? "Upcoming"}, ${formatTime12h(firstSchedule.startTimePht)} (${firstSchedule.language})`
-    : "Sunday & Weekday Masses (Philippine Time)";
+    ? `${
+        firstSchedule.dayOfWeek !== null
+          ? formatDayOfWeek(firstSchedule.dayOfWeek, locale)
+          : firstSchedule.specialDate ?? t.home.hero.upcomingSpecialLabel
+      }, ${formatTime24To12h(firstSchedule.startTimePht)} (${formatMassLanguage(firstSchedule.language, locale)})`
+    : t.home.hero.defaultMassSchedule;
 
   return (
     <div className="w-full">

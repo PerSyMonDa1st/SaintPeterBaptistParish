@@ -104,9 +104,11 @@ export function StaffRoleBadge({
 
 export function ClergyRoleBadge({
   clergyRole,
+  label,
   className,
 }: {
   clergyRole: ClergyRole;
+  label?: string;
   className?: string;
 }) {
   const meta = CLERGY_ROLE_META[clergyRole];
@@ -119,7 +121,7 @@ export function ClergyRoleBadge({
       )}
     >
       <Church className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      <span>{meta.label}</span>
+      <span>{label ?? meta.label}</span>
     </span>
   );
 }

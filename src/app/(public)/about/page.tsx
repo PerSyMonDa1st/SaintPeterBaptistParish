@@ -10,6 +10,7 @@ import { getDb } from "@/db";
 import { ministries } from "@/db/schema/base-lookup";
 import { massSchedules } from "@/db/schema/masses";
 import { parishPriests, type ClergyRole } from "@/db/schema/priests";
+import { getServerI18n } from "@/i18n/server";
 import {
   formatPriestTerm,
   formatStaffDisplayName,
@@ -17,13 +18,15 @@ import {
   sortPriestsByPrecedence,
 } from "@/lib/staff-identity";
 
-export const revalidate = 60;
+export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
-  title: "About San Pedro Bautista Parish — Old Moriones, Ocampo",
-  description:
-    "Discover the history, patron saint, pastoral leadership, and Catholic community of San Pedro Bautista Parish in Barangay Old Moriones, Ocampo, Camarines Sur.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getServerI18n();
+  return {
+    title: t.about.metadata.title,
+    description: t.about.metadata.description,
+  };
+}
 
 interface AboutPriestPreview {
   id: string;
@@ -37,6 +40,8 @@ interface AboutPriestPreview {
 }
 
 export default async function AboutPage() {
+  const { t } = await getServerI18n();
+  const clergyRoleLabels = t.common.clergyRoles as Record<string, string>;
   let currentPriests: AboutPriestPreview[] = [];
   let activeMinistryCount = 0;
   let activeMassCount = 0;
@@ -78,11 +83,11 @@ export default async function AboutPage() {
   return (
     <div>
       <PublicPageHero
-        eyebrow="Our Parish Story"
-        title="About San Pedro Bautista Parish"
-        description="Rooted in Franciscan witness at the foot of Mt. Isarog, serving the Catholic faithful of Old Moriones and neighboring barangays in Ocampo, Camarines Sur since 1996."
+        eyebrow={t.about.hero.eyebrow}
+        title={t.about.hero.title}
+        description={t.about.hero.description}
         image="/images/hero-sanctuary.jpg"
-        imageAlt="Interior nave and sanctuary of San Pedro Bautista Parish in Old Moriones"
+        imageAlt={t.about.hero.imageAlt}
       />
 
       <div className="mx-auto max-w-7xl space-y-16 px-5 py-14 sm:px-8 sm:py-20">
@@ -91,49 +96,42 @@ export default async function AboutPage() {
           <section className="grid gap-10 lg:grid-cols-12 lg:items-start">
             <div className="space-y-5 lg:col-span-7">
               <p className="font-serif text-sm italic text-brass-deep">
-                Roman Catholic Archdiocese of Caceres
+                {t.about.heritage.eyebrow}
               </p>
               <h2 className="font-serif text-3xl font-normal leading-tight text-ink sm:text-4xl">
-                A House of Prayer in Old Moriones, Ocampo
+                {t.about.heritage.title}
               </h2>
               <p className="text-base leading-relaxed text-ink-secondary">
-                Established on August 30, 1996 under the Archdiocese of Caceres, San Pedro Bautista
-                Parish gathers families across Barangay Old Moriones and surrounding communities in
-                Ocampo, Camarines Sur. Situated near the slopes of Mount Isarog within the Vicariate
-                of St. Clare of Assisi, the church welcomes both local households and returning
-                parishioners from across the Philippines and abroad.
+                {t.about.heritage.paragraph1}
               </p>
               <p className="text-base leading-relaxed text-muted-stone">
-                From Sunday Eucharistic celebrations, baptisms, and marriages to Saturday Caritas
-                food tables and homebound communion visits, parish life centers on steady pastoral
-                care—supported both at the parish office desk and online without requiring any
-                parishioner account.
+                {t.about.heritage.paragraph2}
               </p>
 
               <div className="grid gap-4 pt-2 sm:grid-cols-2">
                 <div className="rounded-2xl border border-chiseled bg-paper p-5">
                   <div className="flex items-center gap-2 text-xs font-semibold text-brass-deep">
                     <Users className="h-4 w-4" aria-hidden="true" />
-                    <span>Active Parish Ministries</span>
+                    <span>{t.about.heritage.activeMinistriesTitle}</span>
                   </div>
                   <div className="mt-2 font-serif text-3xl text-ink tabular-nums">
                     {activeMinistryCount > 0 ? activeMinistryCount : "6"}
                   </div>
                   <p className="mt-1 text-xs text-muted-stone">
-                    Liturgical, Caritas, youth, and catechetical ministries serving each week.
+                    {t.about.heritage.activeMinistriesNote}
                   </p>
                 </div>
 
                 <div className="rounded-2xl border border-chiseled bg-paper p-5">
                   <div className="flex items-center gap-2 text-xs font-semibold text-brass-deep">
                     <CalendarDays className="h-4 w-4" aria-hidden="true" />
-                    <span>Weekly Liturgies</span>
+                    <span>{t.about.heritage.weeklyLiturgiesTitle}</span>
                   </div>
                   <div className="mt-2 font-serif text-3xl text-ink tabular-nums">
                     {activeMassCount > 0 ? activeMassCount : "3+"}
                   </div>
                   <p className="mt-1 text-xs text-muted-stone">
-                    Sunday &amp; weekday Masses in Tagalog, English, and bilingual schedules (PHT).
+                    {t.about.heritage.weeklyLiturgiesNote}
                   </p>
                 </div>
               </div>
@@ -143,40 +141,48 @@ export default async function AboutPage() {
               <div className="flex items-center gap-4 border-b border-chiseled pb-5">
                 <Image
                   src="/images/archdiocese-of-caceres-logo.png"
-                  alt="Coat of arms of the Archdiocese of Caceres"
+                  alt={t.about.facts.archdioceseLogoAlt}
                   width={44}
                   height={62}
                   className="h-14 w-auto shrink-0"
                 />
                 <div>
                   <div className="font-serif text-lg font-medium text-ink">
-                    Archdiocese of Caceres
+                    {t.about.facts.archdiocese}
                   </div>
                   <div className="text-xs text-muted-stone">
-                    Vicariate of St. Clare of Assisi
+                    {t.about.facts.vicariate}
                   </div>
                 </div>
               </div>
 
               <dl className="space-y-4 text-sm">
                 <div>
-                  <dt className="text-xs font-semibold text-muted-stone">Patron Saint</dt>
+                  <dt className="text-xs font-semibold text-muted-stone">
+                    {t.about.facts.patronLabel}
+                  </dt>
                   <dd className="mt-0.5 font-serif text-base text-ink">
-                    San Pedro Bautista (St. Peter Baptist)
+                    {t.about.facts.patronValue}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-xs font-semibold text-muted-stone">Feast Day</dt>
-                  <dd className="mt-0.5 text-ink">February 6</dd>
+                  <dt className="text-xs font-semibold text-muted-stone">
+                    {t.about.facts.feastDayLabel}
+                  </dt>
+                  <dd className="mt-0.5 text-ink">{t.about.facts.feastDayValue}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs font-semibold text-muted-stone">Date Established</dt>
-                  <dd className="mt-0.5 text-ink">August 30, 1996</dd>
+                  <dt className="text-xs font-semibold text-muted-stone">
+                    {t.about.facts.establishedLabel}
+                  </dt>
+                  <dd className="mt-0.5 text-ink">{t.about.facts.establishedValue}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs font-semibold text-muted-stone">Location</dt>
+                  <dt className="text-xs font-semibold text-muted-stone">
+                    {t.about.facts.locationLabel}
+                  </dt>
                   <dd className="mt-0.5 text-ink">
-                    Barangay Old Moriones, Ocampo, Camarines Sur, 4419, Philippines
+                    {t.about.facts.locationValue}
                   </dd>
                 </div>
               </dl>
@@ -186,7 +192,7 @@ export default async function AboutPage() {
                   href="/priests"
                   className="inline-flex items-center gap-1.5 rounded-md bg-umber px-4 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
                 >
-                  <span>Meet Assigned Priests</span>
+                  <span>{t.about.facts.meetPriestsCta}</span>
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </Link>
                 <Link
@@ -194,7 +200,7 @@ export default async function AboutPage() {
                   className="inline-flex items-center gap-1.5 rounded-md border border-chiseled bg-paper px-4 py-2.5 text-xs font-semibold text-ink transition-colors hover:border-brass"
                 >
                   <MapPin className="h-3.5 w-3.5 text-umber" aria-hidden="true" />
-                  <span>Directions &amp; Map</span>
+                  <span>{t.about.facts.directionsCta}</span>
                 </Link>
               </div>
             </aside>
@@ -207,7 +213,7 @@ export default async function AboutPage() {
             <div className="relative min-h-[260px] lg:col-span-5">
               <Image
                 src="/images/liturgy-altar.jpg"
-                alt="Sanctuary altar and candles prepared for liturgy"
+                alt={t.about.patron.imageAlt}
                 fill
                 sizes="(max-width: 1024px) 100vw, 42vw"
                 className="object-cover"
@@ -215,20 +221,16 @@ export default async function AboutPage() {
             </div>
             <div className="space-y-4 p-7 sm:p-10 lg:col-span-7">
               <p className="font-serif text-sm italic text-brass-deep">
-                Feast Day · February 6
+                {t.about.patron.eyebrow}
               </p>
               <h2 className="font-serif text-3xl font-normal text-ink">
-                Our Patron: San Pedro Bautista
+                {t.about.patron.title}
               </h2>
               <p className="text-sm leading-relaxed text-ink-secondary sm:text-base">
-                Fray Pedro Bautista y Blázquez, OFM (1542–1597) was a Spanish Franciscan missionary
-                who served deeply across Luzon and the Bicol region—preaching, caring for the sick,
-                and helping build Christian communities—before giving his life as one of the
-                Twenty-Six Martyrs of Nagasaki in 1597.
+                {t.about.patron.paragraph1}
               </p>
               <p className="text-sm leading-relaxed text-muted-stone sm:text-base">
-                His Franciscan simplicity, devotion to the Eucharist, and care for ordinary families
-                remain the spiritual anchor of our parish in Old Moriones.
+                {t.about.patron.paragraph2}
               </p>
             </div>
           </section>
@@ -239,31 +241,32 @@ export default async function AboutPage() {
           <section className="space-y-6">
             <div className="flex flex-wrap items-end justify-between gap-4 border-b border-chiseled pb-5">
               <div>
-                <p className="font-serif text-sm italic text-brass-deep">Pastoral Leadership</p>
+                <p className="font-serif text-sm italic text-brass-deep">
+                  {t.about.shepherds.eyebrow}
+                </p>
                 <h2 className="mt-1 font-serif text-3xl font-normal text-ink">
-                  Shepherds of the Parish
+                  {t.about.shepherds.title}
                 </h2>
                 <p className="mt-1.5 text-sm text-muted-stone">
-                  Priests currently serving San Pedro Bautista Parish, alongside our archival roll of
-                  former pastors.
+                  {t.about.shepherds.subtitle}
                 </p>
               </div>
               <Link
                 href="/priests"
                 className="inline-flex items-center gap-2 rounded-md border border-chiseled bg-paper px-4 py-2.5 text-xs font-semibold text-umber transition-colors hover:border-brass"
               >
-                <span>View Current &amp; Past Assigned Priests</span>
+                <span>{t.about.shepherds.viewAllCta}</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
             </div>
 
             {currentPriests.length === 0 ? (
               <div className="rounded-2xl border border-chiseled bg-travertine p-6 text-sm text-muted-stone">
-                Clergy profiles are being updated by the parish office. Visit the{" "}
+                {t.about.shepherds.emptyPrefix}
                 <Link href="/priests" className="font-semibold text-umber underline">
-                  Assigned Priests directory
-                </Link>{" "}
-                for full pastoral records.
+                  {t.about.shepherds.emptyLink}
+                </Link>
+                {t.about.shepherds.emptySuffix}
               </div>
             ) : (
               <div className="grid gap-5 md:grid-cols-2">
@@ -295,9 +298,17 @@ export default async function AboutPage() {
 
                       <div className="min-w-0 flex-1 space-y-2">
                         <div className="flex flex-wrap items-center gap-2">
-                          <ClergyRoleBadge clergyRole={priest.clergyRole} />
+                          <ClergyRoleBadge
+                            clergyRole={priest.clergyRole}
+                            label={clergyRoleLabels[priest.clergyRole]}
+                          />
                           <span className="text-xs text-muted-stone">
-                            {formatPriestTerm(priest.termStart, priest.termEnd, "CURRENT")}
+                            {formatPriestTerm(
+                              priest.termStart,
+                              priest.termEnd,
+                              "CURRENT",
+                              t.priests.presentLabel
+                            )}
                           </span>
                         </div>
                         <h3 className="font-serif text-2xl font-normal text-ink">{displayName}</h3>
@@ -322,10 +333,10 @@ export default async function AboutPage() {
             >
               <Church className="h-5 w-5 text-umber" aria-hidden="true" />
               <h3 className="mt-3 font-serif text-xl text-ink group-hover:text-umber">
-                Mass Schedules
+                {t.about.quickNav.massesTitle}
               </h3>
               <p className="mt-1 text-xs leading-relaxed text-muted-stone">
-                View weekly Sunday &amp; weekday liturgy times and submit Mass intentions.
+                {t.about.quickNav.massesBody}
               </p>
             </Link>
 
@@ -335,10 +346,10 @@ export default async function AboutPage() {
             >
               <Users className="h-5 w-5 text-umber" aria-hidden="true" />
               <h3 className="mt-3 font-serif text-xl text-ink group-hover:text-umber">
-                Parish Ministries
+                {t.about.quickNav.ministriesTitle}
               </h3>
               <p className="mt-1 text-xs leading-relaxed text-muted-stone">
-                Explore choirs, lectors, Caritas volunteers, youth groups, and catechists.
+                {t.about.quickNav.ministriesBody}
               </p>
             </Link>
 
@@ -348,10 +359,10 @@ export default async function AboutPage() {
             >
               <Compass className="h-5 w-5 text-umber" aria-hidden="true" />
               <h3 className="mt-3 font-serif text-xl text-ink group-hover:text-umber">
-                Visit Old Moriones
+                {t.about.quickNav.visitTitle}
               </h3>
               <p className="mt-1 text-xs leading-relaxed text-muted-stone">
-                See the interactive parish map, directions, and office desk services.
+                {t.about.quickNav.visitBody}
               </p>
             </Link>
           </section>

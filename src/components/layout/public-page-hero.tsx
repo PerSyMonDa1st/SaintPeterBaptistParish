@@ -48,6 +48,7 @@ export function PublicPageHero({
             </p>
           )}
           <TextEffect
+            key={title}
             as="h1"
             per="line"
             preset="fade-in-blur"

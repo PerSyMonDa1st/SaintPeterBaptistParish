@@ -15,6 +15,8 @@ import {
 import { Card } from "@/components/ui/card";
 import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
+import { useLocale } from "@/i18n/context";
+import { formatDayOfWeek, formatMassLanguage, interpolate } from "@/i18n/format";
 import { getCached, setCached } from "@/lib/client-cache";
 import { DIRECT_GIVING_CHANNELS } from "@/lib/giving-channels";
 import { cn } from "@/lib/utils";
@@ -28,25 +30,27 @@ interface ScheduleRow {
   language: string;
 }
 
-const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-
-const INTENTION_CATEGORIES = [
-  { value: "THANKSGIVING", label: "Thanksgiving" },
-  { value: "SOUL", label: "Eternal Repose (Soul)" },
-  { value: "PETITION", label: "Special Petition" },
-  { value: "HEALING", label: "Healing" },
-  { value: "BIRTHDAY", label: "Birthday" },
-  { value: "ANNIVERSARY", label: "Anniversary" },
-] as const;
-
 const MASS_SCHEDULES_CACHE_KEY = "public:mass-schedules";
 
 export default function PublicMassesPage() {
+  const { locale, t } = useLocale();
   const toast = useToast();
   const initialSchedules = getCached<ScheduleRow[]>(MASS_SCHEDULES_CACHE_KEY);
   const initialSelected = initialSchedules
     ? (initialSchedules.find((s) => s.startTimePht.slice(0, 5) === "09:00") ?? initialSchedules[0])
     : undefined;
+
+  const intentionCategories = useMemo(
+    () => [
+      { value: "THANKSGIVING", label: t.masses.intentionCard.categories.THANKSGIVING },
+      { value: "SOUL", label: t.masses.intentionCard.categories.SOUL },
+      { value: "PETITION", label: t.masses.intentionCard.categories.PETITION },
+      { value: "HEALING", label: t.masses.intentionCard.categories.HEALING },
+      { value: "BIRTHDAY", label: t.masses.intentionCard.categories.BIRTHDAY },
+      { value: "ANNIVERSARY", label: t.masses.intentionCard.categories.ANNIVERSARY },
+    ],
+    [t]
+  );
 
   const [schedules, setSchedules] = useState<ScheduleRow[]>(() => initialSchedules ?? []);
   const [loadingSchedules, setLoadingSchedules] = useState(initialSchedules === undefined);
@@ -127,16 +131,18 @@ export default function PublicMassesPage() {
         error?: string;
       };
       if (!res.ok) {
-        const errMsg = data.error ?? "Failed to submit Mass intention";
+        const errMsg = data.error ?? t.masses.intentionCard.errors.submitFailed;
         setError(errMsg);
         toast.error(errMsg);
         return;
       }
       setResult({ trackingCode: data.trackingCode!, hadStipend: stipendCentavos > 0 });
       setOfferedFor("");
-      toast.success(`Mass intention submitted. Tracking code: ${data.trackingCode}`);
+      toast.success(
+        interpolate(t.masses.intentionCard.toasts.submitted, { code: data.trackingCode ?? "" })
+      );
     } catch {
-      const errMsg = "Network error while submitting Mass intention.";
+      const errMsg = t.masses.intentionCard.errors.networkError;
       setError(errMsg);
       toast.error(errMsg);
     } finally {
@@ -147,20 +153,20 @@ export default function PublicMassesPage() {
   return (
     <div>
       <PublicPageHero
-        eyebrow="Mass Times & Intentions"
-        title="Mass Schedules & Intentions"
-        description="Check weekly Mass times in Philippine Time (PHT) and offer thanksgiving, soul, healing, or special Mass intentions online."
+        eyebrow={t.masses.hero.eyebrow}
+        title={t.masses.hero.title}
+        description={t.masses.hero.description}
         image="/images/liturgy-altar.jpg"
-        imageAlt="Altar candles prepared for Mass at San Pedro Bautista Parish"
+        imageAlt={t.masses.hero.imageAlt}
       />
 
       <div className="mx-auto max-w-7xl px-5 py-14 sm:px-8 sm:py-20">
         <div className="grid gap-10 lg:grid-cols-12 lg:items-start">
           <InView className="lg:sticky lg:top-24 lg:col-span-5">
             <Card
-              eyebrow="Select a Mass"
-              title="Mass Schedules (PHT)"
-              subtitle="Click any Mass time below to prefill your intention schedule."
+              eyebrow={t.masses.scheduleCard.eyebrow}
+              title={t.masses.scheduleCard.title}
+              subtitle={t.masses.scheduleCard.subtitle}
             >
               <div className="mb-5 inline-flex flex-wrap gap-1 rounded-full border border-chiseled bg-travertine p-1">
                 <AnimatedBackground
@@ -175,9 +181,9 @@ export default function PublicMassesPage() {
                 >
                   {(
                     [
-                      ["all", "All"],
-                      ["sunday", "Sunday"],
-                      ["weekday", "Weekdays"],
+                      ["all", t.masses.scheduleCard.tabs.all],
+                      ["sunday", t.masses.scheduleCard.tabs.sunday],
+                      ["weekday", t.masses.scheduleCard.tabs.weekday],
                     ] as const
                   ).map(([id, label]) => (
                     <button
@@ -197,15 +203,15 @@ export default function PublicMassesPage() {
 
               {refreshingSchedules && !loadingSchedules && (
                 <div className="mb-3 flex justify-end">
-                  <InlineRefreshBadge label="Refreshing schedules..." />
+                  <InlineRefreshBadge label={t.masses.scheduleCard.refreshing} />
                 </div>
               )}
 
               {loadingSchedules ? (
-                <SectionLoader label="Loading Mass schedules..." rows={4} />
+                <SectionLoader label={t.masses.scheduleCard.loading} rows={4} />
               ) : visibleSchedules.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-chiseled bg-limestone p-8 text-center text-sm text-muted-stone">
-                  Mass schedules will appear here once published by the Parish Office.
+                  {t.masses.scheduleCard.empty}
                 </div>
               ) : (
                 <ul className="divide-y divide-parchment text-sm">
@@ -228,10 +234,12 @@ export default function PublicMassesPage() {
                         >
                           <div>
                             <div className="font-serif text-base font-medium text-ink">
-                              {s.dayOfWeek !== null ? DAYS[s.dayOfWeek] : s.specialDate}
+                              {s.dayOfWeek !== null
+                                ? formatDayOfWeek(s.dayOfWeek, locale)
+                                : s.specialDate}
                             </div>
                             <div className="mt-0.5 text-xs text-muted-stone">
-                              {s.title} ({s.language})
+                              {s.title} ({formatMassLanguage(s.language, locale)})
                             </div>
                           </div>
                           <span
@@ -256,15 +264,15 @@ export default function PublicMassesPage() {
 
           <InView className="lg:col-span-7">
             <Card
-              eyebrow="Intention Registry"
-              title="Offer a Mass Intention"
-              subtitle="Requests enter as Pending Approval until confirmed by parish staff."
+              eyebrow={t.masses.intentionCard.eyebrow}
+              title={t.masses.intentionCard.title}
+              subtitle={t.masses.intentionCard.subtitle}
             >
               <form onSubmit={submitIntention} className="space-y-6 text-sm">
                 <div className="grid gap-5 sm:grid-cols-2">
                   <div>
                     <label htmlFor="mass-date" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                      Mass Date
+                      {t.masses.intentionCard.massDateLabel}
                     </label>
                     <input
                       id="mass-date"
@@ -277,7 +285,7 @@ export default function PublicMassesPage() {
                   </div>
                   <div>
                     <label htmlFor="mass-time" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                      Mass Time (PHT)
+                      {t.masses.intentionCard.massTimeLabel}
                     </label>
                     <input
                       id="mass-time"
@@ -295,7 +303,7 @@ export default function PublicMassesPage() {
 
                 <div>
                   <label className="mb-2.5 block text-xs font-semibold text-ink-secondary">
-                    Intention Category
+                    {t.masses.intentionCard.categoryLabel}
                   </label>
                   <div className="flex flex-wrap gap-2">
                     <AnimatedBackground
@@ -306,7 +314,7 @@ export default function PublicMassesPage() {
                       className="rounded-full bg-umber"
                       transition={{ type: "spring", bounce: 0.1, duration: 0.16 }}
                     >
-                      {INTENTION_CATEGORIES.map((cat) => (
+                      {intentionCategories.map((cat) => (
                         <button
                           key={cat.value}
                           type="button"
@@ -327,13 +335,13 @@ export default function PublicMassesPage() {
 
                 <div>
                   <label htmlFor="mass-offered-for" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                    Offered For
+                    {t.masses.intentionCard.offeredForLabel}
                   </label>
                   <textarea
                     id="mass-offered-for"
                     required
                     rows={3}
-                    placeholder="Names and intention details"
+                    placeholder={t.masses.intentionCard.offeredForPlaceholder}
                     value={offeredFor}
                     onChange={(e) => setOfferedFor(e.target.value)}
                     className="w-full rounded-xl border px-4 py-3"
@@ -343,13 +351,13 @@ export default function PublicMassesPage() {
                 <div className="grid gap-5 sm:grid-cols-2">
                   <div>
                     <label htmlFor="mass-requested-by" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                      Requested By
+                      {t.masses.intentionCard.requestedByLabel}
                     </label>
                     <input
                       id="mass-requested-by"
                       type="text"
                       required
-                      placeholder="Your full name"
+                      placeholder={t.masses.intentionCard.requestedByPlaceholder}
                       value={requestedByName}
                       onChange={(e) => setRequestedByName(e.target.value)}
                       className="w-full rounded-xl border px-4 py-3"
@@ -357,12 +365,12 @@ export default function PublicMassesPage() {
                   </div>
                   <div>
                     <label htmlFor="mass-email" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                      Email (optional)
+                      {t.masses.intentionCard.emailLabel}
                     </label>
                     <input
                       id="mass-email"
                       type="email"
-                      placeholder="For confirmation updates"
+                      placeholder={t.masses.intentionCard.emailPlaceholder}
                       value={requestedByEmail}
                       onChange={(e) => setRequestedByEmail(e.target.value)}
                       className="w-full rounded-xl border px-4 py-3"
@@ -374,10 +382,10 @@ export default function PublicMassesPage() {
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <label htmlFor="mass-stipend" className="block text-xs font-semibold text-ink-secondary">
-                        Optional Mass Stipend (PHP)
+                        {t.masses.intentionCard.stipendLabel}
                       </label>
                       <p className="mt-0.5 text-xs text-muted-stone">
-                        Leave at 0 to offer an intention without a stipend.
+                        {t.masses.intentionCard.stipendHint}
                       </p>
                     </div>
                     <input
@@ -393,19 +401,31 @@ export default function PublicMassesPage() {
                   </div>
 
                   <Disclosure open={Number(stipendPesos) > 0}>
-                    <DisclosureTrigger className="sr-only">Stipend Transfer Instructions</DisclosureTrigger>
+                    <DisclosureTrigger className="sr-only">
+                      {t.masses.intentionCard.stipendDisclosureSr}
+                    </DisclosureTrigger>
                     <DisclosureContent>
                       <div className="mt-4 space-y-2 border-t border-parchment pt-4 text-xs leading-relaxed text-muted-stone">
                         <p>
-                          Send optional stipends via{" "}
+                          {t.masses.intentionCard.stipendBeforeGcash}
                           <span className="font-semibold text-ink">
-                            GCash ({DIRECT_GIVING_CHANNELS.gcash.formattedNumber})
-                          </span>{" "}
-                          or our <span className="font-semibold text-ink">MariBank InstaPay / QR Ph</span> code on the{" "}
+                            {interpolate(t.masses.intentionCard.stipendGcash, {
+                              number: DIRECT_GIVING_CHANNELS.gcash.formattedNumber,
+                            })}
+                          </span>
+                          {t.masses.intentionCard.stipendBetween}
+                          <span className="font-semibold text-ink">
+                            {t.masses.intentionCard.stipendQr}
+                          </span>
+                          {t.masses.intentionCard.stipendBetween2}
                           <Link href="/give" className="font-semibold text-umber underline decoration-brass underline-offset-4">
-                            Online Donations
-                          </Link>{" "}
-                          page (choose <span className="font-medium text-ink">Mass Stipends &amp; Offerings</span>), or settle at the parish office.
+                            {t.masses.intentionCard.stipendLink}
+                          </Link>
+                          {t.masses.intentionCard.stipendAfterLink}
+                          <span className="font-medium text-ink">
+                            {t.masses.intentionCard.stipendFundName}
+                          </span>
+                          {t.masses.intentionCard.stipendEnd}
                         </p>
                       </div>
                     </DisclosureContent>
@@ -421,14 +441,15 @@ export default function PublicMassesPage() {
                 {result && (
                   <div className="space-y-3 rounded-2xl border border-olive/25 bg-olive-wash p-5 text-xs text-olive">
                     <p className="font-semibold">
-                      Submitted. Tracking Code: <span className="font-mono">{result.trackingCode}</span>
+                      {t.masses.intentionCard.submittedPrefix}{" "}
+                      <span className="font-mono">{result.trackingCode}</span>
                     </p>
                     {result.hadStipend && (
                       <Link
                         href="/give"
                         className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-umber px-4 py-2 font-semibold text-walnut-ink"
                       >
-                        <span>Send Stipend via GCash / QR Ph</span>
+                        <span>{t.masses.intentionCard.sendStipendCta}</span>
                         <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                       </Link>
                     )}
@@ -438,7 +459,7 @@ export default function PublicMassesPage() {
                 <div className="flex flex-wrap items-center justify-between gap-4 border-t border-parchment pt-5">
                   <span className="inline-flex items-center gap-2 text-xs text-muted-stone">
                     <CalendarDays className="h-4 w-4 text-brass" aria-hidden="true" />
-                    Celebrant liturgy sheets sync daily
+                    {t.masses.intentionCard.syncNote}
                   </span>
                   <Magnetic intensity={0.14} range={84}>
                     <button
@@ -447,7 +468,11 @@ export default function PublicMassesPage() {
                       className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-umber px-7 py-3.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
                     >
                       {submitting && <Spinner className="h-4 w-4" />}
-                      <span>{submitting ? "Sending Intention..." : "Submit Mass Intention"}</span>
+                      <span>
+                        {submitting
+                          ? t.masses.intentionCard.submitting
+                          : t.masses.intentionCard.submit}
+                      </span>
                       {!submitting && <ArrowUpRight className="h-4 w-4" aria-hidden="true" />}
                     </button>
                   </Magnetic>

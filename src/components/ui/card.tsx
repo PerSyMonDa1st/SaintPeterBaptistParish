@@ -87,7 +87,7 @@ function formatStatusLabel(status: string): string {
     .join(" ");
 }
 
-export function StatusBadge({ status }: { status: string }) {
+export function StatusBadge({ status, label }: { status: string; label?: string }) {
   const normalized = status.toUpperCase();
   let tone = "border-chiseled bg-travertine text-ink-secondary";
 
@@ -110,7 +110,7 @@ export function StatusBadge({ status }: { status: string }) {
       {normalized === "LIVE" && (
         <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-crimson" aria-hidden="true" />
       )}
-      {formatStatusLabel(status)}
+      {label ?? formatStatusLabel(status)}
     </span>
   );
 }

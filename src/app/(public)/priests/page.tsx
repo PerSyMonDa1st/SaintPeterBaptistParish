@@ -6,6 +6,8 @@ import { PublicPageHero } from "@/components/layout/public-page-hero";
 import { InView } from "@/components/motion-primitives";
 import { getDb } from "@/db";
 import { parishPriests, type ClergyRole, type PriestAssignmentStatus } from "@/db/schema/priests";
+import { interpolate } from "@/i18n/format";
+import { getServerI18n } from "@/i18n/server";
 import {
   formatPriestTerm,
   formatStaffDisplayName,
@@ -13,13 +15,15 @@ import {
   sortPriestsByPrecedence,
 } from "@/lib/staff-identity";
 
-export const revalidate = 60;
+export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
-  title: "Assigned Priests — San Pedro Bautista Parish",
-  description:
-    "Directory of priests currently assigned and historically assigned to San Pedro Bautista Parish in Old Moriones, Ocampo, Camarines Sur.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getServerI18n();
+  return {
+    title: t.priests.metadata.title,
+    description: t.priests.metadata.description,
+  };
+}
 
 interface PublicPriestRecord {
   id: string;
@@ -37,6 +41,8 @@ interface PublicPriestRecord {
 }
 
 export default async function PriestsPage() {
+  const { t } = await getServerI18n();
+  const clergyRoleLabels = t.common.clergyRoles as Record<string, string>;
   let currentPriests: PublicPriestRecord[] = [];
   let pastPriests: PublicPriestRecord[] = [];
 
@@ -55,11 +61,11 @@ export default async function PriestsPage() {
   return (
     <div>
       <PublicPageHero
-        eyebrow="Clergy & Pastoral Succession"
-        title="Assigned Priests of the Parish"
-        description="Honoring the priests currently serving San Pedro Bautista Parish and those who have shepherded Old Moriones, Ocampo since our establishment in 1996."
+        eyebrow={t.priests.hero.eyebrow}
+        title={t.priests.hero.title}
+        description={t.priests.hero.description}
         image="/images/chapel-evening.jpg"
-        imageAlt="Evening candlelight inside the chapel of San Pedro Bautista Parish"
+        imageAlt={t.priests.hero.imageAlt}
       />
 
       <div className="mx-auto max-w-7xl space-y-16 px-5 py-14 sm:px-8 sm:py-20">
@@ -69,25 +75,24 @@ export default async function PriestsPage() {
             <div className="flex flex-wrap items-end justify-between gap-4 border-b border-chiseled pb-5">
               <div>
                 <p className="font-serif text-sm italic text-brass-deep">
-                  Present Pastoral Care
+                  {t.priests.current.eyebrow}
                 </p>
                 <h2 className="mt-1 font-serif text-3xl font-normal text-ink">
-                  Currently Assigned Clergy
+                  {t.priests.current.title}
                 </h2>
                 <p className="mt-1.5 text-sm text-muted-stone">
-                  Priests actively serving the sacramental, liturgical, and pastoral life of the parish.
+                  {t.priests.current.subtitle}
                 </p>
               </div>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-olive/25 bg-olive-wash px-3.5 py-1 text-xs font-semibold text-olive">
                 <Church className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Archdiocese of Caceres</span>
+                <span>{t.priests.current.archdioceseBadge}</span>
               </span>
             </div>
 
             {currentPriests.length === 0 ? (
               <div className="rounded-3xl border border-chiseled bg-travertine p-8 text-sm text-muted-stone">
-                No currently assigned priest records have been published yet. Parish staff can add
-                current clergy from the Clergy &amp; Priests desk in the Staff Portal.
+                {t.priests.current.empty}
               </div>
             ) : (
               <div className="grid gap-6 md:grid-cols-2">
@@ -100,7 +105,8 @@ export default async function PriestsPage() {
                   const termLabel = formatPriestTerm(
                     priest.termStart,
                     priest.termEnd,
-                    priest.assignmentStatus
+                    priest.assignmentStatus,
+                    t.priests.presentLabel
                   );
 
                   return (
@@ -127,9 +133,12 @@ export default async function PriestsPage() {
 
                           <div className="min-w-0 flex-1 space-y-2">
                             <div className="flex flex-wrap items-center gap-2">
-                              <ClergyRoleBadge clergyRole={priest.clergyRole} />
+                              <ClergyRoleBadge
+                                clergyRole={priest.clergyRole}
+                                label={clergyRoleLabels[priest.clergyRole]}
+                              />
                               <span className="inline-flex items-center rounded-full border border-olive/25 bg-olive-wash px-2.5 py-0.5 text-xs font-medium text-olive">
-                                Currently Serving
+                                {t.priests.current.currentlyServingBadge}
                               </span>
                             </div>
                             <h3 className="font-serif text-2xl font-normal text-ink sm:text-3xl">
@@ -141,7 +150,11 @@ export default async function PriestsPage() {
                                 <span>{termLabel}</span>
                               </span>
                               {priest.ordinationYear && (
-                                <span>Ordained {priest.ordinationYear}</span>
+                                <span>
+                                  {interpolate(t.priests.current.ordainedLabel, {
+                                    year: priest.ordinationYear,
+                                  })}
+                                </span>
                               )}
                             </div>
                           </div>
@@ -171,32 +184,28 @@ export default async function PriestsPage() {
             <div className="flex flex-wrap items-end justify-between gap-4 border-b border-chiseled pb-5">
               <div>
                 <p className="font-serif text-sm italic text-brass-deep">
-                  Archival Succession Roll
+                  {t.priests.past.eyebrow}
                 </p>
                 <h2 className="mt-1 font-serif text-3xl font-normal text-ink">
-                  Past Assigned Priests
+                  {t.priests.past.title}
                 </h2>
                 <p className="mt-1.5 text-sm text-muted-stone">
-                  With gratitude for the pastors, parochial vicars, and administrators who previously
-                  served San Pedro Bautista Parish since August 30, 1996.
+                  {t.priests.past.subtitle}
                 </p>
               </div>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-chiseled bg-travertine px-3.5 py-1 text-xs font-medium text-muted-stone">
                 <History className="h-3.5 w-3.5 text-umber" aria-hidden="true" />
-                <span>Est. 1996</span>
+                <span>{t.priests.past.establishedBadge}</span>
               </span>
             </div>
 
             {pastPriests.length === 0 ? (
               <div className="rounded-3xl border border-chiseled bg-travertine p-7 sm:p-9">
                 <h3 className="font-serif text-xl font-normal text-ink">
-                  Historical Clergy Roll Being Compiled
+                  {t.priests.past.emptyTitle}
                 </h3>
                 <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-stone">
-                  Our parish secretariat is digitizing archival assignment dates from the parish
-                  chronicles dating back to our canonical establishment on August 30, 1996. Authorized
-                  staff can record past parish priests and parochial vicars via the Clergy &amp;
-                  Priests registry in the Staff Portal.
+                  {t.priests.past.emptyBody}
                 </p>
               </div>
             ) : (
@@ -210,7 +219,8 @@ export default async function PriestsPage() {
                   const termLabel = formatPriestTerm(
                     priest.termStart,
                     priest.termEnd,
-                    priest.assignmentStatus
+                    priest.assignmentStatus,
+                    t.priests.presentLabel
                   );
 
                   return (
@@ -219,13 +229,17 @@ export default async function PriestsPage() {
                       className="grid gap-4 rounded-2xl border border-chiseled bg-paper p-6 shadow-xs sm:grid-cols-12 sm:items-center"
                     >
                       <div className="sm:col-span-3">
-                        <div className="text-xs font-semibold text-brass-deep">Term of Service</div>
+                        <div className="text-xs font-semibold text-brass-deep">
+                          {t.priests.past.termOfServiceLabel}
+                        </div>
                         <div className="mt-1 font-serif text-lg text-ink tabular-nums">
                           {termLabel}
                         </div>
                         {priest.ordinationYear && (
                           <div className="mt-0.5 text-xs text-muted-stone">
-                            Ordained {priest.ordinationYear}
+                            {interpolate(t.priests.current.ordainedLabel, {
+                              year: priest.ordinationYear,
+                            })}
                           </div>
                         )}
                       </div>
@@ -251,7 +265,10 @@ export default async function PriestsPage() {
                             <h3 className="font-serif text-2xl font-normal text-ink">
                               {displayName}
                             </h3>
-                            <ClergyRoleBadge clergyRole={priest.clergyRole} />
+                            <ClergyRoleBadge
+                              clergyRole={priest.clergyRole}
+                              label={clergyRoleLabels[priest.clergyRole]}
+                            />
                           </div>
                           {priest.motto && (
                             <p className="font-serif text-xs italic text-umber">“{priest.motto}”</p>
@@ -274,11 +291,10 @@ export default async function PriestsPage() {
           <section className="flex flex-wrap items-center justify-between gap-6 rounded-3xl border border-chiseled bg-travertine p-7 sm:p-9">
             <div className="max-w-xl space-y-1.5">
               <h2 className="font-serif text-2xl font-normal text-ink">
-                Plan a Sacrament or Visit the Parish Office
+                {t.priests.bottomCta.title}
               </h2>
               <p className="text-sm text-muted-stone">
-                Request a baptism, wedding, Mass intention, or view our parish story and location in
-                Old Moriones, Ocampo.
+                {t.priests.bottomCta.body}
               </p>
             </div>
             <div className="flex flex-wrap gap-3">
@@ -286,13 +302,13 @@ export default async function PriestsPage() {
                 href="/about"
                 className="inline-flex items-center gap-1.5 rounded-md border border-chiseled bg-paper px-4 py-2.5 text-xs font-semibold text-ink transition-colors hover:border-brass"
               >
-                <span>About the Parish</span>
+                <span>{t.priests.bottomCta.aboutLink}</span>
               </Link>
               <Link
                 href="/contact"
                 className="inline-flex items-center gap-1.5 rounded-md bg-umber px-5 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
               >
-                <span>Location &amp; Contact</span>
+                <span>{t.priests.bottomCta.contactLink}</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
             </div>

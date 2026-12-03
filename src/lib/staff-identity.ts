@@ -207,7 +207,8 @@ export function getStaffInitials(fullName: string): string {
 export function formatPriestTerm(
   termStart: string,
   termEnd: string | null,
-  status: PriestAssignmentStatus
+  status: PriestAssignmentStatus,
+  presentLabel = "Present"
 ): string {
   const start = termStart.trim();
   const end = termEnd?.trim();
@@ -218,7 +219,7 @@ export function formatPriestTerm(
     if (/current|present/i.test(start)) {
       return start;
     }
-    return `${start} – Present`;
+    return `${start} – ${presentLabel}`;
   }
   return start;
 }

@@ -5,28 +5,31 @@ import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import { LanguageSwitcher } from "@/components/layout/language-switcher";
 import { ParishEmblem } from "@/components/layout/parish-emblem";
 import { AnimatedBackground } from "@/components/motion-primitives";
 import { useNavigationPending } from "@/components/ui/navigation-progress";
 import { Spinner } from "@/components/ui/spinner";
+import { useTranslations } from "@/i18n/context";
 import { cn } from "@/lib/utils";
-
-const NAV_LINKS = [
-  { href: "/about", label: "About" },
-  { href: "/priests", label: "Priests" },
-  { href: "/masses", label: "Masses" },
-  { href: "/sacraments", label: "Sacraments" },
-  { href: "/ministries", label: "Ministries" },
-  { href: "/bulletins", label: "Bulletins" },
-  { href: "/contact", label: "Contact" },
-];
 
 export function PublicHeader({ parishName }: { parishName: string }) {
   const pathname = usePathname();
   const { pendingPath } = useNavigationPending();
+  const t = useTranslations();
   const isHome = pathname === "/";
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
+
+  const navLinks = [
+    { href: "/about", label: t.common.nav.about },
+    { href: "/priests", label: t.common.nav.priests },
+    { href: "/masses", label: t.common.nav.masses },
+    { href: "/sacraments", label: t.common.nav.sacraments },
+    { href: "/ministries", label: t.common.nav.ministries },
+    { href: "/bulletins", label: t.common.nav.bulletins },
+    { href: "/contact", label: t.common.nav.contact },
+  ];
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 36);
@@ -48,9 +51,9 @@ export function PublicHeader({ parishName }: { parishName: string }) {
 
   const isActive = (href: string) => matchesHref(pathname, href);
 
-  const activeNavHref = NAV_LINKS.find((l) => isActive(l.href))?.href ?? "";
+  const activeNavHref = navLinks.find((l) => isActive(l.href))?.href ?? "";
   const pendingNavHref = pendingPath
-    ? (NAV_LINKS.find((l) => matchesHref(pendingPath, l.href))?.href ?? null)
+    ? (navLinks.find((l) => matchesHref(pendingPath, l.href))?.href ?? null)
     : null;
   const effectiveNavHref = pendingNavHref ?? activeNavHref;
 
@@ -74,7 +77,7 @@ export function PublicHeader({ parishName }: { parishName: string }) {
         />
       )}
 
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-3 sm:px-8">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-5 py-3 sm:px-8">
         <Link
           href="/"
           className={cn(
@@ -92,13 +95,13 @@ export function PublicHeader({ parishName }: { parishName: string }) {
               overHero ? "text-walnut-ink" : "text-ink"
             )}
           >
-            {parishName || "San Pedro Bautista Parish"}
+            {parishName || t.common.siteName}
           </span>
         </Link>
 
         <nav
-          aria-label="Primary navigation"
-          className="hidden items-center gap-1 lg:flex"
+          aria-label={t.common.nav.primaryAriaLabel}
+          className="hidden items-center gap-0.5 lg:flex"
         >
           <AnimatedBackground
             value={effectiveNavHref}
@@ -108,7 +111,7 @@ export function PublicHeader({ parishName }: { parishName: string }) {
             )}
             transition={{ type: "spring", bounce: 0.1, duration: 0.16 }}
           >
-            {NAV_LINKS.map((link) => {
+            {navLinks.map((link) => {
               const currentActive = isActive(link.href);
               const active = link.href === effectiveNavHref;
               const pending = pendingNavHref === link.href && !currentActive;
@@ -120,7 +123,7 @@ export function PublicHeader({ parishName }: { parishName: string }) {
                   prefetch={true}
                   aria-current={currentActive ? "page" : undefined}
                   className={cn(
-                    "whitespace-nowrap rounded-md px-3.5 py-2 text-[13px] font-medium tracking-[0.01em] transition-colors duration-200",
+                    "whitespace-nowrap rounded-md px-2.5 py-2 text-[13px] font-medium tracking-[0.01em] transition-colors duration-200 xl:px-3",
                     overHero
                       ? active
                         ? "text-walnut-ink"
@@ -138,7 +141,9 @@ export function PublicHeader({ parishName }: { parishName: string }) {
           </AnimatedBackground>
         </nav>
 
-        <div className="flex shrink-0 items-center gap-3">
+        <div className="flex shrink-0 items-center gap-2.5">
+          <LanguageSwitcher variant="desktop" overHero={overHero} />
+
           <Link
             href="/admin"
             className={cn(
@@ -149,14 +154,14 @@ export function PublicHeader({ parishName }: { parishName: string }) {
             )}
           >
             {isPendingLink("/admin") && <Spinner className="h-3 w-3 shrink-0" />}
-            <span>Staff Portal</span>
+            <span>{t.common.nav.staffPortal}</span>
           </Link>
 
           <Link
             href="/give"
             prefetch={true}
             className={cn(
-              "hidden items-center gap-1.5 whitespace-nowrap rounded-md border px-4 py-1.5 text-xs font-medium tracking-[0.01em] transition-colors duration-200 lg:inline-flex",
+              "hidden items-center gap-1.5 whitespace-nowrap rounded-md border px-3.5 py-1.5 text-xs font-medium tracking-[0.01em] transition-colors duration-200 lg:inline-flex",
               overHero
                 ? "border-walnut-ink/45 bg-ink/50 text-walnut-ink hover:border-walnut-ink/80 hover:bg-walnut-ink/15"
                 : isActive("/give") || isPendingLink("/give")
@@ -165,7 +170,7 @@ export function PublicHeader({ parishName }: { parishName: string }) {
             )}
           >
             {isPendingLink("/give") && <Spinner className="h-3 w-3 shrink-0" />}
-            <span>Donate</span>
+            <span>{t.common.nav.donate}</span>
           </Link>
 
           <button
@@ -180,7 +185,7 @@ export function PublicHeader({ parishName }: { parishName: string }) {
                 : "border-chiseled bg-paper text-ink hover:bg-travertine"
             )}
           >
-            <span>{open ? "Close" : "Menu"}</span>
+            <span>{open ? t.common.nav.close : t.common.nav.menu}</span>
             {open ? (
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             ) : (
@@ -200,8 +205,8 @@ export function PublicHeader({ parishName }: { parishName: string }) {
             transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
             className="border-t border-chiseled bg-paper px-5 pb-6 pt-4 text-ink shadow-xl lg:hidden"
           >
-            <nav aria-label="Mobile navigation" className="mx-auto flex max-w-6xl flex-col">
-              {[{ href: "/", label: "Home" }, ...NAV_LINKS].map((link) => {
+            <nav aria-label={t.common.nav.mobileAriaLabel} className="mx-auto flex max-w-6xl flex-col">
+              {[{ href: "/", label: t.common.nav.home }, ...navLinks].map((link) => {
                 const active = link.href === "/" ? pathname === "/" : isActive(link.href);
                 const pending =
                   link.href === "/"
@@ -227,6 +232,11 @@ export function PublicHeader({ parishName }: { parishName: string }) {
                 );
               })}
 
+              <LanguageSwitcher
+                variant="mobile"
+                onSelectLocale={() => setOpen(false)}
+              />
+
               <div className="mt-5 grid grid-cols-2 gap-2.5">
                 <Link
                   href="/live"
@@ -234,7 +244,7 @@ export function PublicHeader({ parishName }: { parishName: string }) {
                   className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-umber px-4 py-3 text-xs font-semibold text-walnut-ink"
                 >
                   {isPendingLink("/live") && <Spinner className="h-3.5 w-3.5" />}
-                  <span>Watch Live Mass</span>
+                  <span>{t.common.nav.watchLiveMass}</span>
                 </Link>
                 <Link
                   href="/give"
@@ -242,7 +252,7 @@ export function PublicHeader({ parishName }: { parishName: string }) {
                   className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-chiseled bg-limestone px-4 py-3 text-xs font-semibold text-umber"
                 >
                   {isPendingLink("/give") && <Spinner className="h-3.5 w-3.5 text-umber" />}
-                  <span>Donate Online</span>
+                  <span>{t.common.nav.donateOnline}</span>
                 </Link>
               </div>
               <Link
@@ -251,7 +261,7 @@ export function PublicHeader({ parishName }: { parishName: string }) {
                 className="mt-3 inline-flex items-center justify-center gap-1.5 text-center text-xs font-medium text-muted-stone transition-colors hover:text-umber"
               >
                 {isPendingLink("/admin") && <Spinner className="h-3 w-3 text-umber" />}
-                <span>Staff Portal</span>
+                <span>{t.common.nav.staffPortal}</span>
               </Link>
             </nav>
           </motion.div>
