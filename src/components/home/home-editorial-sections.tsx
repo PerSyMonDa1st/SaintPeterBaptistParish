@@ -213,28 +213,9 @@ export function HeroSanctuary({
       {/* Row 1: reserved header height */}
       <div aria-hidden="true" className="relative z-10 h-[68px] shrink-0 sm:h-[72px]" />
 
-      {/* Row 2: vertically centered, left-aligned hero content + top-right diocesan crest on desktop */}
-      <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 flex-col justify-center px-5 py-10 sm:px-8">
-        <motion.div
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-          className="mb-5 inline-flex w-fit items-center gap-3 lg:absolute lg:right-8 lg:top-8 lg:mb-0 lg:flex-row-reverse lg:rounded-2xl lg:border lg:border-walnut-ink/15 lg:bg-ink/55 lg:px-4 lg:py-2.5 lg:backdrop-blur-md"
-        >
-          <Image
-            src="/images/archdiocese-of-caceres-logo.png"
-            alt="Archdiocese of Caceres coat of arms"
-            width={40}
-            height={56}
-            priority
-            className="h-11 w-auto shrink-0 drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)] lg:h-12"
-          />
-          <span className="border-l border-walnut-ink/25 pl-3 font-serif text-sm tracking-[0.02em] text-walnut-arch sm:text-base lg:border-l-0 lg:border-r lg:pl-0 lg:pr-3 lg:text-right lg:text-walnut-ink/95">
-            Archdiocese of Caceres
-          </span>
-        </motion.div>
-
-        <div className="w-full max-w-xl lg:-mt-6">
+      {/* Row 2: vertically centered, left-aligned hero content */}
+      <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 items-center px-5 py-10 sm:px-8">
+        <div className="-mt-6 w-full max-w-xl">
           {liveNow && (
             <motion.div
               initial={{ opacity: 0, y: 12 }}
@@ -256,13 +237,22 @@ export function HeroSanctuary({
             </motion.div>
           )}
 
+          <motion.p
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className="font-serif text-base italic tracking-[0.01em] text-walnut-arch sm:text-lg"
+          >
+            Archdiocese of Caceres
+          </motion.p>
+
           <TextEffect
             as="h1"
             per="word"
             preset="fade-in-blur"
             delay={0.02}
             speedReveal={1.4}
-            className="font-serif text-[clamp(2.35rem,4.05vw,3.65rem)] font-normal leading-[1.04] tracking-[-0.025em] text-walnut-ink"
+            className="mt-3 font-serif text-[clamp(2.35rem,4.05vw,3.65rem)] font-normal leading-[1.04] tracking-[-0.025em] text-walnut-ink"
           >
             Welcome to San Pedro Bautista Parish
           </TextEffect>

@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 import { ParishEmblem } from "@/components/layout/parish-emblem";
 import { PublicHeader } from "@/components/layout/public-header";
@@ -27,9 +28,22 @@ export default function PublicLayout({ children }: { children: React.ReactNode }
               <p className="max-w-sm text-sm leading-relaxed text-walnut-body/85">
                 Official parish website of San Pedro Bautista Parish in Old Moriones, Ocampo, Camarines Sur.
               </p>
-              <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-walnut-muted">
-                <span>Old Moriones, Ocampo, Camarines Sur</span>
-                <span>Philippine Time (PHT)</span>
+              <div className="flex items-center gap-3.5 pt-1">
+                <Image
+                  src="/images/archdiocese-of-caceres-logo.png"
+                  alt="Archdiocese of Caceres coat of arms"
+                  width={36}
+                  height={50}
+                  className="h-12 w-auto shrink-0"
+                />
+                <div className="border-l border-walnut-edge pl-3.5">
+                  <div className="font-serif text-base font-normal text-walnut-ink">
+                    Archdiocese of Caceres
+                  </div>
+                  <div className="mt-0.5 text-xs text-walnut-muted">
+                    Old Moriones, Ocampo, Camarines Sur · Philippine Time (PHT)
+                  </div>
+                </div>
               </div>
             </div>
 
