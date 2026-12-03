@@ -148,13 +148,10 @@ export function ParallaxLayer({
 }
 
 export function MarqueeRibbon({ items }: { items: readonly string[] }) {
-  const [paused, setPaused] = useState(false);
-
   return (
     <section
       aria-label="Parish ministries and services"
       className="sanctuary-marquee relative overflow-hidden border-y border-chiseled bg-travertine py-4"
-      data-paused={paused ? "true" : undefined}
     >
       <div className="mx-auto flex max-w-7xl items-center gap-3 px-5 sm:px-8">
         <div className="min-w-0 flex-1 overflow-hidden">
@@ -172,15 +169,6 @@ export function MarqueeRibbon({ items }: { items: readonly string[] }) {
             ))}
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setPaused((p) => !p)}
-          aria-pressed={paused}
-          aria-label={paused ? "Resume services marquee" : "Pause services marquee"}
-          className="shrink-0 whitespace-nowrap rounded-full border border-chiseled bg-paper px-3 py-1 text-xs font-medium text-muted-stone transition-colors hover:border-brass hover:text-ink"
-        >
-          {paused ? "Play" : "Pause"}
-        </button>
       </div>
     </section>
   );

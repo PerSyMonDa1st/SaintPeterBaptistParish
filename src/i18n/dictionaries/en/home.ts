@@ -29,10 +29,6 @@ export const enHome = {
       "YouTube & Facebook Live Mass",
       "Walk-In & Online Parish Office",
     ],
-    pauseAriaLabel: "Pause services marquee",
-    resumeAriaLabel: "Resume services marquee",
-    pauseLabel: "Pause",
-    playLabel: "Play",
   },
   massSpread: {
     eyebrow: "Mass Times",

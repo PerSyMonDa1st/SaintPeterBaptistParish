@@ -8,7 +8,6 @@ import {
   CalendarClock,
   CheckCircle2,
   HeartHandshake,
-  Pause,
   Play,
   Plus,
   Radio,
@@ -281,7 +280,6 @@ export function HeroSanctuary({
 
 export function ParishMarqueeBand() {
   const { locale, t } = useLocale();
-  const [paused, setPaused] = useState(false);
 
   return (
     <section
@@ -290,7 +288,7 @@ export function ParishMarqueeBand() {
     >
       <div className="mx-auto flex max-w-7xl items-center gap-4 px-5 sm:px-8">
         <div className="relative min-w-0 flex-1 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_5%,black_95%,transparent)]">
-          <InfiniteSlider key={locale} gap={40} speed={34} speedOnHover={12} paused={paused}>
+          <InfiniteSlider key={locale} gap={40} speed={34} speedOnHover={12}>
             {t.home.marquee.items.map((item) => (
               <span
                 key={item}
@@ -304,26 +302,6 @@ export function ParishMarqueeBand() {
             ))}
           </InfiniteSlider>
         </div>
-
-        <button
-          type="button"
-          onClick={() => setPaused((p) => !p)}
-          aria-pressed={paused}
-          aria-label={paused ? t.home.marquee.resumeAriaLabel : t.home.marquee.pauseAriaLabel}
-          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-chiseled bg-limestone px-3 py-1.5 text-xs font-medium text-muted-stone transition-colors hover:border-brass hover:text-ink"
-        >
-          {paused ? (
-            <>
-              <Play className="h-3 w-3 fill-current" aria-hidden="true" />
-              <span>{t.home.marquee.playLabel}</span>
-            </>
-          ) : (
-            <>
-              <Pause className="h-3 w-3" aria-hidden="true" />
-              <span>{t.home.marquee.pauseLabel}</span>
-            </>
-          )}
-        </button>
       </div>
     </section>
   );

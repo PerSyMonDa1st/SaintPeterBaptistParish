@@ -32,10 +32,6 @@ export const bclHome: DeepString<typeof enHome> = {
       "Live na Misa sa YouTube asin Facebook",
       "Walk-In asin Online na Opisina kan Parokya",
     ],
-    pauseAriaLabel: "Ipundo an marquee kan mga serbisyo",
-    resumeAriaLabel: "Ipadagos an marquee kan mga serbisyo",
-    pauseLabel: "Ipundo",
-    playLabel: "Ipadagos",
   },
   massSpread: {
     eyebrow: "Mga Oras nin Misa",

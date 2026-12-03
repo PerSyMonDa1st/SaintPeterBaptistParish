@@ -32,10 +32,6 @@ export const tlHome: DeepString<typeof enHome> = {
       "Live na Misa sa YouTube at Facebook",
       "Walk-In at Online na Opisina ng Parokya",
     ],
-    pauseAriaLabel: "Ihinto ang marquee ng mga serbisyo",
-    resumeAriaLabel: "Ipagpatuloy ang marquee ng mga serbisyo",
-    pauseLabel: "Ihinto",
-    playLabel: "I-play",
   },
   massSpread: {
     eyebrow: "Mga Oras ng Misa",
