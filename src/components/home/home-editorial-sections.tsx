@@ -237,6 +237,25 @@ export function HeroSanctuary({
             </motion.div>
           )}
 
+          <motion.div
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className="mb-4 inline-flex items-center gap-3.5"
+          >
+            <Image
+              src="/images/archdiocese-of-caceres-logo.png"
+              alt="Archdiocese of Caceres coat of arms"
+              width={40}
+              height={56}
+              priority
+              className="h-12 w-auto shrink-0 drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)] sm:h-14"
+            />
+            <span className="border-l border-walnut-ink/25 pl-3.5 font-serif text-base tracking-[0.02em] text-walnut-arch sm:text-lg">
+              Archdiocese of Caceres
+            </span>
+          </motion.div>
+
           <TextEffect
             as="h1"
             per="word"
