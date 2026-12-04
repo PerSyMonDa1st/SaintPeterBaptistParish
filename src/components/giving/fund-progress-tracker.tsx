@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDownRight, Check } from "lucide-react";
+import { ArrowUpRight, Check } from "lucide-react";
 import { AnimatedNumber } from "@/components/motion-primitives";
 import { Card } from "@/components/ui/card";
 import { InlineRefreshBadge, SectionLoader } from "@/components/ui/spinner";
@@ -107,10 +107,12 @@ export function FundProgressTracker({
             {data.funds.map((rawFund) => {
               const localized = localizeFund(rawFund, locale);
               const isSelected = selectedFundId === rawFund.id;
-              const barPercent =
-                rawFund.confirmedCentavos > 0
-                  ? Math.min(100, Math.max(4, rawFund.sharePercent))
-                  : 0;
+              const hasGoal = rawFund.goalCentavos !== null && rawFund.goalCentavos > 0;
+              const progressPct = rawFund.goalProgressPercent ?? 0;
+              const goalReached = hasGoal && progressPct >= 100;
+              const barPercent = hasGoal
+                ? Math.min(100, Math.max(rawFund.confirmedCentavos > 0 ? 3 : 0, progressPct))
+                : 0;
 
               const confirmedLabel =
                 rawFund.confirmedCount === 1
@@ -155,35 +157,69 @@ export function FundProgressTracker({
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-baseline justify-between gap-2 pt-1">
-                      <span className="tabular-nums font-serif text-xl font-medium text-ink">
-                        {formatPhpDisplay(rawFund.confirmedCentavos)}
-                      </span>
-                      <span className="tabular-nums text-xs font-medium text-muted-stone">
-                        {rawFund.confirmedCentavos > 0
-                          ? interpolate(tracker.shareOfTotal, {
-                              percent: rawFund.sharePercent,
-                            })
-                          : tracker.noGiftsYet}
-                      </span>
-                    </div>
+                    {hasGoal && rawFund.goalCentavos !== null ? (
+                      <>
+                        <div className="flex flex-wrap items-baseline justify-between gap-2 pt-1">
+                          <div className="flex flex-wrap items-baseline gap-1.5">
+                            <span className="tabular-nums font-serif text-xl font-medium text-ink">
+                              {formatPhpDisplay(rawFund.confirmedCentavos)}
+                            </span>
+                            <span className="tabular-nums text-xs text-muted-stone">
+                              {interpolate(tracker.ofGoal, {
+                                goal: formatPhpDisplay(rawFund.goalCentavos),
+                              })}
+                            </span>
+                          </div>
+                          <span
+                            className={cn(
+                              "tabular-nums rounded-full border px-2.5 py-0.5 text-[11px] font-semibold",
+                              goalReached
+                                ? "border-olive/25 bg-olive-wash text-olive"
+                                : "border-chiseled bg-paper text-muted-stone"
+                            )}
+                          >
+                            {goalReached
+                              ? interpolate(tracker.goalReached, { percent: progressPct })
+                              : interpolate(tracker.percentFunded, { percent: progressPct })}
+                          </span>
+                        </div>
 
-                    <div
-                      className="h-2.5 w-full overflow-hidden rounded-full bg-parchment"
-                      role="progressbar"
-                      aria-valuenow={Math.round(rawFund.sharePercent)}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-label={localized.name}
-                    >
-                      <div
-                        className={cn(
-                          "h-full rounded-full transition-all duration-500 ease-out",
-                          isSelected ? "bg-umber" : "bg-brass"
-                        )}
-                        style={{ width: `${barPercent}%` }}
-                      />
-                    </div>
+                        <div
+                          className="h-2.5 w-full overflow-hidden rounded-full bg-parchment"
+                          role="progressbar"
+                          aria-valuenow={Math.min(100, Math.round(progressPct))}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-label={localized.name}
+                        >
+                          <div
+                            className={cn(
+                              "h-full rounded-full transition-all duration-500 ease-out",
+                              goalReached
+                                ? "bg-olive"
+                                : isSelected
+                                  ? "bg-umber"
+                                  : "bg-brass"
+                            )}
+                            style={{ width: `${barPercent}%` }}
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      <div className="flex flex-wrap items-end justify-between gap-2 pt-1">
+                        <div>
+                          <div className="text-[11px] font-medium text-muted-stone">
+                            {tracker.totalGatheredShort}
+                          </div>
+                          <div className="tabular-nums font-serif text-2xl font-medium text-ink">
+                            {formatPhpDisplay(rawFund.confirmedCentavos)}
+                          </div>
+                        </div>
+                        <span className="rounded-full border border-chiseled bg-paper px-2.5 py-1 text-[11px] font-medium text-muted-stone">
+                          {tracker.ongoingFundBadge}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-parchment pt-3">
@@ -222,7 +258,7 @@ export function FundProgressTracker({
                         ) : (
                           <>
                             <span>{tracker.giveToFundCta}</span>
-                            <ArrowDownRight className="h-3.5 w-3.5" aria-hidden="true" />
+                            <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                           </>
                         )}
                       </button>

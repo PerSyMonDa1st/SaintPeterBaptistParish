@@ -7,6 +7,7 @@ export interface PublicFundRow {
   code: string;
   name: string;
   description: string | null;
+  goalCentavos: number | null;
 }
 
 export interface DonationStatRow {
@@ -29,7 +30,7 @@ export interface PublicFundProgress extends PublicFundRow {
   pendingCount: number;
   activePledgeCount: number;
   activePledgeCentavos: number;
-  sharePercent: number;
+  goalProgressPercent: number | null;
 }
 
 export interface PublicFundsSummary {
@@ -90,10 +91,12 @@ export function buildPublicFundsProgress(
   let totalPendingCount = 0;
   let totalActivePledgeCount = 0;
 
-  const baseFunds = fundRows.map((fund) => {
+  const enrichedFunds: PublicFundProgress[] = fundRows.map((fund) => {
     const confirmed = confirmedByFund.get(fund.id) ?? { centavos: 0, count: 0 };
     const pending = pendingByFund.get(fund.id) ?? { centavos: 0, count: 0 };
     const activePledges = pledgesByFund.get(fund.id) ?? { count: 0, centavos: 0 };
+    const goalCentavos =
+      fund.goalCentavos !== null && fund.goalCentavos > 0 ? fund.goalCentavos : null;
 
     totalConfirmedCentavos += confirmed.centavos;
     totalConfirmedCount += confirmed.count;
@@ -101,27 +104,26 @@ export function buildPublicFundsProgress(
     totalPendingCount += pending.count;
     totalActivePledgeCount += activePledges.count;
 
+    const goalProgressPercent =
+      goalCentavos !== null
+        ? Math.round((confirmed.centavos / goalCentavos) * 1000) / 10
+        : null;
+
     return {
       id: fund.id,
       code: fund.code,
       name: fund.name,
       description: fund.description,
+      goalCentavos,
       confirmedCentavos: confirmed.centavos,
       confirmedCount: confirmed.count,
       pendingCentavos: pending.centavos,
       pendingCount: pending.count,
       activePledgeCount: activePledges.count,
       activePledgeCentavos: activePledges.centavos,
+      goalProgressPercent,
     };
   });
-
-  const enrichedFunds: PublicFundProgress[] = baseFunds.map((fund) => ({
-    ...fund,
-    sharePercent:
-      totalConfirmedCentavos > 0
-        ? Math.round((fund.confirmedCentavos / totalConfirmedCentavos) * 1000) / 10
-        : 0,
-  }));
 
   return {
     funds: enrichedFunds,
@@ -144,6 +146,7 @@ export async function getPublicFundsWithProgress(db: AppDb): Promise<PublicFunds
         code: funds.code,
         name: funds.name,
         description: funds.description,
+        goalCentavos: funds.goalCentavos,
       })
       .from(funds)
       .where(and(eq(funds.isActive, true), eq(funds.isPublicGivingEnabled, true)))

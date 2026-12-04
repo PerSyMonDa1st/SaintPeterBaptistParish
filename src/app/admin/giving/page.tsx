@@ -25,6 +25,7 @@ interface Fund {
   code: string;
   name: string;
   description: string | null;
+  goalCentavos: number | null;
   isPublicGivingEnabled: boolean;
   isActive: boolean;
 }
@@ -128,6 +129,7 @@ export default function AdminGivingPage() {
   const [newFundCode, setNewFundCode] = useState("");
   const [newFundName, setNewFundName] = useState("");
   const [newFundDesc, setNewFundDesc] = useState("");
+  const [newFundGoalPhp, setNewFundGoalPhp] = useState("");
   const [fundSubmitting, setFundSubmitting] = useState(false);
   const [fundError, setFundError] = useState<string | null>(null);
   const [fundSuccess, setFundSuccess] = useState<string | null>(null);
@@ -136,6 +138,7 @@ export default function AdminGivingPage() {
   const [editingFund, setEditingFund] = useState<Fund | null>(null);
   const [editFundName, setEditFundName] = useState("");
   const [editFundDesc, setEditFundDesc] = useState("");
+  const [editFundGoalPhp, setEditFundGoalPhp] = useState("");
   const [editFundPublic, setEditFundPublic] = useState(true);
   const [editFundActive, setEditFundActive] = useState(true);
   const [editFundSubmitting, setEditFundSubmitting] = useState(false);
@@ -358,6 +361,17 @@ export default function AdminGivingPage() {
     if (fundSubmitting) return;
     setFundError(null);
     setFundSuccess(null);
+
+    let goalCentavos: number | null = null;
+    if (newFundGoalPhp.trim()) {
+      const parsed = Math.round(Number(newFundGoalPhp.trim()) * 100);
+      if (!Number.isFinite(parsed) || parsed < 100) {
+        setFundError("Target goal must be at least PHP 1.00, or leave blank for an ongoing fund.");
+        return;
+      }
+      goalCentavos = parsed;
+    }
+
     setFundSubmitting(true);
 
     try {
@@ -368,6 +382,7 @@ export default function AdminGivingPage() {
           code: newFundCode,
           name: newFundName,
           description: newFundDesc.trim() || null,
+          goalCentavos,
         }),
       });
 
@@ -387,6 +402,7 @@ export default function AdminGivingPage() {
       setNewFundCode("");
       setNewFundName("");
       setNewFundDesc("");
+      setNewFundGoalPhp("");
       setFundSuccess("Parish fund created.");
       toast.success("Parish fund created.");
       await loadData();
@@ -403,6 +419,7 @@ export default function AdminGivingPage() {
     setEditingFund(fund);
     setEditFundName(fund.name);
     setEditFundDesc(fund.description ?? "");
+    setEditFundGoalPhp(fund.goalCentavos ? String(fund.goalCentavos / 100) : "");
     setEditFundPublic(fund.isPublicGivingEnabled);
     setEditFundActive(fund.isActive);
     setEditFundError(null);
@@ -412,6 +429,17 @@ export default function AdminGivingPage() {
     e.preventDefault();
     if (!editingFund || editFundSubmitting) return;
     setEditFundError(null);
+
+    let goalCentavos: number | null = null;
+    if (editFundGoalPhp.trim()) {
+      const parsed = Math.round(Number(editFundGoalPhp.trim()) * 100);
+      if (!Number.isFinite(parsed) || parsed < 100) {
+        setEditFundError("Target goal must be at least PHP 1.00, or leave blank for an ongoing fund.");
+        return;
+      }
+      goalCentavos = parsed;
+    }
+
     setEditFundSubmitting(true);
 
     try {
@@ -421,6 +449,7 @@ export default function AdminGivingPage() {
         body: JSON.stringify({
           name: editFundName,
           description: editFundDesc.trim() || null,
+          goalCentavos,
           isPublicGivingEnabled: editFundPublic,
           isActive: editFundActive,
         }),
@@ -1014,6 +1043,21 @@ export default function AdminGivingPage() {
                     className="w-full rounded-xl border px-3 py-2"
                   />
                 </div>
+                <div className="w-44">
+                  <label htmlFor="fund-goal" className="mb-1 block text-xs font-semibold text-ink-secondary">
+                    Target Goal (PHP)
+                  </label>
+                  <input
+                    id="fund-goal"
+                    type="number"
+                    min="1"
+                    step="0.01"
+                    placeholder="Goal PHP (optional)"
+                    value={newFundGoalPhp}
+                    onChange={(e) => setNewFundGoalPhp(e.target.value)}
+                    className="tabular-nums w-full rounded-xl border px-3 py-2"
+                  />
+                </div>
                 <button
                   type="submit"
                   disabled={fundSubmitting}
@@ -1060,6 +1104,14 @@ export default function AdminGivingPage() {
                       {f.description && (
                         <div className="mt-0.5 text-xs text-muted-stone">{f.description}</div>
                       )}
+                      <div className="tabular-nums mt-0.5 text-[11px] font-medium text-brass-deep">
+                        {f.goalCentavos
+                          ? `Goal: PHP ${(f.goalCentavos / 100).toLocaleString("en-PH", {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}`
+                          : "Ongoing fund (no fixed goal)"}
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -1499,6 +1551,24 @@ export default function AdminGivingPage() {
                   onChange={(e) => setEditFundDesc(e.target.value)}
                   className="w-full rounded-xl border px-3.5 py-2"
                 />
+              </div>
+              <div>
+                <label htmlFor="edit-fund-goal" className="mb-1 block text-xs font-semibold text-ink-secondary">
+                  Target Goal (PHP, optional)
+                </label>
+                <input
+                  id="edit-fund-goal"
+                  type="number"
+                  min="1"
+                  step="0.01"
+                  placeholder="Leave blank for ongoing fund"
+                  value={editFundGoalPhp}
+                  onChange={(e) => setEditFundGoalPhp(e.target.value)}
+                  className="tabular-nums w-full rounded-xl border px-3.5 py-2"
+                />
+                <p className="mt-1 text-[11px] text-muted-stone">
+                  Leave blank for ongoing funds with no fixed target goal.
+                </p>
               </div>
               <div className="flex items-center gap-2.5">
                 <input

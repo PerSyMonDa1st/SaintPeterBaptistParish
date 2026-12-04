@@ -14,6 +14,7 @@ const idParamSchema = z.string().uuid("Invalid fund ID");
 const patchFundByIdSchema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
   description: z.string().max(500).nullable().optional(),
+  goalCentavos: z.number().int().positive().nullable().optional(),
   isPublicGivingEnabled: z.boolean().optional(),
   isActive: z.boolean().optional(),
 });
@@ -61,6 +62,7 @@ export async function PATCH(
       const nextValues = {
         name: body.name ?? existing[0].name,
         description: body.description !== undefined ? body.description : existing[0].description,
+        goalCentavos: body.goalCentavos !== undefined ? body.goalCentavos : existing[0].goalCentavos,
         isPublicGivingEnabled: body.isPublicGivingEnabled ?? existing[0].isPublicGivingEnabled,
         isActive: body.isActive ?? existing[0].isActive,
         updatedAt: now,

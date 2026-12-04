@@ -22,6 +22,7 @@ export const funds = pgTable("funds", {
   code: varchar("code", { length: 32 }).notNull().unique(),
   name: varchar("name", { length: 120 }).notNull(),
   description: text("description"),
+  goalCentavos: bigint("goal_centavos", { mode: "number" }),
   isPublicGivingEnabled: boolean("is_public_giving_enabled").notNull().default(true),
   isActive: boolean("is_active").notNull().default(true),
   originNode: nodeOriginEnum("origin_node").notNull(),

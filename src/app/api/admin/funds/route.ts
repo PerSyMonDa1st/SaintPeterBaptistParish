@@ -14,6 +14,7 @@ const createFundSchema = z.object({
   code: z.string().trim().min(2).max(32).toUpperCase(),
   name: z.string().trim().min(2).max(120),
   description: z.string().max(500).nullable().optional(),
+  goalCentavos: z.number().int().positive().nullable().optional(),
   isPublicGivingEnabled: z.boolean().optional().default(true),
   isActive: z.boolean().optional().default(true),
 });
@@ -22,6 +23,7 @@ const patchFundSchema = z.object({
   id: z.string().uuid(),
   name: z.string().trim().min(2).max(120).optional(),
   description: z.string().max(500).nullable().optional(),
+  goalCentavos: z.number().int().positive().nullable().optional(),
   isPublicGivingEnabled: z.boolean().optional(),
   isActive: z.boolean().optional(),
 });
@@ -48,6 +50,7 @@ export async function POST(req: NextRequest) {
       code: body.code,
       name: body.name,
       description: body.description ?? null,
+      goalCentavos: body.goalCentavos ?? null,
       isPublicGivingEnabled: body.isPublicGivingEnabled,
       isActive: body.isActive,
       originNode,
@@ -95,6 +98,7 @@ export async function PATCH(req: NextRequest) {
       const nextValues = {
         name: body.name ?? existing[0].name,
         description: body.description !== undefined ? body.description : existing[0].description,
+        goalCentavos: body.goalCentavos !== undefined ? body.goalCentavos : existing[0].goalCentavos,
         isPublicGivingEnabled: body.isPublicGivingEnabled ?? existing[0].isPublicGivingEnabled,
         isActive: body.isActive ?? existing[0].isActive,
         updatedAt: now,

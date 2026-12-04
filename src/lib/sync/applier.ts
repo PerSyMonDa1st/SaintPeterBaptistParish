@@ -187,6 +187,7 @@ export async function applyRemoteSyncEvent(
 
     case "funds": {
       const id = String(p.id ?? event.entityId);
+      const goalCentavos = p.goalCentavos != null ? Number(p.goalCentavos) : null;
       await tx
         .insert(funds)
         .values({
@@ -194,6 +195,7 @@ export async function applyRemoteSyncEvent(
           code: String(p.code),
           name: String(p.name),
           description: (p.description as string | null) ?? null,
+          goalCentavos: Number.isFinite(goalCentavos) ? goalCentavos : null,
           isPublicGivingEnabled: Boolean(p.isPublicGivingEnabled ?? true),
           isActive: Boolean(p.isActive ?? true),
           originNode: event.originNode,
@@ -204,6 +206,7 @@ export async function applyRemoteSyncEvent(
           set: {
             name: String(p.name),
             description: (p.description as string | null) ?? null,
+            goalCentavos: Number.isFinite(goalCentavos) ? goalCentavos : null,
             isPublicGivingEnabled: Boolean(p.isPublicGivingEnabled ?? true),
             isActive: Boolean(p.isActive ?? true),
             updatedAt: asDate(p.updatedAt),

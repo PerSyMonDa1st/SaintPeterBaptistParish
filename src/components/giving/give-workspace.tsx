@@ -57,22 +57,12 @@ export function GiveWorkspace({
   }
 
   return (
-    <div className="space-y-10">
-      <InView>
-        <FundProgressTracker
-          data={data}
-          loading={loading}
-          refreshing={refreshing}
-          selectedFundId={selectedFundId}
-          onSelectFund={handleSelectFromTracker}
-        />
-      </InView>
-
+    <div className="grid gap-10 lg:grid-cols-12 lg:items-start">
       <div
         id="give-form-section"
-        className="scroll-mt-28 grid gap-10 lg:grid-cols-12 lg:items-start"
+        className="scroll-mt-28 space-y-10 lg:col-span-8"
       >
-        <InView className="lg:col-span-8">
+        <InView>
           <GiveForms
             initialFunds={data?.funds}
             selectedFundId={selectedFundId}
@@ -81,8 +71,18 @@ export function GiveWorkspace({
           />
         </InView>
 
-        <InView className="space-y-6 lg:sticky lg:top-24 lg:col-span-4">{sidebar}</InView>
+        <InView>
+          <FundProgressTracker
+            data={data}
+            loading={loading}
+            refreshing={refreshing}
+            selectedFundId={selectedFundId}
+            onSelectFund={handleSelectFromTracker}
+          />
+        </InView>
       </div>
+
+      <InView className="space-y-6 lg:sticky lg:top-24 lg:col-span-4">{sidebar}</InView>
     </div>
   );
 }
