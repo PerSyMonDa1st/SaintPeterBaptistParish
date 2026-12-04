@@ -54,13 +54,19 @@ import { cn } from "@/lib/utils";
 
 const MAX_ATTACHMENT_MB = Number(process.env.NEXT_PUBLIC_MAX_ATTACHMENT_MB) || 10;
 const MAX_ATTACHMENT_BYTES = MAX_ATTACHMENT_MB * 1024 * 1024;
-const QUICK_AMOUNTS = [100, 500, 1000, 2500] as const;
 
-interface FundOption {
+export interface GiveFundOption {
   id: string;
   code: string;
   name: string;
   description: string | null;
+}
+
+export interface GiveFormsProps {
+  initialFunds?: GiveFundOption[];
+  selectedFundId?: string;
+  onFundSelect?: (fundId: string) => void;
+  onSubmitted?: () => void;
 }
 
 type GiveField =
@@ -76,11 +82,18 @@ type GiveField =
 
 const FUNDS_CACHE_KEY = "public:funds";
 
-export function GiveForms() {
+export function GiveForms({
+  initialFunds: propInitialFunds,
+  selectedFundId,
+  onFundSelect,
+  onSubmitted,
+}: GiveFormsProps) {
   const { locale, t } = useLocale();
   const toast = useToast();
   const formRef = useRef<HTMLFormElement | null>(null);
-  const initialFunds = getCached<FundOption[]>(FUNDS_CACHE_KEY);
+  const cachedFunds = getCached<GiveFundOption[]>(FUNDS_CACHE_KEY);
+  const seededFunds =
+    propInitialFunds && propInitialFunds.length > 0 ? propInitialFunds : cachedFunds;
   const todayPht = todayPhtDateString();
 
   const modeOptions = [
@@ -88,10 +101,12 @@ export function GiveForms() {
     { key: "PLEDGE", label: t.give.form.modes.PLEDGE },
   ] as const;
 
-  const [funds, setFunds] = useState<FundOption[]>(() => initialFunds ?? []);
-  const [loadingFunds, setLoadingFunds] = useState(initialFunds === undefined);
+  const [funds, setFunds] = useState<GiveFundOption[]>(() => seededFunds ?? []);
+  const [loadingFunds, setLoadingFunds] = useState(seededFunds === undefined);
   const [mode, setMode] = useState<"BANK" | "PLEDGE">("BANK");
-  const [fundId, setFundId] = useState(() => initialFunds?.[0]?.id ?? "");
+  const [fundId, setFundId] = useState(
+    () => selectedFundId || seededFunds?.[0]?.id || ""
+  );
   const [donorName, setDonorName] = useState("");
   const [donorEmail, setDonorEmail] = useState("");
   const [donorPhone, setDonorPhone] = useState("");
@@ -111,19 +126,33 @@ export function GiveForms() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    if (propInitialFunds && propInitialFunds.length > 0) {
+      setFunds(propInitialFunds);
+      setCached<GiveFundOption[]>(FUNDS_CACHE_KEY, propInitialFunds);
+      setLoadingFunds(false);
+      setFundId((prev) => prev || propInitialFunds[0].id);
+      return;
+    }
+
     fetch("/api/public/funds")
       .then((r) => r.json())
-      .then((d: { funds?: FundOption[] }) => {
+      .then((d: { funds?: GiveFundOption[] }) => {
         const list = d.funds ?? [];
         setFunds(list);
-        setCached<FundOption[]>(FUNDS_CACHE_KEY, list);
+        setCached<GiveFundOption[]>(FUNDS_CACHE_KEY, list);
         if (list[0]) setFundId((prev) => prev || list[0].id);
       })
       .catch(() => {})
       .finally(() => {
         setLoadingFunds(false);
       });
-  }, []);
+  }, [propInitialFunds]);
+
+  useEffect(() => {
+    if (selectedFundId) {
+      setFundId(selectedFundId);
+    }
+  }, [selectedFundId]);
 
   function setFieldError(field: GiveField, msg: string | null) {
     setFieldErrors((prev) => {
@@ -349,6 +378,7 @@ export function GiveForms() {
         toast.success(
           interpolate(t.give.form.toasts.donationSuccess, { code: data.trackingCode ?? "" })
         );
+        onSubmitted?.();
       } else {
         const res = await fetch("/api/public/pledges", {
           method: "POST",
@@ -402,6 +432,7 @@ export function GiveForms() {
         toast.success(
           interpolate(t.give.form.toasts.pledgeSuccess, { code: data.trackingCode ?? "" })
         );
+        onSubmitted?.();
       }
     } catch {
       const errMsg = t.give.form.errors.genericFailed;
@@ -474,7 +505,9 @@ export function GiveForms() {
               id="give-fund"
               value={fundId}
               onChange={(e) => {
-                setFundId(e.target.value);
+                const nextId = e.target.value;
+                setFundId(nextId);
+                onFundSelect?.(nextId);
                 clearFieldError("fundId");
               }}
               loading={loadingFunds && funds.length === 0}
@@ -521,33 +554,6 @@ export function GiveForms() {
               aria-describedby={getFieldDescribedBy("give-amount", fieldErrors.amountPesos)}
               className="tabular-nums font-medium"
             />
-            <div
-              className="mt-2 flex flex-wrap gap-1.5"
-              role="group"
-              aria-label={t.give.form.quickAmountsLabel}
-            >
-              {QUICK_AMOUNTS.map((amt) => {
-                const selected = amountPesos === String(amt);
-                return (
-                  <button
-                    key={amt}
-                    type="button"
-                    onClick={() => {
-                      setAmountPesos(String(amt));
-                      clearFieldError("amountPesos");
-                    }}
-                    className={cn(
-                      "tabular-nums rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
-                      selected
-                        ? "border-umber bg-umber text-walnut-ink"
-                        : "border-chiseled bg-limestone text-ink-secondary hover:border-brass hover:bg-travertine"
-                    )}
-                  >
-                    ₱{amt.toLocaleString("en-PH")}
-                  </button>
-                );
-              })}
-            </div>
           </FormField>
         </div>
 

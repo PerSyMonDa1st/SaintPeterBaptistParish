@@ -15,7 +15,12 @@ export const dynamic = "force-dynamic";
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const user = await getCurrentStaffUser();
+  const pathname = (await headers()).get("x-pathname") ?? "";
   const env = getEnv();
+
+  if (user && pathname === "/admin/login") {
+    redirect("/admin");
+  }
 
   const nodePillClass =
     env.NODE_ORIGIN === "local"
@@ -25,7 +30,6 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const nodeLabel = env.NODE_ORIGIN === "local" ? "Local Office Node" : "Cloud Node";
 
   if (!user) {
-    const pathname = (await headers()).get("x-pathname") ?? "";
     if (pathname && pathname !== "/admin/login") {
       redirect("/admin/login");
     }

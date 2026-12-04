@@ -147,6 +147,7 @@ export function PublicHeader(props?: { parishName?: string }) {
 
           <Link
             href="/admin"
+            prefetch={false}
             className={cn(
               "hidden items-center gap-1.5 whitespace-nowrap text-xs font-medium tracking-[0.01em] transition-colors lg:inline-flex",
               overHero
@@ -258,6 +259,7 @@ export function PublicHeader(props?: { parishName?: string }) {
               </div>
               <Link
                 href="/admin"
+                prefetch={false}
                 onClick={() => setOpen(false)}
                 className="mt-3 inline-flex items-center justify-center gap-1.5 text-center text-xs font-medium text-muted-stone transition-colors hover:text-umber"
               >

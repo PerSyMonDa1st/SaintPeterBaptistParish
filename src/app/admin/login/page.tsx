@@ -2,8 +2,8 @@
 
 import { ArrowRight, Lock } from "lucide-react";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useAdminSession } from "@/components/admin/admin-session-context";
 import { ParishEmblem } from "@/components/layout/parish-emblem";
 import { InView, Magnetic } from "@/components/motion-primitives";
 import {
@@ -14,6 +14,7 @@ import {
   getFieldDescribedBy,
 } from "@/components/ui/form";
 import { Spinner } from "@/components/ui/spinner";
+import { clearClientCache } from "@/lib/client-cache";
 import {
   type FieldErrors,
   focusFirstInvalidField,
@@ -24,13 +25,28 @@ import {
 type LoginField = "email" | "password";
 
 export default function AdminLoginPage() {
-  const router = useRouter();
+  const sessionUser = useAdminSession();
   const formRef = useRef<HTMLFormElement | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors<LoginField>>({});
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (sessionUser) {
+      window.location.replace("/admin");
+    }
+  }, [sessionUser]);
+
+  if (sessionUser) {
+    return (
+      <div className="mx-auto my-16 flex max-w-md flex-col items-center gap-3 rounded-3xl border border-chiseled bg-paper p-8 text-center shadow-sm">
+        <Spinner className="h-6 w-6 text-umber" />
+        <p className="font-serif text-lg text-ink">Redirecting to Staff Dashboard...</p>
+      </div>
+    );
+  }
 
   function clearFieldError(field: LoginField) {
     setFieldErrors((prev) => {
@@ -68,6 +84,7 @@ export default function AdminLoginPage() {
 
     setFieldErrors({});
     setLoading(true);
+    let redirecting = false;
     try {
       const res = await fetch("/api/admin/auth/login", {
         method: "POST",
@@ -102,12 +119,15 @@ export default function AdminLoginPage() {
         nextParam !== "/admin/login"
           ? nextParam
           : "/admin";
-      router.push(safeNext);
-      router.refresh();
+      clearClientCache();
+      redirecting = true;
+      window.location.replace(safeNext);
     } catch {
       setError("Network error while signing in");
     } finally {
-      setLoading(false);
+      if (!redirecting) {
+        setLoading(false);
+      }
     }
   }
 

@@ -1,21 +1,15 @@
-import { and, asc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { funds } from "@/db/schema/finance";
+import { getPublicFundsWithProgress } from "@/lib/finance/public-funds";
 import { jsonError, jsonOk } from "@/lib/http";
+
+export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const rows = await getDb()
-      .select({
-        id: funds.id,
-        code: funds.code,
-        name: funds.name,
-        description: funds.description,
-      })
-      .from(funds)
-      .where(and(eq(funds.isActive, true), eq(funds.isPublicGivingEnabled, true)))
-      .orderBy(asc(funds.name));
-    return jsonOk({ funds: rows });
+    const data = await getPublicFundsWithProgress(getDb());
+    const res = jsonOk(data);
+    res.headers.set("Cache-Control", "no-store");
+    return res;
   } catch (err) {
     return jsonError(err);
   }

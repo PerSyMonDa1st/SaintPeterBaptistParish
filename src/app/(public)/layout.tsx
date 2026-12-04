@@ -132,7 +132,7 @@ export default async function PublicLayout({ children }: { children: React.React
                       </Link>
                     </li>
                     <li>
-                      <Link href="/admin" className="transition-colors hover:text-walnut-ink">
+                      <Link href="/admin" prefetch={false} className="transition-colors hover:text-walnut-ink">
                         {t.common.footer.links.staffPortal}
                       </Link>
                     </li>
