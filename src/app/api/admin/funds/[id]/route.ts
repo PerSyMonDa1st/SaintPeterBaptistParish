@@ -6,7 +6,8 @@ import { funds } from "@/db/schema/finance";
 import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
-import { HttpError, jsonError, jsonOk } from "@/lib/http";
+import { MAX_CENTAVOS } from "@/lib/finance/centavos";
+import { extractPgCode, HttpError, jsonError, jsonOk } from "@/lib/http";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 
 const idParamSchema = z.string().uuid("Invalid fund ID");
@@ -14,7 +15,7 @@ const idParamSchema = z.string().uuid("Invalid fund ID");
 const patchFundByIdSchema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
   description: z.string().max(500).nullable().optional(),
-  goalCentavos: z.number().int().positive().nullable().optional(),
+  goalCentavos: z.number().int().positive().max(MAX_CENTAVOS).nullable().optional(),
   isPublicGivingEnabled: z.boolean().optional(),
   isActive: z.boolean().optional(),
 });
@@ -116,11 +117,7 @@ export async function DELETE(
       try {
         await tx.delete(funds).where(eq(funds.id, id));
       } catch (err) {
-        const pgCode =
-          typeof err === "object" && err !== null && "code" in err
-            ? String((err as { code?: unknown }).code)
-            : undefined;
-        if (pgCode === "23503") {
+        if (extractPgCode(err) === "23503") {
           throw new HttpError(
             409,
             "Cannot permanently delete a fund linked to existing donations, pledges, receipts, or ledger entries; deactivate the fund instead."
@@ -134,7 +131,7 @@ export async function DELETE(
         entityId: id,
         operation: "UPSERT",
         originNode,
-        payload: { ...existing[0], isActive: false, updatedAt: now.toISOString() },
+        payload: { id, _deleted: true, updatedAt: now.toISOString() },
       });
 
       await writeAuditLog(tx, {

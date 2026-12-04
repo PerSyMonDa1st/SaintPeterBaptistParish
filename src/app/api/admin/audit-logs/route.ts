@@ -5,18 +5,16 @@ import { auditLogs, staffUsers } from "@/db/schema/auth";
 import { hasCapability, requireStaffUser } from "@/lib/auth/rbac";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { phtDateBoundaryToUtc } from "@/lib/time";
+import { isValidCalendarDate } from "@/lib/time-slots";
 
 const FINANCE_ENTITY_TYPES = [
   "donations",
   "official_receipts",
-  "receipt_voids",
   "ledger_entries",
   "mass_offertory_counts",
   "funds",
   "pledges",
 ] as const;
-
-const DATE_YMD_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 function escapeLike(input: string): string {
   return input.replace(/[\\%_]/g, "\\$&");
@@ -53,11 +51,14 @@ export async function GET(req: NextRequest) {
     if (originNode && originNode !== "cloud" && originNode !== "local") {
       throw new HttpError(400, "Invalid originNode filter.");
     }
-    if (fromDate && !DATE_YMD_REGEX.test(fromDate)) {
-      throw new HttpError(400, "Invalid date filter. Use YYYY-MM-DD.");
+    if (fromDate && !isValidCalendarDate(fromDate)) {
+      throw new HttpError(400, "Invalid fromDate filter. Use YYYY-MM-DD.");
     }
-    if (toDate && !DATE_YMD_REGEX.test(toDate)) {
-      throw new HttpError(400, "Invalid date filter. Use YYYY-MM-DD.");
+    if (toDate && !isValidCalendarDate(toDate)) {
+      throw new HttpError(400, "Invalid toDate filter. Use YYYY-MM-DD.");
+    }
+    if (fromDate && toDate && fromDate > toDate) {
+      throw new HttpError(400, "fromDate must be on or before toDate.");
     }
 
     const limit = parseIntParam(sp.get("limit"), 50, 1, 200, "limit");
@@ -111,6 +112,7 @@ export async function GET(req: NextRequest) {
           actorId: auditLogs.actorId,
           actorRole: auditLogs.actorRole,
           actorName: staffUsers.fullName,
+          actorHonorific: staffUsers.honorific,
           actorEmail: staffUsers.email,
           originNode: auditLogs.originNode,
           action: auditLogs.action,
@@ -124,7 +126,7 @@ export async function GET(req: NextRequest) {
         .from(auditLogs)
         .leftJoin(staffUsers, eq(auditLogs.actorId, staffUsers.id))
         .where(whereClause)
-        .orderBy(desc(auditLogs.createdAt))
+        .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
         .limit(limit)
         .offset(offset),
       db

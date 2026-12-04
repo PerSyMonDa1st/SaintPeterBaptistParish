@@ -1,29 +1,40 @@
 import { NextRequest } from "next/server";
-import { and, desc, eq, getTableColumns } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { funds, ledgerEntries, officialReceipts } from "@/db/schema/finance";
 import { writeAuditLog } from "@/lib/audit";
-import { hasCapability, requireStaffCapability } from "@/lib/auth/rbac";
+import { hasCapability, requireStaffCapability, requireStaffUser } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
+import { MAX_CENTAVOS } from "@/lib/finance/centavos";
 import { postLedgerEntry } from "@/lib/finance/ledger";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { toPhtDateString } from "@/lib/time";
+import { isValidCalendarDate } from "@/lib/time-slots";
 
 const expenseSchema = z.object({
-  entryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  entryDate: z
+    .string()
+    .refine(isValidCalendarDate, "Invalid calendar date (YYYY-MM-DD)")
+    .optional(),
   category: z.string().trim().min(2).max(48),
   fundId: z.string().uuid(),
   paymentChannel: z.enum(["CASH_DISBURSEMENT", "BANK_DISBURSEMENT"]),
-  amountCentavos: z.number().int().positive(),
+  amountCentavos: z.number().int().positive().max(MAX_CENTAVOS),
   description: z.string().trim().min(3).max(500),
 });
 
 export async function GET(req: NextRequest) {
   try {
-    const user = await requireStaffCapability(req, "finance:reports");
+    const user = await requireStaffUser(req);
+    if (
+      !hasCapability(user.role, "finance:reports") &&
+      !hasCapability(user.role, "finance:expenses")
+    ) {
+      throw new HttpError(403, `Role ${user.role} lacks required capability: finance:reports`);
+    }
     const db = getDb();
-    const [entryRows, receiptRows, reversalRows] = await Promise.all([
+    const [entryRows, receiptRows] = await Promise.all([
       db
         .select({
           ...getTableColumns(ledgerEntries),
@@ -42,11 +53,21 @@ export async function GET(req: NextRequest) {
         .leftJoin(funds, eq(officialReceipts.fundId, funds.id))
         .orderBy(desc(officialReceipts.issuedAt))
         .limit(100),
-      db
-        .select({ referenceId: ledgerEntries.referenceId })
-        .from(ledgerEntries)
-        .where(eq(ledgerEntries.referenceType, "LEDGER_REVERSAL")),
     ]);
+
+    const entryIds = entryRows.map((e) => e.id);
+    const reversalRows =
+      entryIds.length > 0
+        ? await db
+            .select({ referenceId: ledgerEntries.referenceId })
+            .from(ledgerEntries)
+            .where(
+              and(
+                eq(ledgerEntries.referenceType, "LEDGER_REVERSAL"),
+                inArray(ledgerEntries.referenceId, entryIds)
+              )
+            )
+        : [];
 
     const reversedIds = new Set(
       reversalRows.map((r) => r.referenceId).filter((v): v is string => typeof v === "string")

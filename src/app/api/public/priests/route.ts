@@ -5,7 +5,24 @@ import { sortPriestsByPrecedence } from "@/lib/staff-identity";
 
 export async function GET() {
   try {
-    const rows = await getDb().select().from(parishPriests);
+    const rows = await getDb()
+      .select({
+        id: parishPriests.id,
+        honorific: parishPriests.honorific,
+        fullName: parishPriests.fullName,
+        clergyRole: parishPriests.clergyRole,
+        assignmentStatus: parishPriests.assignmentStatus,
+        termStart: parishPriests.termStart,
+        termEnd: parishPriests.termEnd,
+        ordinationYear: parishPriests.ordinationYear,
+        portraitUrl: parishPriests.portraitUrl,
+        bio: parishPriests.bio,
+        motto: parishPriests.motto,
+        sortOrder: parishPriests.sortOrder,
+        updatedAt: parishPriests.updatedAt,
+        createdAt: parishPriests.createdAt,
+      })
+      .from(parishPriests);
     const current = sortPriestsByPrecedence(
       rows.filter((p) => p.assignmentStatus === "CURRENT")
     );

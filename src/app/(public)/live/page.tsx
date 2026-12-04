@@ -48,6 +48,7 @@ interface StreamSession {
 
 interface LivestreamCacheData {
   liveNow: StreamSession | null;
+  scheduled: StreamSession[];
   archived: StreamSession[];
 }
 
@@ -62,6 +63,7 @@ export default function LiveStreamHubPage() {
   const initialCached = getCached<LivestreamCacheData>(LIVESTREAM_CACHE_KEY);
 
   const [liveNow, setLiveNow] = useState<StreamSession | null>(() => initialCached?.liveNow ?? null);
+  const [scheduled, setScheduled] = useState<StreamSession[]>(() => initialCached?.scheduled ?? []);
   const [archived, setArchived] = useState<StreamSession[]>(() => initialCached?.archived ?? []);
   const [loadingStream, setLoadingStream] = useState(initialCached === undefined);
   const [refreshingStream, setRefreshingStream] = useState(false);
@@ -84,13 +86,16 @@ export default function LiveStreamHubPage() {
     }
     fetch("/api/public/livestream")
       .then((r) => r.json())
-      .then((d: { liveNow?: StreamSession | null; archived?: StreamSession[] }) => {
+      .then((d: { liveNow?: StreamSession | null; scheduled?: StreamSession[]; archived?: StreamSession[] }) => {
         const nextLive = d.liveNow ?? null;
+        const nextScheduled = d.scheduled ?? [];
         const nextArchived = d.archived ?? [];
         setLiveNow(nextLive);
+        setScheduled(nextScheduled);
         setArchived(nextArchived);
         setCached<LivestreamCacheData>(LIVESTREAM_CACHE_KEY, {
           liveNow: nextLive,
+          scheduled: nextScheduled,
           archived: nextArchived,
         });
       })
@@ -442,7 +447,30 @@ export default function LiveStreamHubPage() {
             </Card>
           </InView>
 
-          <InView className="lg:col-span-5">
+          <InView className="lg:col-span-5 space-y-6">
+            {scheduled.length > 0 && (
+              <Card
+                eyebrow={t.live.hero.eyebrow}
+                title="Upcoming Broadcasts"
+                subtitle="Scheduled upcoming liturgical livestreams."
+              >
+                <ul className="divide-y divide-parchment text-sm">
+                  {scheduled.map((s) => (
+                    <li key={s.id} className="flex items-center justify-between gap-4 py-3.5">
+                      <div className="min-w-0">
+                        <div className="font-serif text-base font-medium text-ink">{s.title}</div>
+                        <div className="mt-0.5 text-xs text-muted-stone">
+                          {localizeBroadcastPlatform(s.platform)} ·{" "}
+                          {formatLocalizedDate(s.scheduledStartAt, locale, "short")}
+                          {s.celebrantName ? ` · ${s.celebrantName}` : ""}
+                        </div>
+                      </div>
+                      <StatusBadge status="SCHEDULED" label={formatStatusLabel("SCHEDULED", locale)} />
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            )}
             <Card
               eyebrow={t.live.archive.eyebrow}
               title={t.live.archive.title}

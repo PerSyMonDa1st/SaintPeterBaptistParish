@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { formatPhp, parsePesosToCentavos } from "@/lib/finance/centavos";
+import {
+  formatPhp,
+  MAX_CENTAVOS,
+  parseNonNegativePesosToCentavos,
+  parsePesosToCentavos,
+} from "@/lib/finance/centavos";
 import { computeDenominationsCentavos } from "@/lib/finance/denominations";
 import { formatDocumentNumber } from "@/lib/finance/receipts";
 
@@ -8,10 +13,25 @@ describe("US1 Finance Unit Invariants", () => {
     expect(parsePesosToCentavos("19.99")).toBe(1999);
     expect(parsePesosToCentavos("1,250.5")).toBe(125050);
     expect(parsePesosToCentavos(500)).toBe(50000);
+    expect(parsePesosToCentavos(MAX_CENTAVOS / 100)).toBe(MAX_CENTAVOS);
     expect(formatPhp(125050)).toBe("PHP 1,250.50");
     expect(formatPhp(-5000)).toBe("-PHP 50.00");
     expect(() => parsePesosToCentavos("0.00")).toThrow();
     expect(() => parsePesosToCentavos("-10")).toThrow();
+    expect(() => parsePesosToCentavos("1.234")).toThrow();
+    expect(() => parsePesosToCentavos(String(MAX_CENTAVOS / 100 + 1))).toThrow();
+  });
+
+  it("supports zero and empty strings in parseNonNegativePesosToCentavos while enforcing MAX_CENTAVOS", () => {
+    expect(parseNonNegativePesosToCentavos("")).toBe(0);
+    expect(parseNonNegativePesosToCentavos("   ")).toBe(0);
+    expect(parseNonNegativePesosToCentavos("0")).toBe(0);
+    expect(parseNonNegativePesosToCentavos("0.00")).toBe(0);
+    expect(parseNonNegativePesosToCentavos("12.34")).toBe(1234);
+    expect(parseNonNegativePesosToCentavos(MAX_CENTAVOS / 100)).toBe(MAX_CENTAVOS);
+    expect(() => parseNonNegativePesosToCentavos("-0.01")).toThrow();
+    expect(() => parseNonNegativePesosToCentavos("1.234")).toThrow();
+    expect(() => parseNonNegativePesosToCentavos(String(MAX_CENTAVOS / 100 + 1))).toThrow();
   });
 
   it("recomputes Mass offertory denomination totals accurately", () => {

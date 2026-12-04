@@ -1,11 +1,16 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { AccessRestrictedCard } from "@/components/admin/access-restricted-card";
+import { useAdminSession } from "@/components/admin/admin-session-context";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { FormAlert, FormField, Input, Select, Textarea } from "@/components/ui/form";
 import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
+import { redirectToAdminLogin } from "@/lib/admin-auth-client";
+import { hasCapability } from "@/lib/auth/capabilities";
 import { getCached, setCached } from "@/lib/client-cache";
 import { formatPhtDateTime } from "@/lib/time";
 
@@ -41,6 +46,7 @@ interface SyncStatusData {
   } | null;
   pendingOutboxCount: number;
   pendingBlobCount: number;
+  unresolvedConflictCount?: number;
   unresolvedConflicts: UnresolvedConflict[];
   recentResolvedConflicts?: ResolvedConflict[];
   canTrigger?: boolean;
@@ -72,6 +78,48 @@ interface NotificationCounts {
 
 function shortUuid(id: string): string {
   return id.length > 13 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id;
+}
+
+function getEntityAdminLink(entityType: string): { href: string; label: string } | null {
+  switch (entityType) {
+    case "sacramental_requests":
+      return { href: "/admin/sacraments", label: "Sacrament Requests" };
+    case "sacramental_registers":
+    case "sacramental_certificates":
+      return { href: "/admin/sacraments/registers", label: "Sacramental Registers" };
+    case "facility_reservations":
+    case "parish_events":
+    case "facilities":
+      return { href: "/admin/facilities", label: "Facilities & Events" };
+    case "donations":
+    case "pledges":
+    case "funds":
+      return { href: "/admin/giving", label: "Giving & Funds" };
+    case "official_receipts":
+    case "receipt_voids":
+    case "ledger_entries":
+      return { href: "/admin/finance", label: "Finance & ORs" };
+    case "mass_offertory_counts":
+      return { href: "/admin/offertory", label: "Offertory Counts" };
+    case "mass_schedules":
+    case "mass_intentions":
+      return { href: "/admin/masses", label: "Masses & Intentions" };
+    case "livestream_sessions":
+      return { href: "/admin/livestreams", label: "Livestreams" };
+    case "parishioners":
+    case "families":
+    case "ministries":
+    case "ministry_memberships":
+      return { href: "/admin/registry", label: "Parish Registry" };
+    case "staff_users":
+      return { href: "/admin/staff", label: "Staff Accounts" };
+    case "parish_priests":
+      return { href: "/admin/priests", label: "Parish Clergy" };
+    case "blog_posts":
+      return { href: "/admin/blogs", label: "Bulletins & Blogs" };
+    default:
+      return null;
+  }
 }
 
 function getDiffKeys(
@@ -126,13 +174,17 @@ const SYNC_CACHE_KEY = "admin:sync";
 const NOTIF_DEFAULT_CACHE_KEY = "admin:notifications:default";
 
 export default function AdminSyncPage() {
-  const router = useRouter();
+  const sessionUser = useAdminSession();
   const toast = useToast();
-  const initialSync = getCached<SyncStatusData>(SYNC_CACHE_KEY);
-  const initialNotif = getCached<NotificationsCacheData>(NOTIF_DEFAULT_CACHE_KEY);
+  const canRead = sessionUser ? hasCapability(sessionUser.role, "sync:read") : false;
+  const canTriggerCap = sessionUser ? hasCapability(sessionUser.role, "sync:trigger") : false;
+  const canResolveCap = sessionUser ? hasCapability(sessionUser.role, "sync:resolve") : false;
+
+  const initialSync = canRead ? getCached<SyncStatusData>(SYNC_CACHE_KEY) : undefined;
+  const initialNotif = canRead ? getCached<NotificationsCacheData>(NOTIF_DEFAULT_CACHE_KEY) : undefined;
 
   const [data, setData] = useState<SyncStatusData | null>(() => initialSync ?? null);
-  const [loadingSync, setLoadingSync] = useState(!initialSync);
+  const [loadingSync, setLoadingSync] = useState(canRead && !initialSync);
   const [refreshingSync, setRefreshingSync] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
@@ -149,8 +201,10 @@ export default function AdminSyncPage() {
         total: 0,
       }
   );
-  const [canRetryNotif, setCanRetryNotif] = useState(() => initialNotif?.canRetry ?? false);
-  const [loadingNotif, setLoadingNotif] = useState(!initialNotif);
+  const [canRetryNotif, setCanRetryNotif] = useState(
+    () => initialNotif?.canRetry ?? canTriggerCap
+  );
+  const [loadingNotif, setLoadingNotif] = useState(canRead && !initialNotif);
   const [refreshingNotif, setRefreshingNotif] = useState(false);
   const [processingNotif, setProcessingNotif] = useState(false);
 
@@ -167,6 +221,7 @@ export default function AdminSyncPage() {
 
   // Confirm dialogs
   const [resolvingConflict, setResolvingConflict] = useState<UnresolvedConflict | null>(null);
+  const [resolutionNotes, setResolutionNotes] = useState("");
   const [resolveBusy, setResolveBusy] = useState(false);
   const [resolveError, setResolveError] = useState<string | null>(null);
 
@@ -175,6 +230,11 @@ export default function AdminSyncPage() {
   const [retryError, setRetryError] = useState<string | null>(null);
 
   const loadSyncStatus = useCallback(async () => {
+    if (!canRead) {
+      setLoadingSync(false);
+      setRefreshingSync(false);
+      return;
+    }
     const hasCached = getCached<SyncStatusData>(SYNC_CACHE_KEY) !== undefined;
     if (hasCached) {
       setRefreshingSync(true);
@@ -184,7 +244,7 @@ export default function AdminSyncPage() {
     try {
       const res = await fetch("/api/admin/sync/status");
       if (res.status === 401) {
-        router.replace("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       const json = (await res.json().catch(() => ({}))) as SyncStatusData & { error?: string };
@@ -200,9 +260,14 @@ export default function AdminSyncPage() {
       setLoadingSync(false);
       setRefreshingSync(false);
     }
-  }, [router]);
+  }, [canRead]);
 
   const loadNotifications = useCallback(async () => {
+    if (!canRead) {
+      setLoadingNotif(false);
+      setRefreshingNotif(false);
+      return;
+    }
     const isDefault =
       (!appliedNotifFilter.status || appliedNotifFilter.status === "ALL") &&
       !appliedNotifFilter.q;
@@ -223,7 +288,7 @@ export default function AdminSyncPage() {
       const url = `/api/admin/notifications${params.toString() ? `?${params.toString()}` : ""}`;
       const res = await fetch(url);
       if (res.status === 401) {
-        router.replace("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       const json = (await res.json().catch(() => ({}))) as {
@@ -243,7 +308,7 @@ export default function AdminSyncPage() {
         failedPermanent: 0,
         total: 0,
       };
-      const nextCanRetry = Boolean(json.canRetry);
+      const nextCanRetry = Boolean(json.canRetry ?? canTriggerCap);
       setNotifications(nextNotifs);
       setNotifCounts(nextCounts);
       setCanRetryNotif(nextCanRetry);
@@ -261,7 +326,7 @@ export default function AdminSyncPage() {
       setLoadingNotif(false);
       setRefreshingNotif(false);
     }
-  }, [appliedNotifFilter, router]);
+  }, [canRead, canTriggerCap, appliedNotifFilter]);
 
   useEffect(() => {
     void loadSyncStatus();
@@ -278,7 +343,7 @@ export default function AdminSyncPage() {
     try {
       const res = await fetch("/api/admin/sync/trigger", { method: "POST" });
       if (res.status === 401) {
-        router.replace("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       const json = (await res.json().catch(() => ({}))) as {
@@ -314,10 +379,12 @@ export default function AdminSyncPage() {
       const res = await fetch(`/api/admin/sync/conflicts/${resolvingConflict.id}/resolve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
+        body: JSON.stringify({
+          resolutionNotes: resolutionNotes.trim() || undefined,
+        }),
       });
       if (res.status === 401) {
-        router.replace("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       const json = (await res.json().catch(() => ({}))) as { error?: string };
@@ -326,6 +393,7 @@ export default function AdminSyncPage() {
       }
       const resolvedEntity = resolvingConflict.entityType;
       setResolvingConflict(null);
+      setResolutionNotes("");
       const msg = `Conflict for ${resolvedEntity} marked as reviewed.`;
       setSyncNotice(msg);
       toast.success(msg);
@@ -348,7 +416,7 @@ export default function AdminSyncPage() {
         method: "POST",
       });
       if (res.status === 401) {
-        router.replace("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       const json = (await res.json().catch(() => ({}))) as { error?: string };
@@ -377,7 +445,7 @@ export default function AdminSyncPage() {
     try {
       const res = await fetch("/api/admin/notifications", { method: "POST" });
       if (res.status === 401) {
-        router.replace("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       const json = (await res.json().catch(() => ({}))) as {
@@ -415,6 +483,12 @@ export default function AdminSyncPage() {
     setAppliedNotifFilter({ status: "ALL", q: "" });
   }
 
+  if (!canRead) {
+    return (
+      <AccessRestrictedCard message="You do not have permission to view synchronization or notification outbox telemetry." />
+    );
+  }
+
   const monitorSubtitle =
     loadingSync && !data
       ? "Loading..."
@@ -422,40 +496,47 @@ export default function AdminSyncPage() {
         ? `Active node: ${data.nodeId} (${data.nodeOrigin})`
         : "Sync status unavailable";
 
+  const canResolveConflicts = data?.canResolve ?? canResolveCap;
+
   return (
     <div className="space-y-6">
       <Card
         title="Local & Cloud Synchronization Monitor"
         subtitle={monitorSubtitle}
         action={
-          data?.nodeOrigin === "local" && data.canTrigger ? (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={syncing}
-              onClick={() => void triggerSync()}
-              className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
+              disabled={loadingSync || refreshingSync || syncing}
+              onClick={() => void Promise.all([loadSyncStatus(), loadNotifications()])}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-chiseled bg-paper px-3 py-2 text-xs font-semibold text-ink transition-colors hover:bg-travertine disabled:opacity-60"
             >
-              {syncing && <Spinner className="h-3.5 w-3.5" />}
-              {syncing ? "Syncing..." : "Sync Now"}
+              {(refreshingSync || refreshingNotif) && <Spinner className="h-3.5 w-3.5" />}
+              Refresh
             </button>
-          ) : undefined
+            {data?.nodeOrigin === "local" && (data.canTrigger ?? canTriggerCap) && (
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={() => void triggerSync()}
+                className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
+              >
+                {syncing && <Spinner className="h-3.5 w-3.5" />}
+                {syncing ? "Syncing..." : "Sync Now"}
+              </button>
+            )}
+          </div>
         }
       >
         {syncError && (
-          <p
-            role="alert"
-            className="mb-4 rounded-2xl border border-crimson/25 bg-crimson-wash px-4 py-3 text-xs text-crimson-deep"
-          >
+          <FormAlert tone="error" className="mb-4">
             {syncError}
-          </p>
+          </FormAlert>
         )}
         {syncNotice && (
-          <p
-            role="status"
-            className="mb-4 rounded-2xl border border-olive/25 bg-olive-wash px-4 py-3 text-xs text-olive"
-          >
+          <FormAlert tone="success" className="mb-4">
             {syncNotice}
-          </p>
+          </FormAlert>
         )}
         {refreshingSync && !loadingSync && (
           <div className="mb-3 flex justify-end">
@@ -491,15 +572,15 @@ export default function AdminSyncPage() {
               <div className="rounded-xl border border-chiseled bg-limestone p-4">
                 <div className="text-xs font-medium text-muted-stone">Unresolved Conflicts</div>
                 <div className="tabular-nums mt-1.5 font-serif text-2xl font-medium text-ink">
-                  {data.unresolvedConflicts.length}
+                  {data.unresolvedConflictCount ?? data.unresolvedConflicts.length}
                 </div>
               </div>
             </div>
 
             {data.checkpoint?.lastError && (
-              <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3.5 text-xs text-crimson-deep">
+              <FormAlert tone="error">
                 Last Sync Error: {data.checkpoint.lastError}
-              </p>
+              </FormAlert>
             )}
           </div>
         )}
@@ -509,18 +590,23 @@ export default function AdminSyncPage() {
         title="Sync Conflict Review Queue"
         subtitle="Compare local vs. remote state snapshots before marking a conflict as reviewed."
       >
-        {loadingSync ? (
+        {loadingSync && !data ? (
           <div className="rounded-xl border border-dashed border-chiseled bg-limestone p-6 text-center text-sm text-muted-stone">
             Loading synchronization conflicts...
           </div>
-        ) : data && data.unresolvedConflicts.length === 0 ? (
+        ) : !data ? (
+          <div className="rounded-xl border border-dashed border-chiseled bg-limestone p-6 text-center text-sm text-muted-stone">
+            Synchronization conflicts unavailable.
+          </div>
+        ) : data.unresolvedConflicts.length === 0 ? (
           <div className="rounded-xl border border-dashed border-chiseled bg-limestone p-6 text-center text-sm text-muted-stone">
             No unresolved synchronization conflicts.
           </div>
         ) : (
           <ul className="space-y-4 text-sm">
-            {data?.unresolvedConflicts.map((c) => {
+            {data.unresolvedConflicts.map((c) => {
               const diffKeys = getDiffKeys(c.localSnapshot, c.remoteSnapshot);
+              const entityLink = getEntityAdminLink(c.entityType);
               return (
                 <li
                   key={c.id}
@@ -538,12 +624,21 @@ export default function AdminSyncPage() {
                       <span className="tabular-nums text-xs text-muted-stone">
                         {formatPhtDateTime(c.createdAt)}
                       </span>
+                      {entityLink && (
+                        <Link
+                          href={entityLink.href}
+                          className="rounded-lg border border-chiseled bg-paper px-2.5 py-1 text-[11px] font-semibold text-umber hover:bg-travertine"
+                        >
+                          Open {entityLink.label}
+                        </Link>
+                      )}
                     </div>
-                    {data.canResolve && (
+                    {canResolveConflicts && (
                       <button
                         type="button"
                         onClick={() => {
                           setResolveError(null);
+                          setResolutionNotes("");
                           setResolvingConflict(c);
                         }}
                         className="whitespace-nowrap rounded-lg bg-umber px-3.5 py-1.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
@@ -580,6 +675,29 @@ export default function AdminSyncPage() {
             })}
           </ul>
         )}
+
+        {data?.recentResolvedConflicts && data.recentResolvedConflicts.length > 0 && (
+          <div className="mt-6 border-t border-parchment pt-4">
+            <h3 className="mb-3 text-xs font-semibold text-ink-secondary">
+              Recently Reviewed Conflicts
+            </h3>
+            <ul className="divide-y divide-parchment text-xs">
+              {data.recentResolvedConflicts.map((rc) => (
+                <li key={rc.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-semibold text-umber">{rc.entityType}</span>
+                    <span className="font-mono text-muted-stone">{shortUuid(rc.entityId)}</span>
+                    <StatusBadge status={rc.resolutionRule} />
+                  </div>
+                  <div className="tabular-nums text-muted-stone">
+                    {rc.resolvedByName ?? "Staff"} ·{" "}
+                    {rc.resolvedAt ? formatPhtDateTime(rc.resolvedAt) : "—"}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </Card>
 
       <Card
@@ -600,31 +718,31 @@ export default function AdminSyncPage() {
         }
       >
         {notifError && (
-          <p
-            role="alert"
-            className="mb-4 rounded-2xl border border-crimson/25 bg-crimson-wash px-4 py-3 text-xs text-crimson-deep"
-          >
+          <FormAlert tone="error" className="mb-4">
             {notifError}
-          </p>
+          </FormAlert>
         )}
         {notifNotice && (
-          <p
-            role="status"
-            className="mb-4 rounded-2xl border border-olive/25 bg-olive-wash px-4 py-3 text-xs text-olive"
-          >
+          <FormAlert tone="success" className="mb-4">
             {notifNotice}
-          </p>
+          </FormAlert>
         )}
         {refreshingNotif && !loadingNotif && (
           <div className="mb-3 flex justify-end">
             <InlineRefreshBadge label="Refreshing notification outbox..." />
           </div>
         )}
-        <div className="mb-5 grid gap-3 sm:grid-cols-4">
+        <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-5">
           <div className="rounded-xl border border-chiseled bg-limestone p-3.5">
             <div className="text-xs font-medium text-muted-stone">Pending</div>
             <div className="tabular-nums mt-1 font-serif text-xl text-ink">
               {notifCounts.pending}
+            </div>
+          </div>
+          <div className="rounded-xl border border-chiseled bg-limestone p-3.5">
+            <div className="text-xs font-medium text-muted-stone">Sending</div>
+            <div className="tabular-nums mt-1 font-serif text-xl text-brass-deep">
+              {notifCounts.sending}
             </div>
           </div>
           <div className="rounded-xl border border-chiseled bg-limestone p-3.5">
@@ -649,44 +767,44 @@ export default function AdminSyncPage() {
 
         <form
           onSubmit={applyNotificationFilters}
+          noValidate
           className="mb-5 flex flex-wrap items-end gap-3 rounded-2xl border border-chiseled bg-limestone p-4"
         >
-          <div className="min-w-[170px] flex-1">
-            <label
-              htmlFor="notif-status-filter"
-              className="mb-1 block text-xs font-semibold text-ink-secondary"
-            >
-              Delivery Status
-            </label>
-            <select
+          <FormField
+            id="notif-status-filter"
+            label="Delivery Status"
+            className="min-w-[170px] flex-1"
+          >
+            <Select
               id="notif-status-filter"
+              uiSize="sm"
               value={statusInput}
               onChange={(e) => setStatusInput(e.target.value)}
-              className="w-full rounded-xl border border-chiseled bg-paper px-3 py-2 text-xs text-ink"
             >
               <option value="ALL">All Statuses</option>
               <option value="FAILED_PERMANENT">Failed Permanent</option>
               <option value="PENDING">Pending</option>
               <option value="SENDING">Sending</option>
               <option value="SENT">Sent</option>
-            </select>
-          </div>
-          <div className="min-w-[200px] flex-[2]">
-            <label
-              htmlFor="notif-search"
-              className="mb-1 block text-xs font-semibold text-ink-secondary"
-            >
-              Search Recipient, Template, or Error
-            </label>
-            <input
+            </Select>
+          </FormField>
+
+          <FormField
+            id="notif-search"
+            label="Search Recipient, Template, or Error"
+            className="min-w-[200px] flex-[2]"
+          >
+            <Input
               id="notif-search"
               type="text"
+              uiSize="sm"
+              maxLength={200}
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="e.g. donor@email.com or SMTP"
-              className="w-full rounded-xl border border-chiseled bg-paper px-3 py-2 text-xs text-ink"
             />
-          </div>
+          </FormField>
+
           <div className="flex items-center gap-2">
             <button
               type="submit"
@@ -740,8 +858,9 @@ export default function AdminSyncPage() {
               ) : (
                 notifications.map((n) => {
                   const showRetry =
-                    canRetryNotif &&
+                    (canRetryNotif || canTriggerCap) &&
                     (n.status === "FAILED_PERMANENT" ||
+                      n.status === "SENDING" ||
                       (n.status === "PENDING" && n.attemptCount > 0));
                   return (
                     <tr key={n.id} className="transition-colors hover:bg-limestone">
@@ -800,11 +919,29 @@ export default function AdminSyncPage() {
         onCancel={() => {
           if (!resolveBusy) {
             setResolvingConflict(null);
+            setResolutionNotes("");
             setResolveError(null);
           }
         }}
         onConfirm={confirmResolveConflict}
-      />
+      >
+        <FormField
+          id="resolve-conflict-notes"
+          label="Review Notes"
+          optionalLabel="optional"
+          charCount={{ current: resolutionNotes.length, max: 500 }}
+        >
+          <Textarea
+            id="resolve-conflict-notes"
+            rows={2}
+            uiSize="sm"
+            maxLength={500}
+            value={resolutionNotes}
+            onChange={(e) => setResolutionNotes(e.target.value)}
+            placeholder="Optional explanation of manual follow-up or verification..."
+          />
+        </FormField>
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={Boolean(retryingNotif)}

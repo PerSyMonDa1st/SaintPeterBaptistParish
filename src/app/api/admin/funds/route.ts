@@ -6,7 +6,8 @@ import { funds } from "@/db/schema/finance";
 import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
-import { HttpError, jsonError, jsonOk } from "@/lib/http";
+import { MAX_CENTAVOS } from "@/lib/finance/centavos";
+import { extractPgCode, HttpError, jsonError, jsonOk } from "@/lib/http";
 import { uuidv7 } from "@/lib/ids";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 
@@ -14,7 +15,7 @@ const createFundSchema = z.object({
   code: z.string().trim().min(2).max(32).toUpperCase(),
   name: z.string().trim().min(2).max(120),
   description: z.string().max(500).nullable().optional(),
-  goalCentavos: z.number().int().positive().nullable().optional(),
+  goalCentavos: z.number().int().positive().max(MAX_CENTAVOS).nullable().optional(),
   isPublicGivingEnabled: z.boolean().optional().default(true),
   isActive: z.boolean().optional().default(true),
 });
@@ -23,7 +24,7 @@ const patchFundSchema = z.object({
   id: z.string().uuid(),
   name: z.string().trim().min(2).max(120).optional(),
   description: z.string().max(500).nullable().optional(),
-  goalCentavos: z.number().int().positive().nullable().optional(),
+  goalCentavos: z.number().int().positive().max(MAX_CENTAVOS).nullable().optional(),
   isPublicGivingEnabled: z.boolean().optional(),
   isActive: z.boolean().optional(),
 });
@@ -79,6 +80,9 @@ export async function POST(req: NextRequest) {
 
     return jsonOk({ fund: row }, 201);
   } catch (err) {
+    if (extractPgCode(err) === "23505") {
+      return jsonError(new HttpError(409, "A fund with this code already exists."));
+    }
     return jsonError(err);
   }
 }

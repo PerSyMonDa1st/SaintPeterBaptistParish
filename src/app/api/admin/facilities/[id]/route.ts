@@ -8,15 +8,17 @@ import { sacramentalRequests } from "@/db/schema/sacraments";
 import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
-import { HttpError, jsonError, jsonOk } from "@/lib/http";
+import { MAX_CENTAVOS } from "@/lib/finance/centavos";
+import { extractPgCode, HttpError, jsonError, jsonOk } from "@/lib/http";
+import { safeRevalidatePaths } from "@/lib/revalidate";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 import { isValidUuid } from "@/lib/time-slots";
 
 const patchFacilitySchema = z
   .object({
     name: z.string().trim().min(2).max(120).optional(),
-    capacity: z.number().int().positive().nullable().optional(),
-    suggestedFeeCentavos: z.number().int().nonnegative().optional(),
+    capacity: z.number().int().positive().max(100000).nullable().optional(),
+    suggestedFeeCentavos: z.number().int().nonnegative().max(MAX_CENTAVOS).optional(),
     isPublicBookable: z.boolean().optional(),
     isActive: z.boolean().optional(),
   })
@@ -123,6 +125,7 @@ export async function PATCH(
       return rows[0];
     });
 
+    safeRevalidatePaths(["/", "/facilities"]);
     return jsonOk({ facility: updated });
   } catch (err) {
     return jsonError(err);
@@ -176,14 +179,24 @@ export async function DELETE(
         );
       }
 
-      await tx.delete(facilities).where(eq(facilities.id, id));
+      try {
+        await tx.delete(facilities).where(eq(facilities.id, id));
+      } catch (err) {
+        if (extractPgCode(err) === "23503") {
+          throw new HttpError(
+            409,
+            "Cannot delete facility because it is referenced by reservations, events, or sacramental requests. Disable the facility instead."
+          );
+        }
+        throw err;
+      }
 
       await emitOutboxEvent(tx, {
         entityType: "facilities",
         entityId: id,
         operation: "UPSERT",
         originNode,
-        payload: { ...existing, isActive: false, updatedAt: now.toISOString() },
+        payload: { id, _deleted: true, updatedAt: now.toISOString() },
       });
 
       await writeAuditLog(tx, {
@@ -202,6 +215,7 @@ export async function DELETE(
       });
     });
 
+    safeRevalidatePaths(["/", "/facilities"]);
     return jsonOk({ deleted: true, id });
   } catch (err) {
     return jsonError(err);

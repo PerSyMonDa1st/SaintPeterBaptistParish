@@ -36,8 +36,18 @@ export function jsonError(err: unknown): NextResponse {
     );
   }
   if (err instanceof ZodError) {
+    const flat = err.flatten();
+    const hasFieldErrors = Object.keys(flat.fieldErrors).length > 0;
+    const message =
+      !hasFieldErrors && flat.formErrors.length > 0
+        ? flat.formErrors[0]
+        : "Validation failed";
     return NextResponse.json(
-      { error: "Validation failed", details: err.flatten().fieldErrors },
+      {
+        error: message,
+        details: flat.fieldErrors,
+        ...(flat.formErrors.length > 0 ? { formErrors: flat.formErrors } : {}),
+      },
       { status: 400 }
     );
   }
@@ -56,6 +66,15 @@ export function jsonError(err: unknown): NextResponse {
   }
   if (pgCode === "22007") {
     return NextResponse.json({ error: "Invalid date or time format." }, { status: 400 });
+  }
+  if (pgCode === "22008") {
+    return NextResponse.json({ error: "Invalid calendar date or time value." }, { status: 400 });
+  }
+  if (pgCode === "22001") {
+    return NextResponse.json({ error: "Input exceeds maximum allowed length." }, { status: 400 });
+  }
+  if (pgCode === "22003") {
+    return NextResponse.json({ error: "Numeric value is out of allowed range." }, { status: 400 });
   }
   if (pgCode === "23503") {
     return NextResponse.json({ error: "Operation conflicts with referenced records." }, { status: 409 });

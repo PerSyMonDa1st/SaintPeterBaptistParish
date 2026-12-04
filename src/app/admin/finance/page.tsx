@@ -1,12 +1,36 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { AccessRestrictedCard } from "@/components/admin/access-restricted-card";
+import { useAdminSession } from "@/components/admin/admin-session-context";
 import { Card, StatusBadge } from "@/components/ui/card";
+import {
+  FormAlert,
+  FormField,
+  FormModal,
+  Input,
+  Select,
+  Textarea,
+  getFieldDescribedBy,
+} from "@/components/ui/form";
 import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
-import { getCached, setCached } from "@/lib/client-cache";
+import { redirectToAdminLogin } from "@/lib/admin-auth-client";
+import { hasCapability } from "@/lib/auth/capabilities";
+import { getCached, invalidateCache, setCached } from "@/lib/client-cache";
+import {
+  type FieldErrors,
+  focusFirstInvalidField,
+  omitFieldError,
+  parseApiFormError,
+  parsePositiveCentavos,
+} from "@/lib/form-validation";
 import { todayPhtDateString } from "@/lib/time-slots";
+
+type ExpenseField = "fundId" | "category" | "paymentChannel" | "amountCentavos" | "description";
+type ReasonField = "reason";
+type AdjustmentField = "fundId" | "amountCentavos" | "category" | "paymentChannel" | "description";
+type IssueReceiptField = "sourceType" | "fundId" | "payerName" | "amountCentavos" | "paymentMethod" | "description";
 
 interface FundOption {
   id: string;
@@ -45,6 +69,8 @@ interface ReportSummary {
     incomeFormatted: string;
     voidReversalFormatted: string;
     expenseFormatted: string;
+    adjustmentCentavos?: number;
+    adjustmentFormatted?: string;
     netFormatted: string;
   };
   byFund: Array<{ fundId: string; fundName: string; netFormatted: string }>;
@@ -60,7 +86,7 @@ function formatSignedPhp(centavos: number): string {
 }
 
 interface FinanceCacheData {
-  report: ReportSummary;
+  report: ReportSummary | null;
   entries: LedgerEntryRow[];
   receipts: ReceiptRow[];
   funds: FundOption[];
@@ -70,28 +96,42 @@ interface FinanceCacheData {
 }
 
 export default function AdminFinancePage() {
-  const router = useRouter();
+  const sessionUser = useAdminSession();
   const toast = useToast();
+  const canViewReports = sessionUser ? hasCapability(sessionUser.role, "finance:reports") : false;
+  const canViewLedger =
+    canViewReports || (sessionUser ? hasCapability(sessionUser.role, "finance:expenses") : false);
+  const canViewReceipts = sessionUser ? hasCapability(sessionUser.role, "receipts:read") : false;
+  const canRead = canViewReports || canViewLedger || canViewReceipts;
+  const canRecordExpenseCap = sessionUser ? hasCapability(sessionUser.role, "finance:expenses") : false;
+  const canIssueReceiptCap = sessionUser
+    ? hasCapability(sessionUser.role, "giving:walkin") ||
+      hasCapability(sessionUser.role, "finance:expenses")
+    : false;
+  const canVoidReceiptCap = sessionUser ? hasCapability(sessionUser.role, "receipts:void") : false;
+
   const [fromDate, setFromDate] = useState(() => `${todayPhtDateString().slice(0, 7)}-01`);
   const [toDate, setToDate] = useState(() => todayPhtDateString());
-  const defaultCache = getCached<FinanceCacheData>(
-    `admin:finance:${todayPhtDateString().slice(0, 7)}-01:${todayPhtDateString()}`
-  );
+  const defaultCache = canRead
+    ? getCached<FinanceCacheData>(
+        `admin:finance:${sessionUser?.role ?? "anon"}:${todayPhtDateString().slice(0, 7)}-01:${todayPhtDateString()}`
+      )
+    : undefined;
 
   const [report, setReport] = useState<ReportSummary | null>(() => defaultCache?.report ?? null);
   const [entries, setEntries] = useState<LedgerEntryRow[]>(() => defaultCache?.entries ?? []);
   const [receipts, setReceipts] = useState<ReceiptRow[]>(() => defaultCache?.receipts ?? []);
   const [funds, setFunds] = useState<FundOption[]>(() => defaultCache?.funds ?? []);
   const [canRecordExpense, setCanRecordExpense] = useState(
-    () => defaultCache?.canRecordExpense ?? true
+    () => defaultCache?.canRecordExpense ?? canRecordExpenseCap
   );
   const [canIssueReceipt, setCanIssueReceipt] = useState(
-    () => defaultCache?.canIssueReceipt ?? true
+    () => defaultCache?.canIssueReceipt ?? canIssueReceiptCap
   );
   const [canVoidReceipt, setCanVoidReceipt] = useState(
-    () => defaultCache?.canVoidReceipt ?? true
+    () => defaultCache?.canVoidReceipt ?? canVoidReceiptCap
   );
-  const [loading, setLoading] = useState(!defaultCache);
+  const [loading, setLoading] = useState(canRead && !defaultCache);
   const [refreshing, setRefreshing] = useState(false);
 
   // Record Expense form (FIRST form on page)
@@ -106,15 +146,18 @@ export default function AdminFinancePage() {
 
   const [loadError, setLoadError] = useState<string | null>(null);
   const [expError, setExpError] = useState<string | null>(null);
+  const [expFieldErrors, setExpFieldErrors] = useState<FieldErrors<ExpenseField>>({});
   const [expNotice, setExpNotice] = useState<string | null>(null);
   const [ledgerNotice, setLedgerNotice] = useState<string | null>(null);
   const [receiptNotice, setReceiptNotice] = useState<string | null>(null);
+  const [receiptPdfUrl, setReceiptPdfUrl] = useState<string | null>(null);
 
   // Reverse Expense modal
   const [reverseTarget, setReverseTarget] = useState<LedgerEntryRow | null>(null);
   const [reverseReason, setReverseReason] = useState("");
   const [reverseBusy, setReverseBusy] = useState(false);
   const [reverseError, setReverseError] = useState<string | null>(null);
+  const [reverseFieldErrors, setReverseFieldErrors] = useState<FieldErrors<ReasonField>>({});
 
   // Manual Adjustment modal
   const [adjOpen, setAdjOpen] = useState(false);
@@ -128,6 +171,7 @@ export default function AdminFinancePage() {
   const [adjDesc, setAdjDesc] = useState("");
   const [adjBusy, setAdjBusy] = useState(false);
   const [adjError, setAdjError] = useState<string | null>(null);
+  const [adjFieldErrors, setAdjFieldErrors] = useState<FieldErrors<AdjustmentField>>({});
 
   // Standalone Issue OR modal
   const [issueOpen, setIssueOpen] = useState(false);
@@ -143,133 +187,251 @@ export default function AdminFinancePage() {
   const [issueDesc, setIssueDesc] = useState("");
   const [issueBusy, setIssueBusy] = useState(false);
   const [issueError, setIssueError] = useState<string | null>(null);
+  const [issueFieldErrors, setIssueFieldErrors] = useState<FieldErrors<IssueReceiptField>>({});
 
   // Void Official Receipt modal
   const [voidTarget, setVoidTarget] = useState<ReceiptRow | null>(null);
   const [voidReason, setVoidReason] = useState("");
   const [voidBusy, setVoidBusy] = useState(false);
   const [voidError, setVoidError] = useState<string | null>(null);
+  const [voidFieldErrors, setVoidFieldErrors] = useState<FieldErrors<ReasonField>>({});
 
-  const loadAll = useCallback(async () => {
-    setLoadError(null);
-    const cacheKey = `admin:finance:${fromDate}:${toDate}`;
-    const cached = getCached<FinanceCacheData>(cacheKey);
-    if (cached) {
-      setReport(cached.report);
-      setEntries(cached.entries);
-      setReceipts(cached.receipts);
-      setFunds(cached.funds);
-      setCanRecordExpense(cached.canRecordExpense);
-      setCanIssueReceipt(cached.canIssueReceipt);
-      setCanVoidReceipt(cached.canVoidReceipt);
-      setRefreshing(true);
-    } else {
-      setLoading(true);
-    }
-    try {
-      const [rRes, lRes, fRes] = await Promise.all([
-        fetch(
-          `/api/admin/reports/financial?fromDate=${encodeURIComponent(fromDate)}&toDate=${encodeURIComponent(toDate)}`
-        ),
-        fetch("/api/admin/ledger/expenses"),
-        fetch("/api/admin/funds"),
-      ]);
-      if (rRes.status === 401 || lRes.status === 401 || fRes.status === 401) {
-        router.push("/admin/login");
+  const resetAdjModal = useCallback(
+    (fallbackFundId?: string) => {
+      setAdjFundId(fallbackFundId ?? funds[0]?.id ?? "");
+      setAdjCategory("RECONCILIATION");
+      setAdjChannel("BANK_TRANSFER");
+      setAdjDirection("CREDIT");
+      setAdjPesos("");
+      setAdjDesc("");
+      setAdjError(null);
+      setAdjFieldErrors({});
+    },
+    [funds]
+  );
+
+  const openAdjModal = useCallback(() => {
+    resetAdjModal();
+    setAdjOpen(true);
+  }, [resetAdjModal]);
+
+  const closeAdjModal = useCallback(() => {
+    setAdjOpen(false);
+    resetAdjModal();
+  }, [resetAdjModal]);
+
+  const resetIssueModal = useCallback(
+    (fallbackFundId?: string) => {
+      setIssueSourceType("SACRAMENT_FEE");
+      setIssueFundId(fallbackFundId ?? funds[0]?.id ?? "");
+      setIssuePayerName("");
+      setIssuePesos("");
+      setIssueMethod("CASH");
+      setIssueDesc("");
+      setIssueError(null);
+      setIssueFieldErrors({});
+    },
+    [funds]
+  );
+
+  const openIssueModal = useCallback(() => {
+    resetIssueModal();
+    setIssueOpen(true);
+  }, [resetIssueModal]);
+
+  const closeIssueModal = useCallback(() => {
+    setIssueOpen(false);
+    resetIssueModal();
+  }, [resetIssueModal]);
+
+  const loadAll = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!canRead) {
+        setLoading(false);
+        setRefreshing(false);
         return;
       }
-      if (!rRes.ok) {
-        const d = (await rRes.json().catch(() => ({}))) as { error?: string };
-        setLoadError(d.error ?? "Failed to load financial report");
+      if (canViewReports && fromDate && toDate && fromDate > toDate) {
+        setLoadError("From Date cannot be later than To Date.");
+        setLoading(false);
+        setRefreshing(false);
         return;
       }
-      if (!lRes.ok) {
-        const d = (await lRes.json().catch(() => ({}))) as { error?: string };
-        setLoadError(d.error ?? "Failed to load ledger entries");
-        return;
+      setLoadError(null);
+      const cacheKey = `admin:finance:${sessionUser?.role ?? "anon"}:${fromDate}:${toDate}`;
+      const cached = getCached<FinanceCacheData>(cacheKey);
+      if (cached) {
+        setReport(cached.report);
+        setEntries(cached.entries);
+        setReceipts(cached.receipts);
+        setFunds(cached.funds);
+        setCanRecordExpense(cached.canRecordExpense);
+        setCanIssueReceipt(cached.canIssueReceipt);
+        setCanVoidReceipt(cached.canVoidReceipt);
+        setRefreshing(true);
+      } else {
+        setLoading(true);
       }
-      if (!fRes.ok) {
-        const d = (await fRes.json().catch(() => ({}))) as { error?: string };
-        setLoadError(d.error ?? "Failed to load parish funds");
-        return;
+      try {
+        const [rRes, lRes, rcptRes, fRes] = await Promise.all([
+          canViewReports
+            ? fetch(
+                `/api/admin/reports/financial?fromDate=${encodeURIComponent(fromDate)}&toDate=${encodeURIComponent(toDate)}`,
+                { signal }
+              )
+            : Promise.resolve(null),
+          canViewLedger ? fetch("/api/admin/ledger/expenses", { signal }) : Promise.resolve(null),
+          canViewReceipts && !canViewLedger
+            ? fetch("/api/admin/receipts", { signal })
+            : Promise.resolve(null),
+          canViewLedger || canIssueReceiptCap
+            ? fetch("/api/admin/funds", { signal })
+            : Promise.resolve(null),
+        ]);
+
+        if ([rRes, lRes, rcptRes, fRes].some((r) => r?.status === 401)) {
+          redirectToAdminLogin();
+          return;
+        }
+        if (rRes && !rRes.ok) {
+          const d = (await rRes.json().catch(() => ({}))) as { error?: string };
+          setLoadError(d.error ?? "Failed to load financial report");
+          return;
+        }
+        if (lRes && !lRes.ok) {
+          const d = (await lRes.json().catch(() => ({}))) as { error?: string };
+          setLoadError(d.error ?? "Failed to load ledger entries");
+          return;
+        }
+        if (rcptRes && !rcptRes.ok) {
+          const d = (await rcptRes.json().catch(() => ({}))) as { error?: string };
+          setLoadError(d.error ?? "Failed to load official receipts");
+          return;
+        }
+        if (fRes && !fRes.ok) {
+          const d = (await fRes.json().catch(() => ({}))) as { error?: string };
+          setLoadError(d.error ?? "Failed to load parish funds");
+          return;
+        }
+
+        const rJson = rRes ? ((await rRes.json()) as ReportSummary) : null;
+        const lJson = lRes
+          ? ((await lRes.json()) as {
+              entries: LedgerEntryRow[];
+              receipts: ReceiptRow[];
+              canRecordExpense?: boolean;
+              canIssueReceipt?: boolean;
+              canVoidReceipt?: boolean;
+            })
+          : null;
+        const rcptJson = rcptRes
+          ? ((await rcptRes.json()) as {
+              receipts: ReceiptRow[];
+              canIssueReceipt?: boolean;
+              canVoidReceipt?: boolean;
+            })
+          : null;
+        const fJson = fRes ? ((await fRes.json()) as { funds: FundOption[] }) : null;
+
+        if (signal?.aborted) return;
+
+        const activeFunds = fJson ? fJson.funds.filter((f) => f.isActive) : [];
+        const payload: FinanceCacheData = {
+          report: rJson,
+          entries: lJson?.entries ?? [],
+          receipts: lJson?.receipts ?? rcptJson?.receipts ?? [],
+          funds: activeFunds,
+          canRecordExpense: lJson?.canRecordExpense ?? canRecordExpenseCap,
+          canIssueReceipt: lJson?.canIssueReceipt ?? rcptJson?.canIssueReceipt ?? canIssueReceiptCap,
+          canVoidReceipt: lJson?.canVoidReceipt ?? rcptJson?.canVoidReceipt ?? canVoidReceiptCap,
+        };
+        setCached(cacheKey, payload);
+
+        setReport(payload.report);
+        setEntries(payload.entries);
+        setReceipts(payload.receipts);
+        setCanRecordExpense(payload.canRecordExpense);
+        setCanIssueReceipt(payload.canIssueReceipt);
+        setCanVoidReceipt(payload.canVoidReceipt);
+        if (fJson) {
+          setFunds(activeFunds);
+          setExpFundId((prev) =>
+            prev && activeFunds.some((f) => f.id === prev) ? prev : (activeFunds[0]?.id ?? "")
+          );
+          setAdjFundId((prev) =>
+            prev && activeFunds.some((f) => f.id === prev) ? prev : (activeFunds[0]?.id ?? "")
+          );
+          setIssueFundId((prev) =>
+            prev && activeFunds.some((f) => f.id === prev) ? prev : (activeFunds[0]?.id ?? "")
+          );
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setLoadError("Network error while loading finance workspace");
+      } finally {
+        if (!signal?.aborted) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
-
-      const rJson = (await rRes.json()) as ReportSummary;
-      const lJson = (await lRes.json()) as {
-        entries: LedgerEntryRow[];
-        receipts: ReceiptRow[];
-        canRecordExpense?: boolean;
-        canIssueReceipt?: boolean;
-        canVoidReceipt?: boolean;
-      };
-      const fJson = (await fRes.json()) as { funds: FundOption[] };
-
-      const activeFunds = fJson.funds.filter((f) => f.isActive);
-      const payload: FinanceCacheData = {
-        report: rJson,
-        entries: lJson.entries ?? [],
-        receipts: lJson.receipts ?? [],
-        funds: activeFunds,
-        canRecordExpense: lJson.canRecordExpense ?? true,
-        canIssueReceipt: lJson.canIssueReceipt ?? false,
-        canVoidReceipt: lJson.canVoidReceipt ?? false,
-      };
-      setCached(cacheKey, payload);
-
-      setReport(payload.report);
-      setEntries(payload.entries);
-      setReceipts(payload.receipts);
-      setCanRecordExpense(payload.canRecordExpense);
-      setCanIssueReceipt(payload.canIssueReceipt);
-      setCanVoidReceipt(payload.canVoidReceipt);
-      setFunds(payload.funds);
-      setExpFundId((prev) =>
-        prev && activeFunds.some((f) => f.id === prev) ? prev : (activeFunds[0]?.id ?? "")
-      );
-      setAdjFundId((prev) =>
-        prev && activeFunds.some((f) => f.id === prev) ? prev : (activeFunds[0]?.id ?? "")
-      );
-      setIssueFundId((prev) =>
-        prev && activeFunds.some((f) => f.id === prev) ? prev : (activeFunds[0]?.id ?? "")
-      );
-    } catch {
-      setLoadError("Network error while loading finance workspace");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [fromDate, toDate, router]);
+    },
+    [
+      canRead,
+      canViewReports,
+      canViewLedger,
+      canViewReceipts,
+      canRecordExpenseCap,
+      canIssueReceiptCap,
+      canVoidReceiptCap,
+      fromDate,
+      toDate,
+      sessionUser?.role,
+    ]
+  );
 
   useEffect(() => {
-    void loadAll();
+    const controller = new AbortController();
+    void loadAll(controller.signal);
+    return () => controller.abort();
   }, [loadAll]);
 
-  useEffect(() => {
-    if (!reverseTarget && !adjOpen && !issueOpen && !voidTarget) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (reverseTarget && !reverseBusy) setReverseTarget(null);
-        if (adjOpen && !adjBusy) setAdjOpen(false);
-        if (issueOpen && !issueBusy) setIssueOpen(false);
-        if (voidTarget && !voidBusy) setVoidTarget(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [reverseTarget, reverseBusy, adjOpen, adjBusy, issueOpen, issueBusy, voidTarget, voidBusy]);
+  const dateRangeInvalid = Boolean(fromDate && toDate && fromDate > toDate);
 
-  async function recordExpense(e: React.FormEvent) {
+  async function recordExpense(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (expSubmitting) return;
+    const formEl = e.currentTarget;
     setExpError(null);
     setExpNotice(null);
 
-    const centavos = Math.round(Number(expPesos) * 100);
-    if (!Number.isFinite(centavos) || centavos <= 0) {
-      setExpError("Expense amount must be greater than PHP 0.00.");
+    const trimmedCat = expCategory.trim();
+    const trimmedDesc = expDesc.trim();
+    const nextErrors: FieldErrors<ExpenseField> = {};
+
+    if (!expFundId) {
+      nextErrors.fundId = "Please select a fund designation.";
+    }
+    if (trimmedCat.length < 2 || trimmedCat.length > 48) {
+      nextErrors.category = "Category must be 2 to 48 characters.";
+    }
+    const centavos = parsePositiveCentavos(expPesos, 1);
+    if (centavos === null) {
+      nextErrors.amountCentavos = "Expense amount must be greater than PHP 0.00.";
+    }
+    if (trimmedDesc.length < 3 || trimmedDesc.length > 500) {
+      nextErrors.description = "Description must be 3 to 500 characters.";
+    }
+
+    if (Object.keys(nextErrors).length > 0 || centavos === null) {
+      setExpFieldErrors(nextErrors);
+      setExpError(
+        nextErrors.amountCentavos ?? "Please review the highlighted fields below."
+      );
+      focusFirstInvalidField(formEl);
       return;
     }
 
+    setExpFieldErrors({});
     setExpSubmitting(true);
     try {
       const res = await fetch("/api/admin/ledger/expenses", {
@@ -277,27 +439,48 @@ export default function AdminFinancePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           fundId: expFundId,
-          category: expCategory,
+          category: trimmedCat,
           paymentChannel: expChannel,
           amountCentavos: centavos,
-          description: expDesc,
+          description: trimmedDesc,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       if (!res.ok) {
-        const d = (await res.json().catch(() => ({}))) as { error?: string };
-        const msg = d.error ?? "Failed to record expense";
-        setExpError(msg);
-        toast.error(msg);
+        const d = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          details?: Record<string, string[]>;
+        };
+        const parsed = parseApiFormError<ExpenseField>(d, {
+          fallback: "Failed to record expense",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: {
+            fundId: "fundId",
+            category: "category",
+            paymentChannel: "paymentChannel",
+            amountCentavos: "amountCentavos",
+            description: "description",
+          },
+        });
+        setExpFieldErrors(parsed.fieldErrors);
+        setExpError(parsed.formError);
+        toast.error(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formEl);
+        }
         return;
       }
+      setExpFieldErrors({});
       setExpPesos("");
       setExpDesc("");
       setExpNotice("Expense entry recorded in financial ledger.");
       toast.success("Expense entry recorded in financial ledger.");
+      invalidateCache("admin:finance:");
+      invalidateCache("admin:giving");
+      invalidateCache("admin:audit");
       await loadAll();
     } catch {
       const msg = "Network error while recording expense";
@@ -308,15 +491,24 @@ export default function AdminFinancePage() {
     }
   }
 
-  async function submitReverseExpense(e: React.FormEvent) {
+  async function submitReverseExpense(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!reverseTarget || reverseBusy) return;
+    const formEl = e.currentTarget;
     setReverseError(null);
-    if (reverseReason.trim().length < 5) {
-      setReverseError("Reversal reason must be at least 5 characters.");
+    const trimmedReason = reverseReason.trim();
+    if (trimmedReason.length < 5 || trimmedReason.length > 500) {
+      const msg =
+        trimmedReason.length < 5
+          ? "Reversal reason must be at least 5 characters."
+          : "Reversal reason must be 500 characters or fewer.";
+      setReverseFieldErrors({ reason: msg });
+      setReverseError(msg);
+      focusFirstInvalidField(formEl);
       return;
     }
 
+    setReverseFieldErrors({});
     setReverseBusy(true);
     try {
       const res = await fetch("/api/admin/ledger/adjustments", {
@@ -324,24 +516,39 @@ export default function AdminFinancePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           reverseEntryId: reverseTarget.id,
-          reason: reverseReason.trim(),
+          reason: trimmedReason,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        details?: Record<string, string[]>;
+      };
       if (!res.ok) {
-        const msg = data.error ?? "Failed to reverse expense entry";
-        setReverseError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<ReasonField>(data, {
+          fallback: "Failed to reverse expense entry",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: { reason: "reason" },
+        });
+        setReverseFieldErrors(parsed.fieldErrors);
+        setReverseError(parsed.formError);
+        toast.error(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formEl);
+        }
         return;
       }
+      setReverseFieldErrors({});
       setReverseTarget(null);
       const msg = "Counterbalancing adjustment entry posted for reversed expense.";
       setLedgerNotice(msg);
       toast.success(msg);
+      invalidateCache("admin:finance:");
+      invalidateCache("admin:giving");
+      invalidateCache("admin:audit");
       await loadAll();
     } catch {
       const msg = "Network error while reversing expense";
@@ -352,20 +559,42 @@ export default function AdminFinancePage() {
     }
   }
 
-  async function submitAdjustment(e: React.FormEvent) {
+  async function submitAdjustment(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (adjBusy) return;
+    const formEl = e.currentTarget;
     setAdjError(null);
-    const absCentavos = Math.round(Number(adjPesos) * 100);
-    if (!Number.isFinite(absCentavos) || absCentavos <= 0) {
-      setAdjError("Adjustment amount must be greater than PHP 0.00.");
-      return;
+
+    const trimmedCat = adjCategory.trim();
+    const trimmedDesc = adjDesc.trim();
+    const nextErrors: FieldErrors<AdjustmentField> = {};
+
+    if (!adjFundId) {
+      nextErrors.fundId = "Please select a fund designation.";
     }
-    if (adjDesc.trim().length < 5) {
-      setAdjError("Description must be at least 5 characters.");
+    const absCentavos = parsePositiveCentavos(adjPesos, 1);
+    if (absCentavos === null) {
+      nextErrors.amountCentavos = "Adjustment amount must be greater than PHP 0.00.";
+    }
+    if (trimmedCat.length < 2 || trimmedCat.length > 48) {
+      nextErrors.category = "Category must be 2 to 48 characters.";
+    }
+    if (trimmedDesc.length < 5 || trimmedDesc.length > 500) {
+      nextErrors.description = "Description must be 5 to 500 characters.";
+    }
+
+    if (Object.keys(nextErrors).length > 0 || absCentavos === null) {
+      setAdjFieldErrors(nextErrors);
+      setAdjError(
+        nextErrors.amountCentavos ??
+          nextErrors.description ??
+          "Please review the highlighted fields below."
+      );
+      focusFirstInvalidField(formEl);
       return;
     }
 
+    setAdjFieldErrors({});
     setAdjBusy(true);
     try {
       const signed = adjDirection === "DEBIT" ? -absCentavos : absCentavos;
@@ -374,28 +603,46 @@ export default function AdminFinancePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           fundId: adjFundId,
-          category: adjCategory,
+          category: trimmedCat,
           paymentChannel: adjChannel,
           amountCentavos: signed,
-          description: adjDesc.trim(),
+          description: trimmedDesc,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        details?: Record<string, string[]>;
+      };
       if (!res.ok) {
-        const msg = data.error ?? "Failed to post adjustment";
-        setAdjError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<AdjustmentField>(data, {
+          fallback: "Failed to post adjustment",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: {
+            fundId: "fundId",
+            amountCentavos: "amountCentavos",
+            category: "category",
+            paymentChannel: "paymentChannel",
+            description: "description",
+          },
+        });
+        setAdjFieldErrors(parsed.fieldErrors);
+        setAdjError(parsed.formError);
+        toast.error(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formEl);
+        }
         return;
       }
-      setAdjOpen(false);
-      setAdjPesos("");
-      setAdjDesc("");
+      closeAdjModal();
       setLedgerNotice("Ledger adjustment entry posted.");
       toast.success("Ledger adjustment entry posted.");
+      invalidateCache("admin:finance:");
+      invalidateCache("admin:giving");
+      invalidateCache("admin:audit");
       await loadAll();
     } catch {
       const msg = "Network error while posting ledger adjustment";
@@ -406,17 +653,40 @@ export default function AdminFinancePage() {
     }
   }
 
-  async function submitStandaloneReceipt(e: React.FormEvent) {
+  async function submitStandaloneReceipt(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (issueBusy) return;
+    const formEl = e.currentTarget;
     setIssueError(null);
 
-    const centavos = Math.round(Number(issuePesos) * 100);
-    if (!Number.isFinite(centavos) || centavos <= 0) {
-      setIssueError("Receipt amount must be greater than PHP 0.00.");
+    const trimmedPayer = issuePayerName.trim();
+    const trimmedDesc = issueDesc.trim();
+    const nextErrors: FieldErrors<IssueReceiptField> = {};
+
+    if (!issueFundId) {
+      nextErrors.fundId = "Please select a fund designation.";
+    }
+    if (trimmedPayer.length < 2 || trimmedPayer.length > 160) {
+      nextErrors.payerName = "Payer name must be 2 to 160 characters.";
+    }
+    const centavos = parsePositiveCentavos(issuePesos, 1);
+    if (centavos === null) {
+      nextErrors.amountCentavos = "Receipt amount must be greater than PHP 0.00.";
+    }
+    if (trimmedDesc.length > 300) {
+      nextErrors.description = "Memo must be 300 characters or fewer.";
+    }
+
+    if (Object.keys(nextErrors).length > 0 || centavos === null) {
+      setIssueFieldErrors(nextErrors);
+      setIssueError(
+        nextErrors.amountCentavos ?? "Please review the highlighted fields below."
+      );
+      focusFirstInvalidField(formEl);
       return;
     }
 
+    setIssueFieldErrors({});
     setIssueBusy(true);
     try {
       const res = await fetch("/api/admin/receipts", {
@@ -425,33 +695,51 @@ export default function AdminFinancePage() {
         body: JSON.stringify({
           sourceType: issueSourceType,
           fundId: issueFundId,
-          payerName: issuePayerName,
+          payerName: trimmedPayer,
           amountCentavos: centavos,
           paymentMethod: issueMethod,
-          description: issueDesc.trim() || null,
+          description: trimmedDesc || null,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
+        details?: Record<string, string[]>;
         receipt?: { orNumber: string };
+        receiptPdfUrl?: string;
       };
       if (!res.ok) {
-        const msg = data.error ?? "Failed to issue Official Receipt";
-        setIssueError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<IssueReceiptField>(data, {
+          fallback: "Failed to issue Official Receipt",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: {
+            sourceType: "sourceType",
+            fundId: "fundId",
+            payerName: "payerName",
+            amountCentavos: "amountCentavos",
+            paymentMethod: "paymentMethod",
+            description: "description",
+          },
+        });
+        setIssueFieldErrors(parsed.fieldErrors);
+        setIssueError(parsed.formError);
+        toast.error(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formEl);
+        }
         return;
       }
-      setIssueOpen(false);
-      setIssuePayerName("");
-      setIssuePesos("");
-      setIssueDesc("");
+      closeIssueModal();
       const msg = `Issued Official Receipt ${data.receipt?.orNumber ?? ""}.`;
       setReceiptNotice(msg);
+      setReceiptPdfUrl(data.receiptPdfUrl ?? null);
       toast.success(msg);
+      invalidateCache("admin:finance:");
+      invalidateCache("admin:giving");
+      invalidateCache("admin:audit");
       await loadAll();
     } catch {
       const msg = "Network error while issuing Official Receipt";
@@ -462,38 +750,63 @@ export default function AdminFinancePage() {
     }
   }
 
-  async function submitVoidReceipt(e: React.FormEvent) {
+  async function submitVoidReceipt(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!voidTarget || voidBusy) return;
+    const formEl = e.currentTarget;
     setVoidError(null);
-    if (voidReason.trim().length < 5) {
-      setVoidError("Void reason must be at least 5 characters.");
+    const trimmedReason = voidReason.trim();
+    if (trimmedReason.length < 5 || trimmedReason.length > 500) {
+      const msg =
+        trimmedReason.length < 5
+          ? "Void reason must be at least 5 characters."
+          : "Void reason must be 500 characters or fewer.";
+      setVoidFieldErrors({ reason: msg });
+      setVoidError(msg);
+      focusFirstInvalidField(formEl);
       return;
     }
 
+    setVoidFieldErrors({});
     setVoidBusy(true);
     try {
       const res = await fetch(`/api/admin/receipts/${voidTarget.id}/void`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason: voidReason.trim() }),
+        body: JSON.stringify({ reason: trimmedReason }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       if (!res.ok) {
-        const d = (await res.json().catch(() => ({}))) as { error?: string };
-        const msg = d.error ?? "Void failed";
-        setVoidError(msg);
-        toast.error(msg);
+        const d = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          details?: Record<string, string[]>;
+        };
+        const parsed = parseApiFormError<ReasonField>(d, {
+          fallback: "Void failed",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: { reason: "reason" },
+        });
+        setVoidFieldErrors(parsed.fieldErrors);
+        setVoidError(parsed.formError);
+        toast.error(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formEl);
+        }
         return;
       }
       const num = voidTarget.orNumber;
+      setVoidFieldErrors({});
       setVoidTarget(null);
       const msg = `Official Receipt ${num} voided and reversed in ledger.`;
       setReceiptNotice(msg);
+      setReceiptPdfUrl(null);
       toast.success(msg);
+      invalidateCache("admin:finance:");
+      invalidateCache("admin:giving");
+      invalidateCache("admin:audit");
       await loadAll();
     } catch {
       const msg = "Network error while voiding Official Receipt";
@@ -504,14 +817,17 @@ export default function AdminFinancePage() {
     }
   }
 
+  if (!canRead) {
+    return (
+      <AccessRestrictedCard message="You do not have permission to access financial ledger reports or official receipts." />
+    );
+  }
+
   return (
     <div className="space-y-6">
-      {loadError && (
-        <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-sm text-crimson-deep">
-          {loadError}
-        </p>
-      )}
+      {loadError && <FormAlert tone="error">{loadError}</FormAlert>}
 
+      {canViewReports && (
       <Card
         title="Financial Summary Report (Philippine Time)"
         action={
@@ -519,7 +835,13 @@ export default function AdminFinancePage() {
             <InlineRefreshBadge visible={refreshing} />
             <a
               href={`/api/admin/reports/financial?fromDate=${encodeURIComponent(fromDate)}&toDate=${encodeURIComponent(toDate)}&format=csv`}
-              className="inline-flex min-h-6 items-center whitespace-nowrap rounded-lg border border-chiseled bg-paper px-3 py-1.5 font-semibold text-ink transition-colors hover:bg-travertine"
+              aria-disabled={dateRangeInvalid || undefined}
+              onClick={(e) => {
+                if (dateRangeInvalid) e.preventDefault();
+              }}
+              className={`inline-flex min-h-6 items-center whitespace-nowrap rounded-lg border border-chiseled bg-paper px-3 py-1.5 font-semibold text-ink transition-colors hover:bg-travertine ${
+                dateRangeInvalid ? "cursor-not-allowed opacity-50" : ""
+              }`}
             >
               Export CSV
             </a>
@@ -527,38 +849,49 @@ export default function AdminFinancePage() {
               href={`/api/admin/reports/financial?fromDate=${encodeURIComponent(fromDate)}&toDate=${encodeURIComponent(toDate)}&format=pdf`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-6 items-center whitespace-nowrap rounded-lg bg-umber px-3 py-1.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
+              aria-disabled={dateRangeInvalid || undefined}
+              onClick={(e) => {
+                if (dateRangeInvalid) e.preventDefault();
+              }}
+              className={`inline-flex min-h-6 items-center whitespace-nowrap rounded-lg bg-umber px-3 py-1.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover ${
+                dateRangeInvalid ? "cursor-not-allowed opacity-50" : ""
+              }`}
             >
               Print Summary PDF
             </a>
           </div>
         }
       >
-        <div className="mb-5 flex flex-wrap items-end gap-3 text-sm">
-          <div>
-            <label htmlFor="fin-from" className="mb-1 block text-xs font-medium text-ink">
-              From Date (PHT)
-            </label>
-            <input
+        <div className="mb-5 flex flex-wrap items-start gap-3 text-sm">
+          <FormField id="fin-from" label="From Date (PHT)">
+            <Input
               id="fin-from"
               type="date"
+              uiSize="sm"
+              max={toDate || undefined}
               value={fromDate}
               onChange={(e) => setFromDate(e.target.value)}
-              className="rounded-xl border px-3 py-2"
             />
-          </div>
-          <div>
-            <label htmlFor="fin-to" className="mb-1 block text-xs font-medium text-ink">
-              To Date (PHT)
-            </label>
-            <input
+          </FormField>
+          <FormField
+            id="fin-to"
+            label="To Date (PHT)"
+            error={dateRangeInvalid ? "To Date must be on or after From Date." : undefined}
+          >
+            <Input
               id="fin-to"
               type="date"
+              uiSize="sm"
+              min={fromDate || undefined}
               value={toDate}
               onChange={(e) => setToDate(e.target.value)}
-              className="rounded-xl border px-3 py-2"
+              invalid={dateRangeInvalid}
+              aria-describedby={getFieldDescribedBy(
+                "fin-to",
+                dateRangeInvalid ? "To Date must be on or after From Date." : undefined
+              )}
             />
-          </div>
+          </FormField>
         </div>
 
         {loading && !report ? (
@@ -566,7 +899,7 @@ export default function AdminFinancePage() {
         ) : (
           report && (
           <div className="space-y-5">
-            <div className="grid gap-3 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
               <div className="rounded-xl border border-olive/25 bg-olive-wash p-4">
                 <div className="text-xs font-medium text-olive">Total Income</div>
                 <div className="tabular-nums mt-1 font-serif text-xl font-medium text-olive">
@@ -583,6 +916,12 @@ export default function AdminFinancePage() {
                 <div className="text-xs font-medium text-crimson-deep">Expenses</div>
                 <div className="tabular-nums mt-1 font-serif text-xl font-medium text-crimson-deep">
                   {report.totals.expenseFormatted}
+                </div>
+              </div>
+              <div className="rounded-xl border border-chiseled bg-limestone p-4">
+                <div className="text-xs font-medium text-muted-stone">Adjustments</div>
+                <div className="tabular-nums mt-1 font-serif text-xl font-medium text-ink">
+                  {report.totals.adjustmentFormatted ?? "PHP 0.00"}
                 </div>
               </div>
               <div className="rounded-xl border border-chiseled bg-travertine p-4">
@@ -623,33 +962,54 @@ export default function AdminFinancePage() {
           )
         )}
       </Card>
+      )}
 
       {canRecordExpense && (
         <Card title="Record Parish Expense">
-          <form onSubmit={recordExpense} className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-5">
-            <div>
-              <label htmlFor="exp-fund" className="mb-1 block text-xs font-medium text-ink">
-                Fund Designation
-              </label>
-              <select
+          <form
+            onSubmit={recordExpense}
+            noValidate
+            className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-6"
+          >
+            <FormField
+              id="exp-fund"
+              label="Fund Designation"
+              required
+              className="lg:col-span-2"
+              error={expFieldErrors.fundId}
+            >
+              <Select
                 id="exp-fund"
                 value={expFundId}
-                onChange={(e) => setExpFundId(e.target.value)}
+                onChange={(e) => {
+                  setExpFundId(e.target.value);
+                  setExpFieldErrors((prev) => omitFieldError(prev, "fundId"));
+                }}
                 required
-                className="w-full rounded-xl border px-3 py-2.5"
+                invalid={Boolean(expFieldErrors.fundId)}
+                aria-describedby={getFieldDescribedBy("exp-fund", expFieldErrors.fundId)}
               >
+                {funds.length === 0 && (
+                  <option value="" disabled>
+                    No active funds available
+                  </option>
+                )}
                 {funds.map((f) => (
                   <option key={f.id} value={f.id}>
                     {f.name}
                   </option>
                 ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="exp-cat" className="mb-1 block text-xs font-medium text-ink">
-                Category
-              </label>
-              <input
+              </Select>
+            </FormField>
+
+            <FormField
+              id="exp-cat"
+              label="Category"
+              required
+              className="lg:col-span-2"
+              error={expFieldErrors.category}
+            >
+              <Input
                 id="exp-cat"
                 type="text"
                 required
@@ -657,45 +1017,78 @@ export default function AdminFinancePage() {
                 maxLength={48}
                 placeholder="Category (UTILITIES)"
                 value={expCategory}
-                onChange={(e) => setExpCategory(e.target.value)}
-                className="w-full rounded-xl border px-3 py-2.5"
+                onChange={(e) => {
+                  setExpCategory(e.target.value);
+                  setExpFieldErrors((prev) => omitFieldError(prev, "category"));
+                }}
+                invalid={Boolean(expFieldErrors.category)}
+                aria-describedby={getFieldDescribedBy("exp-cat", expFieldErrors.category)}
               />
-            </div>
-            <div>
-              <label htmlFor="exp-channel" className="mb-1 block text-xs font-medium text-ink">
-                Disbursement Channel
-              </label>
-              <select
+            </FormField>
+
+            <FormField
+              id="exp-channel"
+              label="Disbursement Channel"
+              className="lg:col-span-2"
+              error={expFieldErrors.paymentChannel}
+            >
+              <Select
                 id="exp-channel"
                 value={expChannel}
-                onChange={(e) => setExpChannel(e.target.value as typeof expChannel)}
-                className="w-full rounded-xl border px-3 py-2.5"
+                onChange={(e) => {
+                  setExpChannel(e.target.value as typeof expChannel);
+                  setExpFieldErrors((prev) => omitFieldError(prev, "paymentChannel"));
+                }}
+                invalid={Boolean(expFieldErrors.paymentChannel)}
+                aria-describedby={getFieldDescribedBy(
+                  "exp-channel",
+                  expFieldErrors.paymentChannel
+                )}
               >
                 <option value="CASH_DISBURSEMENT">Cash Disbursement</option>
                 <option value="BANK_DISBURSEMENT">Bank Disbursement</option>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="exp-pesos" className="mb-1 block text-xs font-medium text-ink">
-                Amount (PHP)
-              </label>
-              <input
+              </Select>
+            </FormField>
+
+            <FormField
+              id="exp-pesos"
+              label="Amount (PHP)"
+              required
+              className="lg:col-span-2"
+              error={expFieldErrors.amountCentavos}
+            >
+              <Input
                 id="exp-pesos"
                 type="number"
-                min="1"
+                min="0.01"
+                max={1_000_000_000}
                 step="0.01"
                 required
+                leftAdornment="₱"
+                hideNumberSpinners
                 placeholder="Amount (PHP)"
                 value={expPesos}
-                onChange={(e) => setExpPesos(e.target.value)}
-                className="tabular-nums w-full rounded-xl border px-3 py-2.5"
+                onChange={(e) => {
+                  setExpPesos(e.target.value);
+                  setExpFieldErrors((prev) => omitFieldError(prev, "amountCentavos"));
+                }}
+                invalid={Boolean(expFieldErrors.amountCentavos)}
+                aria-describedby={getFieldDescribedBy(
+                  "exp-pesos",
+                  expFieldErrors.amountCentavos
+                )}
+                className="tabular-nums"
               />
-            </div>
-            <div>
-              <label htmlFor="exp-desc" className="mb-1 block text-xs font-medium text-ink">
-                Description
-              </label>
-              <input
+            </FormField>
+
+            <FormField
+              id="exp-desc"
+              label="Description"
+              required
+              className="sm:col-span-2 lg:col-span-4"
+              error={expFieldErrors.description}
+            >
+              <Input
                 id="exp-desc"
                 type="text"
                 required
@@ -703,14 +1096,22 @@ export default function AdminFinancePage() {
                 maxLength={500}
                 placeholder="Description"
                 value={expDesc}
-                onChange={(e) => setExpDesc(e.target.value)}
-                className="w-full rounded-xl border px-3 py-2.5"
+                onChange={(e) => {
+                  setExpDesc(e.target.value);
+                  setExpFieldErrors((prev) => omitFieldError(prev, "description"));
+                }}
+                invalid={Boolean(expFieldErrors.description)}
+                aria-describedby={getFieldDescribedBy(
+                  "exp-desc",
+                  expFieldErrors.description
+                )}
               />
-            </div>
+            </FormField>
+
             <button
               type="submit"
               disabled={expSubmitting || funds.length === 0}
-              className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60 sm:col-span-2 lg:col-span-5 lg:justify-self-start"
+              className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60 sm:col-span-2 lg:col-span-6 lg:justify-self-start"
             >
               {expSubmitting ? (
                 <>
@@ -723,18 +1124,19 @@ export default function AdminFinancePage() {
             </button>
           </form>
           {expError && (
-            <p role="alert" className="mt-3 rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
+            <FormAlert tone="error" className="mt-3">
               {expError}
-            </p>
+            </FormAlert>
           )}
           {expNotice && (
-            <p role="status" className="mt-3 rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
+            <FormAlert tone="success" className="mt-3">
               {expNotice}
-            </p>
+            </FormAlert>
           )}
         </Card>
       )}
 
+      {canViewLedger && (
       <Card
         eyebrow="Append-Only Ledger"
         title="Ledger Entries & Expenses"
@@ -745,10 +1147,7 @@ export default function AdminFinancePage() {
             {canRecordExpense && (
               <button
                 type="button"
-                onClick={() => {
-                  setAdjError(null);
-                  setAdjOpen(true);
-                }}
+                onClick={openAdjModal}
                 className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full border border-chiseled bg-paper px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-travertine"
               >
                 Post Adjustment
@@ -758,9 +1157,9 @@ export default function AdminFinancePage() {
         }
       >
         {ledgerNotice && (
-          <p role="status" className="mb-4 rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
+          <FormAlert tone="success" className="mb-4">
             {ledgerNotice}
-          </p>
+          </FormAlert>
         )}
         {loading ? (
           <SectionLoader label="Loading ledger entries..." rows={4} />
@@ -817,6 +1216,7 @@ export default function AdminFinancePage() {
                               onClick={() => {
                                 setReverseReason("");
                                 setReverseError(null);
+                                setReverseFieldErrors({});
                                 setReverseTarget(entry);
                               }}
                               className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full bg-brass-deep px-3 py-1 text-xs font-semibold text-walnut-ink hover:opacity-90"
@@ -837,7 +1237,9 @@ export default function AdminFinancePage() {
           </div>
         )}
       </Card>
+      )}
 
+      {(canViewReceipts || canViewLedger) && (
       <Card
         title="Official Receipts (Append-Only; Void Only)"
         action={
@@ -846,10 +1248,7 @@ export default function AdminFinancePage() {
             {canIssueReceipt && (
               <button
                 type="button"
-                onClick={() => {
-                  setIssueError(null);
-                  setIssueOpen(true);
-                }}
+                onClick={openIssueModal}
                 className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full bg-umber px-4 py-1.5 text-xs font-semibold text-walnut-ink hover:bg-umber-hover"
               >
                 Issue Official Receipt
@@ -859,9 +1258,19 @@ export default function AdminFinancePage() {
         }
       >
         {receiptNotice && (
-          <p role="status" className="mb-4 rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
-            {receiptNotice}
-          </p>
+          <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
+            <span>{receiptNotice}</span>
+            {receiptPdfUrl && (
+              <a
+                href={receiptPdfUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="whitespace-nowrap rounded-lg bg-olive px-3 py-1 font-semibold text-walnut-ink hover:opacity-90"
+              >
+                Print PDF
+              </a>
+            )}
+          </div>
         )}
         {loading ? (
           <SectionLoader label="Loading official receipts..." rows={4} />
@@ -879,7 +1288,14 @@ export default function AdminFinancePage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-parchment">
-              {receipts.map((r) => (
+              {receipts.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-muted-stone">
+                    No official receipts issued yet.
+                  </td>
+                </tr>
+              ) : (
+              receipts.map((r) => (
                 <tr key={r.id} className="hover:bg-limestone">
                   <td className="tabular-nums py-3 pr-4 font-mono text-umber">{r.orNumber}</td>
                   <td className="py-3 pr-4 font-medium text-ink">{r.payerName}</td>
@@ -909,6 +1325,7 @@ export default function AdminFinancePage() {
                           onClick={() => {
                             setVoidReason("");
                             setVoidError(null);
+                            setVoidFieldErrors({});
                             setVoidTarget(r);
                           }}
                           className="inline-flex min-h-6 items-center whitespace-nowrap rounded-lg bg-crimson px-2.5 py-1 font-semibold text-walnut-ink transition-colors hover:bg-crimson-deep"
@@ -919,479 +1336,565 @@ export default function AdminFinancePage() {
                     </div>
                   </td>
                 </tr>
-              ))}
+              ))
+              )}
             </tbody>
           </table>
           </div>
         )}
       </Card>
-
-      {reverseTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!reverseBusy) setReverseTarget(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="reverse-expense-title"
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2 id="reverse-expense-title" className="font-serif text-xl font-normal text-ink">
-              Reverse Parish Expense
-            </h2>
-            <p className="mt-1.5 text-xs text-muted-stone">
-              Posts a counterbalancing <span className="font-mono">ADJUSTMENT</span> credit of{" "}
-              <strong className="text-ink">
-                PHP {(Math.abs(reverseTarget.amountCentavos) / 100).toFixed(2)}
-              </strong>{" "}
-              for {reverseTarget.category} ({reverseTarget.description}).
-            </p>
-            <form onSubmit={submitReverseExpense} className="mt-5 space-y-4 text-sm">
-              <div>
-                <label htmlFor="reverse-exp-reason" className="mb-1 block text-xs font-medium text-ink">
-                  Mandatory Reversal Reason
-                </label>
-                <textarea
-                  id="reverse-exp-reason"
-                  rows={3}
-                  required
-                  minLength={5}
-                  maxLength={500}
-                  value={reverseReason}
-                  onChange={(e) => setReverseReason(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                />
-              </div>
-
-              {reverseError && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2.5 text-xs text-crimson-deep"
-                >
-                  {reverseError}
-                </p>
-              )}
-
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  disabled={reverseBusy}
-                  onClick={() => setReverseTarget(null)}
-                  className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={reverseBusy}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
-                >
-                  {reverseBusy ? (
-                    <>
-                      <Spinner className="h-3.5 w-3.5" />
-                      <span>Posting...</span>
-                    </>
-                  ) : (
-                    "Confirm Reversal"
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
       )}
 
-      {adjOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!adjBusy) setAdjOpen(false);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="post-adj-title"
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2 id="post-adj-title" className="font-serif text-xl font-normal text-ink">
-              Post Ledger Adjustment
-            </h2>
-            <form onSubmit={submitAdjustment} className="mt-5 space-y-4 text-sm">
-              <div>
-                <label htmlFor="adj-fund" className="mb-1 block text-xs font-medium text-ink">
-                  Fund Designation
-                </label>
-                <select
-                  id="adj-fund"
-                  value={adjFundId}
-                  onChange={(e) => setAdjFundId(e.target.value)}
-                  required
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                >
-                  {funds.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="adj-dir" className="mb-1 block text-xs font-medium text-ink">
-                    Direction
-                  </label>
-                  <select
-                    id="adj-dir"
-                    value={adjDirection}
-                    onChange={(e) => setAdjDirection(e.target.value as "CREDIT" | "DEBIT")}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  >
-                    <option value="CREDIT">Credit (+)</option>
-                    <option value="DEBIT">Debit (-)</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="adj-pesos" className="mb-1 block text-xs font-medium text-ink">
-                    Amount (PHP)
-                  </label>
-                  <input
-                    id="adj-pesos"
-                    type="number"
-                    min="0.01"
-                    step="0.01"
-                    required
-                    value={adjPesos}
-                    onChange={(e) => setAdjPesos(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="adj-cat" className="mb-1 block text-xs font-medium text-ink">
-                    Category
-                  </label>
-                  <input
-                    id="adj-cat"
-                    type="text"
-                    required
-                    minLength={2}
-                    value={adjCategory}
-                    onChange={(e) => setAdjCategory(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="adj-channel" className="mb-1 block text-xs font-medium text-ink">
-                    Channel
-                  </label>
-                  <select
-                    id="adj-channel"
-                    value={adjChannel}
-                    onChange={(e) => setAdjChannel(e.target.value as typeof adjChannel)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  >
-                    <option value="BANK_TRANSFER">Bank Transfer</option>
-                    <option value="CASH">Cash</option>
-                    <option value="CASH_DISBURSEMENT">Cash Disbursement</option>
-                    <option value="BANK_DISBURSEMENT">Bank Disbursement</option>
-                  </select>
-                </div>
-              </div>
-              <div>
-                <label htmlFor="adj-desc" className="mb-1 block text-xs font-medium text-ink">
-                  Adjustment Reason / Notes
-                </label>
-                <textarea
-                  id="adj-desc"
-                  rows={2}
-                  required
-                  minLength={5}
-                  value={adjDesc}
-                  onChange={(e) => setAdjDesc(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                />
-              </div>
-
-              {adjError && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2.5 text-xs text-crimson-deep"
-                >
-                  {adjError}
-                </p>
+      <FormModal
+        open={reverseTarget !== null}
+        title="Reverse Parish Expense"
+        subtitle={
+          reverseTarget
+            ? `Posts a counterbalancing ADJUSTMENT credit of PHP ${(Math.abs(reverseTarget.amountCentavos) / 100).toFixed(2)} for ${reverseTarget.category} (${reverseTarget.description}).`
+            : undefined
+        }
+        onClose={() => {
+          setReverseFieldErrors({});
+          setReverseError(null);
+          setReverseTarget(null);
+        }}
+        busy={reverseBusy}
+        size="md"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={reverseBusy}
+              onClick={() => {
+                setReverseFieldErrors({});
+                setReverseError(null);
+                setReverseTarget(null);
+              }}
+              className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="reverse-expense-form"
+              disabled={reverseBusy}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+            >
+              {reverseBusy ? (
+                <>
+                  <Spinner className="h-3.5 w-3.5" />
+                  <span>Posting...</span>
+                </>
+              ) : (
+                "Confirm Reversal"
               )}
-
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  disabled={adjBusy}
-                  onClick={() => setAdjOpen(false)}
-                  className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={adjBusy}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
-                >
-                  {adjBusy ? (
-                    <>
-                      <Spinner className="h-3.5 w-3.5" />
-                      <span>Posting...</span>
-                    </>
-                  ) : (
-                    "Save Adjustment"
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {issueOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!issueBusy) setIssueOpen(false);
-          }}
+            </button>
+          </>
+        }
+      >
+        <form
+          id="reverse-expense-form"
+          onSubmit={submitReverseExpense}
+          noValidate
+          className="space-y-4 text-sm"
         >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="issue-or-title"
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
+          <FormField
+            id="reverse-exp-reason"
+            label="Mandatory Reversal Reason"
+            required
+            hint="Minimum 5 characters."
+            charCount={{ current: reverseReason.length, max: 500 }}
+            error={reverseFieldErrors.reason}
           >
-            <h2 id="issue-or-title" className="font-serif text-xl font-normal text-ink">
-              Issue Standalone Official Receipt
-            </h2>
-            <p className="mt-1.5 text-xs text-muted-stone">
-              Issues a sequential Official Receipt and posts income to the ledger for non-donation parish fees.
-            </p>
-            <form onSubmit={submitStandaloneReceipt} className="mt-5 space-y-4 text-sm">
-              <div>
-                <label htmlFor="issue-or-source" className="mb-1 block text-xs font-medium text-ink">
-                  Fee Source Type
-                </label>
-                <select
-                  id="issue-or-source"
-                  value={issueSourceType}
-                  onChange={(e) => setIssueSourceType(e.target.value as typeof issueSourceType)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                >
-                  <option value="SACRAMENT_FEE">Sacrament Stipend / Fee</option>
-                  <option value="FACILITY_FEE">Facility Reservation Fee</option>
-                  <option value="MASS_INTENTION">Mass Intention Stipend</option>
-                  <option value="CERTIFICATE_FEE">Certificate Issuance Fee</option>
-                </select>
-              </div>
-              <div>
-                <label htmlFor="issue-or-fund" className="mb-1 block text-xs font-medium text-ink">
-                  Fund Designation
-                </label>
-                <select
-                  id="issue-or-fund"
-                  value={issueFundId}
-                  onChange={(e) => setIssueFundId(e.target.value)}
-                  required
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                >
-                  {funds.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="issue-or-payer" className="mb-1 block text-xs font-medium text-ink">
-                  Payer Full Name
-                </label>
-                <input
-                  id="issue-or-payer"
-                  type="text"
-                  required
-                  minLength={2}
-                  value={issuePayerName}
-                  onChange={(e) => setIssuePayerName(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="issue-or-pesos" className="mb-1 block text-xs font-medium text-ink">
-                    Amount (PHP)
-                  </label>
-                  <input
-                    id="issue-or-pesos"
-                    type="number"
-                    min="1"
-                    step="0.01"
-                    required
-                    value={issuePesos}
-                    onChange={(e) => setIssuePesos(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="issue-or-method" className="mb-1 block text-xs font-medium text-ink">
-                    Payment Method
-                  </label>
-                  <select
-                    id="issue-or-method"
-                    value={issueMethod}
-                    onChange={(e) => setIssueMethod(e.target.value as typeof issueMethod)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  >
-                    <option value="CASH">Cash</option>
-                    <option value="BANK_TRANSFER">Bank Transfer</option>
-                    <option value="GCASH">GCash</option>
-                    <option value="MAYA">Maya</option>
-                    <option value="QRPH">QRPh</option>
-                    <option value="CARD">Card</option>
-                  </select>
-                </div>
-              </div>
-              <div>
-                <label htmlFor="issue-or-desc" className="mb-1 block text-xs font-medium text-ink">
-                  Memo (optional)
-                </label>
-                <input
-                  id="issue-or-desc"
-                  type="text"
-                  maxLength={300}
-                  value={issueDesc}
-                  onChange={(e) => setIssueDesc(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                />
-              </div>
-
-              {issueError && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2.5 text-xs text-crimson-deep"
-                >
-                  {issueError}
-                </p>
+            <Textarea
+              id="reverse-exp-reason"
+              rows={3}
+              required
+              minLength={5}
+              maxLength={500}
+              value={reverseReason}
+              onChange={(e) => {
+                setReverseReason(e.target.value);
+                setReverseFieldErrors((prev) => omitFieldError(prev, "reason"));
+              }}
+              invalid={Boolean(reverseFieldErrors.reason)}
+              aria-describedby={getFieldDescribedBy(
+                "reverse-exp-reason",
+                reverseFieldErrors.reason,
+                "Minimum 5 characters."
               )}
+            />
+          </FormField>
 
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  disabled={issueBusy}
-                  onClick={() => setIssueOpen(false)}
-                  className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={issueBusy}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
-                >
-                  {issueBusy ? (
-                    <>
-                      <Spinner className="h-3.5 w-3.5" />
-                      <span>Issuing...</span>
-                    </>
-                  ) : (
-                    "Issue Receipt"
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+          {reverseError && <FormAlert tone="error">{reverseError}</FormAlert>}
+        </form>
+      </FormModal>
 
-      {voidTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!voidBusy) setVoidTarget(null);
-          }}
+      <FormModal
+        open={adjOpen}
+        title="Post Ledger Adjustment"
+        onClose={closeAdjModal}
+        busy={adjBusy}
+        size="md"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={adjBusy}
+              onClick={closeAdjModal}
+              className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="post-adj-form"
+              disabled={adjBusy || funds.length === 0}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+            >
+              {adjBusy ? (
+                <>
+                  <Spinner className="h-3.5 w-3.5" />
+                  <span>Posting...</span>
+                </>
+              ) : (
+                "Save Adjustment"
+              )}
+            </button>
+          </>
+        }
+      >
+        <form
+          id="post-adj-form"
+          onSubmit={submitAdjustment}
+          noValidate
+          className="space-y-4 text-sm"
         >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="void-receipt-title"
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
+          <FormField
+            id="adj-fund"
+            label="Fund Designation"
+            required
+            error={adjFieldErrors.fundId}
           >
-            <h2 id="void-receipt-title" className="font-serif text-xl font-normal text-ink">
-              Void Official Receipt ({voidTarget.orNumber})
-            </h2>
-            <p className="mt-1.5 text-xs text-muted-stone">
-              Payer: <strong className="text-ink">{voidTarget.payerName}</strong> · PHP{" "}
-              {(voidTarget.amountCentavos / 100).toFixed(2)}. This permanently voids the OR, reverses its income in the ledger, and voids any linked donation.
-            </p>
-            <form onSubmit={submitVoidReceipt} className="mt-5 space-y-4 text-sm">
-              <div>
-                <label htmlFor="void-receipt-reason" className="mb-1 block text-xs font-medium text-ink">
-                  Mandatory Void Reason
-                </label>
-                <textarea
-                  id="void-receipt-reason"
-                  rows={3}
-                  required
-                  minLength={5}
-                  maxLength={500}
-                  value={voidReason}
-                  onChange={(e) => setVoidReason(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                />
-              </div>
-
-              {voidError && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2.5 text-xs text-crimson-deep"
-                >
-                  {voidError}
-                </p>
+            <Select
+              id="adj-fund"
+              value={adjFundId}
+              onChange={(e) => {
+                setAdjFundId(e.target.value);
+                setAdjFieldErrors((prev) => omitFieldError(prev, "fundId"));
+              }}
+              required
+              invalid={Boolean(adjFieldErrors.fundId)}
+              aria-describedby={getFieldDescribedBy("adj-fund", adjFieldErrors.fundId)}
+            >
+              {funds.length === 0 && (
+                <option value="" disabled>
+                  No active funds available
+                </option>
               )}
+              {funds.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </Select>
+          </FormField>
 
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  disabled={voidBusy}
-                  onClick={() => setVoidTarget(null)}
-                  className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={voidBusy}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-crimson px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-crimson-deep disabled:opacity-60"
-                >
-                  {voidBusy ? (
-                    <>
-                      <Spinner className="h-3.5 w-3.5" />
-                      <span>Voiding...</span>
-                    </>
-                  ) : (
-                    "Confirm Void"
-                  )}
-                </button>
-              </div>
-            </form>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField id="adj-dir" label="Direction">
+              <Select
+                id="adj-dir"
+                value={adjDirection}
+                onChange={(e) => setAdjDirection(e.target.value as "CREDIT" | "DEBIT")}
+              >
+                <option value="CREDIT">Credit (+)</option>
+                <option value="DEBIT">Debit (-)</option>
+              </Select>
+            </FormField>
+
+            <FormField
+              id="adj-pesos"
+              label="Amount (PHP)"
+              required
+              error={adjFieldErrors.amountCentavos}
+            >
+              <Input
+                id="adj-pesos"
+                type="number"
+                min="0.01"
+                max={1_000_000_000}
+                step="0.01"
+                required
+                leftAdornment="₱"
+                hideNumberSpinners
+                value={adjPesos}
+                onChange={(e) => {
+                  setAdjPesos(e.target.value);
+                  setAdjFieldErrors((prev) => omitFieldError(prev, "amountCentavos"));
+                }}
+                invalid={Boolean(adjFieldErrors.amountCentavos)}
+                aria-describedby={getFieldDescribedBy(
+                  "adj-pesos",
+                  adjFieldErrors.amountCentavos
+                )}
+                className="tabular-nums"
+              />
+            </FormField>
           </div>
-        </div>
-      )}
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField
+              id="adj-cat"
+              label="Category"
+              required
+              error={adjFieldErrors.category}
+            >
+              <Input
+                id="adj-cat"
+                type="text"
+                required
+                minLength={2}
+                maxLength={48}
+                value={adjCategory}
+                onChange={(e) => {
+                  setAdjCategory(e.target.value);
+                  setAdjFieldErrors((prev) => omitFieldError(prev, "category"));
+                }}
+                invalid={Boolean(adjFieldErrors.category)}
+                aria-describedby={getFieldDescribedBy("adj-cat", adjFieldErrors.category)}
+              />
+            </FormField>
+
+            <FormField
+              id="adj-channel"
+              label="Channel"
+              error={adjFieldErrors.paymentChannel}
+            >
+              <Select
+                id="adj-channel"
+                value={adjChannel}
+                onChange={(e) => {
+                  setAdjChannel(e.target.value as typeof adjChannel);
+                  setAdjFieldErrors((prev) => omitFieldError(prev, "paymentChannel"));
+                }}
+                invalid={Boolean(adjFieldErrors.paymentChannel)}
+                aria-describedby={getFieldDescribedBy(
+                  "adj-channel",
+                  adjFieldErrors.paymentChannel
+                )}
+              >
+                <option value="BANK_TRANSFER">Bank Transfer</option>
+                <option value="CASH">Cash</option>
+                <option value="CASH_DISBURSEMENT">Cash Disbursement</option>
+                <option value="BANK_DISBURSEMENT">Bank Disbursement</option>
+              </Select>
+            </FormField>
+          </div>
+
+          <FormField
+            id="adj-desc"
+            label="Adjustment Reason / Notes"
+            required
+            hint="Minimum 5 characters."
+            charCount={{ current: adjDesc.length, max: 500 }}
+            error={adjFieldErrors.description}
+          >
+            <Textarea
+              id="adj-desc"
+              rows={2}
+              required
+              minLength={5}
+              maxLength={500}
+              value={adjDesc}
+              onChange={(e) => {
+                setAdjDesc(e.target.value);
+                setAdjFieldErrors((prev) => omitFieldError(prev, "description"));
+              }}
+              invalid={Boolean(adjFieldErrors.description)}
+              aria-describedby={getFieldDescribedBy(
+                "adj-desc",
+                adjFieldErrors.description,
+                "Minimum 5 characters."
+              )}
+            />
+          </FormField>
+
+          {adjError && <FormAlert tone="error">{adjError}</FormAlert>}
+        </form>
+      </FormModal>
+
+      <FormModal
+        open={issueOpen}
+        title="Issue Standalone Official Receipt"
+        subtitle="Issues a sequential Official Receipt and posts income to the ledger for non-donation parish fees."
+        onClose={closeIssueModal}
+        busy={issueBusy}
+        size="md"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={issueBusy}
+              onClick={closeIssueModal}
+              className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="issue-or-form"
+              disabled={issueBusy || funds.length === 0}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+            >
+              {issueBusy ? (
+                <>
+                  <Spinner className="h-3.5 w-3.5" />
+                  <span>Issuing...</span>
+                </>
+              ) : (
+                "Issue Receipt"
+              )}
+            </button>
+          </>
+        }
+      >
+        <form
+          id="issue-or-form"
+          onSubmit={submitStandaloneReceipt}
+          noValidate
+          className="space-y-4 text-sm"
+        >
+          <FormField id="issue-or-source" label="Fee Source Type">
+            <Select
+              id="issue-or-source"
+              value={issueSourceType}
+              onChange={(e) => setIssueSourceType(e.target.value as typeof issueSourceType)}
+            >
+              <option value="SACRAMENT_FEE">Sacrament Stipend / Fee</option>
+              <option value="FACILITY_FEE">Facility Reservation Fee</option>
+              <option value="MASS_INTENTION">Mass Intention Stipend</option>
+              <option value="CERTIFICATE_FEE">Certificate Issuance Fee</option>
+            </Select>
+          </FormField>
+
+          <FormField
+            id="issue-or-fund"
+            label="Fund Designation"
+            required
+            error={issueFieldErrors.fundId}
+          >
+            <Select
+              id="issue-or-fund"
+              value={issueFundId}
+              onChange={(e) => {
+                setIssueFundId(e.target.value);
+                setIssueFieldErrors((prev) => omitFieldError(prev, "fundId"));
+              }}
+              required
+              invalid={Boolean(issueFieldErrors.fundId)}
+              aria-describedby={getFieldDescribedBy(
+                "issue-or-fund",
+                issueFieldErrors.fundId
+              )}
+            >
+              {funds.length === 0 && (
+                <option value="" disabled>
+                  No active funds available
+                </option>
+              )}
+              {funds.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+
+          <FormField
+            id="issue-or-payer"
+            label="Payer Full Name"
+            required
+            error={issueFieldErrors.payerName}
+          >
+            <Input
+              id="issue-or-payer"
+              type="text"
+              required
+              minLength={2}
+              maxLength={160}
+              value={issuePayerName}
+              onChange={(e) => {
+                setIssuePayerName(e.target.value);
+                setIssueFieldErrors((prev) => omitFieldError(prev, "payerName"));
+              }}
+              invalid={Boolean(issueFieldErrors.payerName)}
+              aria-describedby={getFieldDescribedBy(
+                "issue-or-payer",
+                issueFieldErrors.payerName
+              )}
+            />
+          </FormField>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField
+              id="issue-or-pesos"
+              label="Amount (PHP)"
+              required
+              error={issueFieldErrors.amountCentavos}
+            >
+              <Input
+                id="issue-or-pesos"
+                type="number"
+                min="0.01"
+                max={1_000_000_000}
+                step="0.01"
+                required
+                leftAdornment="₱"
+                hideNumberSpinners
+                value={issuePesos}
+                onChange={(e) => {
+                  setIssuePesos(e.target.value);
+                  setIssueFieldErrors((prev) => omitFieldError(prev, "amountCentavos"));
+                }}
+                invalid={Boolean(issueFieldErrors.amountCentavos)}
+                aria-describedby={getFieldDescribedBy(
+                  "issue-or-pesos",
+                  issueFieldErrors.amountCentavos
+                )}
+                className="tabular-nums"
+              />
+            </FormField>
+
+            <FormField id="issue-or-method" label="Payment Method">
+              <Select
+                id="issue-or-method"
+                value={issueMethod}
+                onChange={(e) => setIssueMethod(e.target.value as typeof issueMethod)}
+              >
+                <option value="CASH">Cash</option>
+                <option value="BANK_TRANSFER">Bank Transfer</option>
+                <option value="GCASH">GCash</option>
+                <option value="MAYA">Maya</option>
+                <option value="QRPH">QRPh</option>
+                <option value="CARD">Card</option>
+              </Select>
+            </FormField>
+          </div>
+
+          <FormField
+            id="issue-or-desc"
+            label="Memo"
+            optionalLabel="optional"
+            charCount={{ current: issueDesc.length, max: 300 }}
+            error={issueFieldErrors.description}
+          >
+            <Input
+              id="issue-or-desc"
+              type="text"
+              maxLength={300}
+              value={issueDesc}
+              onChange={(e) => {
+                setIssueDesc(e.target.value);
+                setIssueFieldErrors((prev) => omitFieldError(prev, "description"));
+              }}
+              invalid={Boolean(issueFieldErrors.description)}
+              aria-describedby={getFieldDescribedBy(
+                "issue-or-desc",
+                issueFieldErrors.description
+              )}
+            />
+          </FormField>
+
+          {issueError && <FormAlert tone="error">{issueError}</FormAlert>}
+        </form>
+      </FormModal>
+
+      <FormModal
+        open={voidTarget !== null}
+        title={
+          voidTarget ? `Void Official Receipt (${voidTarget.orNumber})` : "Void Official Receipt"
+        }
+        subtitle={
+          voidTarget
+            ? `Payer: ${voidTarget.payerName} · PHP ${(voidTarget.amountCentavos / 100).toFixed(2)}. This permanently voids the OR, reverses its income in the ledger, and voids any linked donation.`
+            : undefined
+        }
+        onClose={() => {
+          setVoidFieldErrors({});
+          setVoidError(null);
+          setVoidTarget(null);
+        }}
+        busy={voidBusy}
+        size="md"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={voidBusy}
+              onClick={() => {
+                setVoidFieldErrors({});
+                setVoidError(null);
+                setVoidTarget(null);
+              }}
+              className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="void-receipt-form"
+              disabled={voidBusy}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-crimson px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-crimson-deep disabled:opacity-60"
+            >
+              {voidBusy ? (
+                <>
+                  <Spinner className="h-3.5 w-3.5" />
+                  <span>Voiding...</span>
+                </>
+              ) : (
+                "Confirm Void"
+              )}
+            </button>
+          </>
+        }
+      >
+        <form
+          id="void-receipt-form"
+          onSubmit={submitVoidReceipt}
+          noValidate
+          className="space-y-4 text-sm"
+        >
+          <FormField
+            id="void-receipt-reason"
+            label="Mandatory Void Reason"
+            required
+            hint="Minimum 5 characters."
+            charCount={{ current: voidReason.length, max: 500 }}
+            error={voidFieldErrors.reason}
+          >
+            <Textarea
+              id="void-receipt-reason"
+              rows={3}
+              required
+              minLength={5}
+              maxLength={500}
+              value={voidReason}
+              onChange={(e) => {
+                setVoidReason(e.target.value);
+                setVoidFieldErrors((prev) => omitFieldError(prev, "reason"));
+              }}
+              invalid={Boolean(voidFieldErrors.reason)}
+              aria-describedby={getFieldDescribedBy(
+                "void-receipt-reason",
+                voidFieldErrors.reason,
+                "Minimum 5 characters."
+              )}
+            />
+          </FormField>
+
+          {voidError && <FormAlert tone="error">{voidError}</FormAlert>}
+        </form>
+      </FormModal>
     </div>
   );
 }

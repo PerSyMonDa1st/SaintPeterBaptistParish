@@ -19,10 +19,35 @@ const STATUS_PRECEDENCE: Record<string, number> = {
   PENDING_APPROVAL: 20,
 };
 
-export function resolveStatusPrecedence(localStatus: string, remoteStatus: string): string {
+export function resolveStatusPrecedence(
+  localStatus: string,
+  remoteStatus: string,
+  tieBreaker?: {
+    localUpdatedAt?: Date | null;
+    remoteUpdatedAt?: Date | null;
+  }
+): string {
+  if (localStatus === remoteStatus) return localStatus;
   const localRank = STATUS_PRECEDENCE[localStatus] ?? 0;
   const remoteRank = STATUS_PRECEDENCE[remoteStatus] ?? 0;
-  return remoteRank > localRank ? remoteStatus : localStatus;
+  if (remoteRank !== localRank) {
+    return remoteRank > localRank ? remoteStatus : localStatus;
+  }
+
+  const localMs = tieBreaker?.localUpdatedAt?.getTime();
+  const remoteMs = tieBreaker?.remoteUpdatedAt?.getTime();
+  if (
+    typeof localMs === "number" &&
+    typeof remoteMs === "number" &&
+    Number.isFinite(localMs) &&
+    Number.isFinite(remoteMs) &&
+    remoteMs !== localMs
+  ) {
+    return remoteMs > localMs ? remoteStatus : localStatus;
+  }
+
+  // Deterministic commutative tie-breaker so both nodes converge identically.
+  return remoteStatus.localeCompare(localStatus) < 0 ? remoteStatus : localStatus;
 }
 
 export function resolveMutableLww(

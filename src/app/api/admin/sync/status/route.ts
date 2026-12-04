@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { desc, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { staffUsers } from "@/db/schema/auth";
 import { documentAttachments } from "@/db/schema/documents-notifications";
@@ -21,13 +21,14 @@ export async function GET(req: NextRequest) {
     const [
       [{ count: pendingOutboxCount }],
       [{ count: pendingBlobCount }],
+      [{ count: unresolvedConflictCount }],
       unresolvedConflicts,
       recentResolvedConflicts,
     ] = await Promise.all([
       db
         .select({ count: sql<number>`count(*)::int` })
         .from(syncOutbox)
-        .where(gt(syncOutbox.seqId, lastPushedSeqId)),
+        .where(and(eq(syncOutbox.originNode, env.NODE_ORIGIN), gt(syncOutbox.seqId, lastPushedSeqId))),
       db
         .select({ count: sql<number>`count(*)::int` })
         .from(documentAttachments)
@@ -36,6 +37,10 @@ export async function GET(req: NextRequest) {
             ? isNull(documentAttachments.cloudSyncedAt)
             : isNull(documentAttachments.localSyncedAt)
         ),
+      db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(syncConflicts)
+        .where(isNull(syncConflicts.resolvedAt)),
       db
         .select()
         .from(syncConflicts)
@@ -66,6 +71,7 @@ export async function GET(req: NextRequest) {
       checkpoint,
       pendingOutboxCount,
       pendingBlobCount,
+      unresolvedConflictCount,
       unresolvedConflicts,
       recentResolvedConflicts,
       canTrigger: hasCapability(user.role, "sync:trigger"),

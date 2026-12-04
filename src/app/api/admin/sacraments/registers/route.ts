@@ -6,9 +6,10 @@ import { sacramentalRegisters } from "@/db/schema/sacraments";
 import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
-import { jsonError, jsonOk } from "@/lib/http";
+import { extractPgCode, HttpError, jsonError, jsonOk } from "@/lib/http";
 import { uuidv7 } from "@/lib/ids";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
+import { isValidCalendarDate } from "@/lib/time-slots";
 import "@/lib/sacraments/service";
 
 const registerSchema = z.object({
@@ -16,7 +17,10 @@ const registerSchema = z.object({
   bookNumber: z.string().trim().min(1).max(32),
   pageNumber: z.string().trim().min(1).max(32),
   lineNumber: z.string().trim().min(1).max(32),
-  sacramentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  sacramentDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine(isValidCalendarDate, "Invalid calendar date"),
   subjectFullName: z.string().trim().min(2).max(200),
   secondaryFullName: z.string().trim().max(200).nullable().optional(),
   celebrantName: z.string().trim().min(2).max(160),
@@ -108,6 +112,11 @@ export async function POST(req: NextRequest) {
 
     return jsonOk({ register: row }, 201);
   } catch (err) {
+    if (extractPgCode(err) === "23505") {
+      return jsonError(
+        new HttpError(409, "A register entry for this Sacrament, Book, Page, and Line already exists.")
+      );
+    }
     return jsonError(err);
   }
 }

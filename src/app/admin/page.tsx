@@ -231,7 +231,7 @@ export default async function AdminDashboardPage() {
         </p>
       )}
 
-      {metrics.length > 0 && <AdminDashboardMetrics metrics={metrics} />}
+      {!dbError && metrics.length > 0 && <AdminDashboardMetrics metrics={metrics} />}
 
       <InView>
         <Card

@@ -32,6 +32,7 @@ export const notificationOutbox = pgTable("notification_outbox", {
   attemptCount: smallint("attempt_count").notNull().default(0),
   providerMessageId: varchar("provider_message_id", { length: 160 }),
   lastError: text("last_error"),
+  claimedAt: timestamp("claimed_at", { withTimezone: true }),
   sentAt: timestamp("sent_at", { withTimezone: true }),
   originNode: nodeOriginEnum("origin_node").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

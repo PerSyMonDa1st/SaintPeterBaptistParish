@@ -11,27 +11,36 @@ import { uuidv7 } from "@/lib/ids";
 import { safeRevalidatePath, safeRevalidatePaths } from "@/lib/revalidate";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 
+const safeCoverImageSchema = z
+  .string()
+  .trim()
+  .refine(
+    (v) =>
+      v === "" ||
+      (v.startsWith("/images/") &&
+        !v.includes("..") &&
+        !v.includes("\\") &&
+        !/%2e|%2f|%5c/i.test(v)),
+    "Cover image must reference a valid local /images/ path"
+  )
+  .nullable()
+  .optional();
+
 const createBlogSchema = z.object({
   title: z.string().trim().min(3).max(200),
   slug: z.string().trim().min(2).max(160).optional(),
   category: z.enum(["HOMILY", "PARISH_NEWS", "FORMATION", "MINISTRY_STORY", "ANNOUNCEMENT"]),
   excerpt: z.string().trim().min(10).max(500),
   content: z.string().trim().min(20).max(20000),
-  coverImage: z
-    .string()
-    .trim()
-    .refine(
-      (v) => v === "" || v.startsWith("/images/"),
-      "Cover image must reference a local /images/ path"
-    )
-    .nullable()
-    .optional(),
+  coverImage: safeCoverImageSchema,
   authorName: z.string().trim().min(2).max(120),
   status: z.enum(["DRAFT", "PUBLISHED", "ARCHIVED"]).default("PUBLISHED"),
 });
 
 function toSlug(input: string): string {
   const base = input
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
@@ -61,44 +70,48 @@ export async function POST(req: NextRequest) {
     const originNode = getEnv().NODE_ORIGIN;
     const now = new Date();
     const id = uuidv7();
+    const requestedSlug = toSlug(body.slug || body.title);
 
-    let slug = toSlug(body.slug || body.title);
-    const collision = await db
-      .select({ id: blogPosts.id })
-      .from(blogPosts)
-      .where(eq(blogPosts.slug, slug))
-      .limit(1);
-    if (collision[0]) {
-      slug = `${slug.slice(0, 145)}-${id.slice(-6)}`;
-    }
+    const row = await db.transaction(async (tx) => {
+      let slug = requestedSlug;
+      const collision = await tx
+        .select({ id: blogPosts.id })
+        .from(blogPosts)
+        .where(eq(blogPosts.slug, slug))
+        .limit(1);
+      if (collision[0]) {
+        slug = `${slug.slice(0, 145)}-${id.slice(-6)}`;
+      }
 
-    const row = {
-      id,
-      slug,
-      title: body.title,
-      category: body.category,
-      excerpt: body.excerpt,
-      content: body.content,
-      coverImage: body.coverImage && body.coverImage.length > 0 ? body.coverImage : "/images/hero-sanctuary.jpg",
-      authorName: body.authorName,
-      status: body.status,
-      publishedAt: body.status === "PUBLISHED" ? now : null,
-      authorId: user.id,
-      originNode,
-      updatedAt: now,
-      createdAt: now,
-    };
+      const nextRow = {
+        id,
+        slug,
+        title: body.title,
+        category: body.category,
+        excerpt: body.excerpt,
+        content: body.content,
+        coverImage:
+          body.coverImage && body.coverImage.length > 0
+            ? body.coverImage
+            : "/images/hero-sanctuary.jpg",
+        authorName: body.authorName,
+        status: body.status,
+        publishedAt: body.status === "PUBLISHED" ? now : null,
+        authorId: user.id,
+        originNode,
+        updatedAt: now,
+        createdAt: now,
+      };
 
-    await db.transaction(async (tx) => {
-      await tx.insert(blogPosts).values(row);
+      await tx.insert(blogPosts).values(nextRow);
       await emitOutboxEvent(tx, {
         entityType: "blog_posts",
         entityId: id,
         operation: "UPSERT",
         originNode,
         payload: {
-          ...row,
-          publishedAt: row.publishedAt?.toISOString() ?? null,
+          ...nextRow,
+          publishedAt: nextRow.publishedAt?.toISOString() ?? null,
           updatedAt: now.toISOString(),
           createdAt: now.toISOString(),
         },
@@ -109,9 +122,11 @@ export async function POST(req: NextRequest) {
         action: "BLOG_POST_CREATED",
         entityType: "blog_posts",
         entityId: id,
-        afterState: row,
+        afterState: nextRow,
         originNode,
       });
+
+      return nextRow;
     });
 
     safeRevalidatePaths(["/", "/bulletins"]);

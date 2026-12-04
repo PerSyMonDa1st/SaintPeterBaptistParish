@@ -6,20 +6,30 @@ import { funds, pledges } from "@/db/schema/finance";
 import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
+import { MAX_CENTAVOS } from "@/lib/finance/centavos";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { generateTrackingCode, uuidv7 } from "@/lib/ids";
 import { enqueueNotification } from "@/lib/notifications/enqueue";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
+import { isValidCalendarDate } from "@/lib/time-slots";
 
 const createPledgeSchema = z.object({
   fundId: z.string().uuid(),
   donorName: z.string().trim().min(1).max(160),
-  donorEmail: z.string().trim().email().nullable().optional(),
+  donorEmail: z.string().trim().email().max(255).nullable().optional(),
   donorPhone: z.string().trim().max(40).nullable().optional(),
-  amountCentavos: z.number().int().positive(),
+  amountCentavos: z.number().int().positive().max(MAX_CENTAVOS),
   frequency: z.enum(["WEEKLY", "MONTHLY", "QUARTERLY", "ANNUAL"]),
-  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  startDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine(isValidCalendarDate, "Invalid calendar date"),
+  endDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine(isValidCalendarDate, "Invalid calendar date")
+    .nullable()
+    .optional(),
   status: z.enum(["ACTIVE", "PAUSED"]).optional().default("ACTIVE"),
 });
 

@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { donations, funds } from "@/db/schema/finance";
@@ -41,7 +41,12 @@ export async function POST(
     const now = new Date();
 
     const result = await getDb().transaction(async (tx) => {
-      const existingRows = await tx.select().from(donations).where(eq(donations.id, id)).limit(1);
+      const existingRows = await tx
+        .select()
+        .from(donations)
+        .where(eq(donations.id, id))
+        .for("update")
+        .limit(1);
       const donation = existingRows[0];
       if (!donation) throw new HttpError(404, "Donation not found");
       if (donation.status !== "PENDING_VERIFICATION") {
@@ -52,7 +57,7 @@ export async function POST(
         ? `${donation.notes ? `${donation.notes}\n` : ""}Verification note: ${body.reason}`
         : donation.notes;
 
-      await tx
+      const updatedRows = await tx
         .update(donations)
         .set({
           status: body.decision,
@@ -61,7 +66,11 @@ export async function POST(
           notes: nextNotes,
           updatedAt: now,
         })
-        .where(eq(donations.id, id));
+        .where(and(eq(donations.id, id), eq(donations.status, "PENDING_VERIFICATION")))
+        .returning({ id: donations.id });
+      if (!updatedRows[0]) {
+        throw new HttpError(409, "Donation verification was already processed concurrently");
+      }
 
       await emitOutboxEvent(tx, {
         entityType: "donations",

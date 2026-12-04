@@ -6,7 +6,7 @@ import { blogPosts } from "@/db/schema/blogs";
 import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
-import { HttpError, jsonError, jsonOk } from "@/lib/http";
+import { extractPgCode, HttpError, jsonError, jsonOk } from "@/lib/http";
 import { safeRevalidatePath, safeRevalidatePaths } from "@/lib/revalidate";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 import { isValidUuid } from "@/lib/time-slots";
@@ -20,7 +20,15 @@ const updateBlogSchema = z
     coverImage: z
       .string()
       .trim()
-      .refine((v) => v === "" || v.startsWith("/images/"), "Cover image must reference a local /images/ path")
+      .refine(
+        (v) =>
+          v === "" ||
+          (v.startsWith("/images/") &&
+            !v.includes("..") &&
+            !v.includes("\\") &&
+            !/%2e|%2f|%5c/i.test(v)),
+        "Cover image must reference a valid local /images/ path"
+      )
       .nullable()
       .optional(),
     authorName: z.string().trim().min(2).max(120).optional(),
@@ -63,44 +71,44 @@ export async function PATCH(
     const originNode = getEnv().NODE_ORIGIN;
     const now = new Date();
 
-    const existingRows = await db.select().from(blogPosts).where(eq(blogPosts.id, id)).limit(1);
-    const existing = existingRows[0];
-    if (!existing) {
-      throw new HttpError(404, "Blog post not found");
-    }
+    const updatedPost = await db.transaction(async (tx) => {
+      const existingRows = await tx.select().from(blogPosts).where(eq(blogPosts.id, id)).limit(1);
+      const existing = existingRows[0];
+      if (!existing) {
+        throw new HttpError(404, "Blog post not found");
+      }
 
-    const nextStatus = body.status ?? existing.status;
-    const nextPublishedAt =
-      nextStatus === "PUBLISHED" ? (existing.publishedAt ?? now) : existing.publishedAt;
+      const nextStatus = body.status ?? existing.status;
+      const nextPublishedAt =
+        nextStatus === "PUBLISHED" ? (existing.publishedAt ?? now) : existing.publishedAt;
 
-    const updatedValues = {
-      title: body.title ?? existing.title,
-      category: body.category ?? existing.category,
-      excerpt: body.excerpt ?? existing.excerpt,
-      content: body.content ?? existing.content,
-      coverImage:
-        body.coverImage === undefined
-          ? existing.coverImage
-          : body.coverImage && body.coverImage.length > 0
-            ? body.coverImage
-            : null,
-      authorName: body.authorName ?? existing.authorName,
-      status: nextStatus,
-      publishedAt: nextPublishedAt,
-      originNode,
-      updatedAt: now,
-    };
+      const updatedValues = {
+        title: body.title ?? existing.title,
+        category: body.category ?? existing.category,
+        excerpt: body.excerpt ?? existing.excerpt,
+        content: body.content ?? existing.content,
+        coverImage:
+          body.coverImage === undefined
+            ? existing.coverImage
+            : body.coverImage && body.coverImage.length > 0
+              ? body.coverImage
+              : null,
+        authorName: body.authorName ?? existing.authorName,
+        status: nextStatus,
+        publishedAt: nextPublishedAt,
+        originNode,
+        updatedAt: now,
+      };
 
-    await db.transaction(async (tx) => {
-      await tx.update(blogPosts).set(updatedValues).where(eq(blogPosts.id, id));
+      const rows = await tx.update(blogPosts).set(updatedValues).where(eq(blogPosts.id, id)).returning();
+      const updated = rows[0] ?? { ...existing, ...updatedValues };
       await emitOutboxEvent(tx, {
         entityType: "blog_posts",
         entityId: id,
         operation: "UPSERT",
         originNode,
         payload: {
-          ...existing,
-          ...updatedValues,
+          ...updated,
           publishedAt: nextPublishedAt?.toISOString() ?? null,
           updatedAt: now.toISOString(),
           createdAt: existing.createdAt.toISOString(),
@@ -113,14 +121,16 @@ export async function PATCH(
         entityType: "blog_posts",
         entityId: id,
         beforeState: existing,
-        afterState: updatedValues,
+        afterState: updated,
         originNode,
       });
+
+      return updated;
     });
 
     safeRevalidatePaths(["/", "/bulletins"]);
     safeRevalidatePath("/bulletins/[slug]", "page");
-    return jsonOk({ post: { ...existing, ...updatedValues } });
+    return jsonOk({ post: updatedPost });
   } catch (err) {
     return jsonError(err);
   }
@@ -147,7 +157,14 @@ export async function DELETE(
         throw new HttpError(404, "Blog post not found");
       }
 
-      await tx.delete(blogPosts).where(eq(blogPosts.id, id));
+      try {
+        await tx.delete(blogPosts).where(eq(blogPosts.id, id));
+      } catch (err) {
+        if (extractPgCode(err) === "23503") {
+          throw new HttpError(409, "Cannot delete blog post while referenced by other records.");
+        }
+        throw err;
+      }
 
       await emitOutboxEvent(tx, {
         entityType: "blog_posts",
@@ -155,11 +172,9 @@ export async function DELETE(
         operation: "UPSERT",
         originNode,
         payload: {
-          ...existing,
-          status: "ARCHIVED",
-          publishedAt: existing.publishedAt?.toISOString() ?? null,
+          id,
+          _deleted: true,
           updatedAt: now.toISOString(),
-          createdAt: existing.createdAt.toISOString(),
         },
       });
 

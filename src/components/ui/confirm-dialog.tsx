@@ -12,6 +12,7 @@ export interface ConfirmDialogProps {
   tone?: "danger" | "primary";
   busy?: boolean;
   error?: string | null;
+  children?: React.ReactNode;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
 }
@@ -25,6 +26,7 @@ export function ConfirmDialog({
   tone = "danger",
   busy = false,
   error = null,
+  children,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -62,7 +64,7 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={descId}
-        className="w-full max-w-md rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
+        className="max-h-[calc(100vh-3rem)] w-full max-w-md overflow-y-auto rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
         onClick={(e) => e.stopPropagation()}
       >
         <h2 id={titleId} className="font-serif text-xl font-normal text-ink">
@@ -71,6 +73,8 @@ export function ConfirmDialog({
         <p id={descId} className="mt-2 text-sm leading-relaxed text-muted-stone">
           {description}
         </p>
+
+        {children && <div className="mt-4">{children}</div>}
 
         {error && (
           <p
@@ -86,7 +90,7 @@ export function ConfirmDialog({
             type="button"
             disabled={busy}
             onClick={onCancel}
-            className="whitespace-nowrap rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink transition-colors hover:bg-travertine"
+            className="whitespace-nowrap rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink transition-colors hover:bg-travertine disabled:opacity-60"
           >
             {cancelLabel}
           </button>
@@ -94,7 +98,7 @@ export function ConfirmDialog({
             type="button"
             disabled={busy}
             onClick={() => void onConfirm()}
-            className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${confirmClass}`}
+            className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-2 text-xs font-semibold transition-colors disabled:opacity-60 ${confirmClass}`}
           >
             {busy ? (
               <>

@@ -7,14 +7,16 @@ import { facilityReservations } from "@/db/schema/facilities-registry";
 import { writeAuditLog } from "@/lib/audit";
 import { hasCapability, requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
+import { MAX_CENTAVOS } from "@/lib/finance/centavos";
 import { jsonError, jsonOk } from "@/lib/http";
 import { uuidv7 } from "@/lib/ids";
+import { safeRevalidatePaths } from "@/lib/revalidate";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 
 const facilitySchema = z.object({
   name: z.string().trim().min(2).max(120),
-  capacity: z.number().int().positive().nullable().optional(),
-  suggestedFeeCentavos: z.number().int().nonnegative().default(0),
+  capacity: z.number().int().positive().max(100000).nullable().optional(),
+  suggestedFeeCentavos: z.number().int().nonnegative().max(MAX_CENTAVOS).default(0),
   isPublicBookable: z.boolean().default(true),
 });
 
@@ -106,6 +108,7 @@ export async function POST(req: NextRequest) {
       });
     });
 
+    safeRevalidatePaths(["/", "/facilities"]);
     return jsonOk({ facility: row }, 201);
   } catch (err) {
     return jsonError(err);

@@ -11,6 +11,7 @@ import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { uuidv7 } from "@/lib/ids";
 import { safeRevalidatePaths } from "@/lib/revalidate";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
+import { isValidCalendarDate } from "@/lib/time-slots";
 import "@/lib/facilities/sync-applier";
 
 const ministrySchema = z.object({
@@ -25,7 +26,13 @@ const membershipSchema = z.object({
   ministryId: z.string().uuid(),
   parishionerId: z.string().uuid(),
   roleTitle: z.string().trim().max(80).nullable().optional(),
-  joinedDate: z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal(""), z.null()]).optional(),
+  joinedDate: z
+    .union([
+      z.string().refine(isValidCalendarDate, "Invalid calendar date (YYYY-MM-DD)"),
+      z.literal(""),
+      z.null(),
+    ])
+    .optional(),
 });
 
 export async function GET(req: NextRequest) {
@@ -99,15 +106,21 @@ export async function POST(req: NextRequest) {
       }
 
       const [minRow, parRow] = await Promise.all([
-        db.select({ id: ministries.id }).from(ministries).where(eq(ministries.id, body.ministryId)).limit(1),
         db
-          .select({ id: parishioners.id })
+          .select({ id: ministries.id, isActive: ministries.isActive })
+          .from(ministries)
+          .where(eq(ministries.id, body.ministryId))
+          .limit(1),
+        db
+          .select({ id: parishioners.id, isActive: parishioners.isActive })
           .from(parishioners)
           .where(eq(parishioners.id, body.parishionerId))
           .limit(1),
       ]);
       if (!minRow[0]) throw new HttpError(404, "Selected ministry not found");
+      if (!minRow[0].isActive) throw new HttpError(409, "Selected ministry is inactive");
       if (!parRow[0]) throw new HttpError(404, "Selected parishioner not found");
+      if (!parRow[0].isActive) throw new HttpError(409, "Selected parishioner profile is inactive");
 
       const id = uuidv7();
       const row = {

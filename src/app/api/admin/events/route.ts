@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { desc, eq, getTableColumns } from "drizzle-orm";
+import { and, desc, eq, getTableColumns } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { facilities, ministries } from "@/db/schema/base-lookup";
@@ -9,6 +9,7 @@ import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { uuidv7 } from "@/lib/ids";
+import { safeRevalidatePaths } from "@/lib/revalidate";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 import "@/lib/facilities/sync-applier";
 
@@ -57,17 +58,17 @@ export async function POST(req: NextRequest) {
       const fac = await db
         .select({ id: facilities.id })
         .from(facilities)
-        .where(eq(facilities.id, body.facilityId))
+        .where(and(eq(facilities.id, body.facilityId), eq(facilities.isActive, true)))
         .limit(1);
-      if (!fac[0]) throw new HttpError(404, "Selected facility not found");
+      if (!fac[0]) throw new HttpError(404, "Selected facility not found or inactive");
     }
     if (body.ministryId) {
       const min = await db
         .select({ id: ministries.id })
         .from(ministries)
-        .where(eq(ministries.id, body.ministryId))
+        .where(and(eq(ministries.id, body.ministryId), eq(ministries.isActive, true)))
         .limit(1);
-      if (!min[0]) throw new HttpError(404, "Selected ministry not found");
+      if (!min[0]) throw new HttpError(404, "Selected ministry not found or inactive");
     }
 
     const id = uuidv7();
@@ -112,6 +113,7 @@ export async function POST(req: NextRequest) {
       });
     });
 
+    safeRevalidatePaths(["/", "/facilities"]);
     return jsonOk({ event: row }, 201);
   } catch (err) {
     return jsonError(err);

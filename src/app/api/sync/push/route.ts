@@ -1,6 +1,8 @@
 import { NextRequest } from "next/server";
+import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
+import { syncCheckpoints } from "@/db/schema/sync";
 import { jsonError, jsonOk } from "@/lib/http";
 import { applyRemoteSyncEvent, type SyncEventEnvelope } from "@/lib/sync/applier";
 import { verifySyncRequestHeaders } from "@/lib/sync/hmac";
@@ -48,6 +50,28 @@ export async function POST(req: NextRequest) {
         }
         ackedSeqId = ev.seqId;
       }
+
+      const now = new Date();
+      await tx
+        .insert(syncCheckpoints)
+        .values({
+          peerId: body.nodeId,
+          lastPushedSeqId: 0,
+          lastPulledSeqId: ackedSeqId,
+          lastSyncedAt: now,
+          lastError: null,
+        })
+        .onConflictDoUpdate({
+          target: syncCheckpoints.peerId,
+          set: {
+            lastPulledSeqId:
+              ackedSeqId > 0
+                ? sql`GREATEST(${syncCheckpoints.lastPulledSeqId}, ${ackedSeqId})`
+                : syncCheckpoints.lastPulledSeqId,
+            lastSyncedAt: now,
+            lastError: null,
+          },
+        });
     });
 
     return jsonOk({ ackedSeqId, appliedCount, duplicateCount, conflicts });

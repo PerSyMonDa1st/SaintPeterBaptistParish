@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { facilities, ministries } from "@/db/schema/base-lookup";
@@ -7,7 +7,8 @@ import { parishEvents } from "@/db/schema/facilities-registry";
 import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
-import { HttpError, jsonError, jsonOk } from "@/lib/http";
+import { extractPgCode, HttpError, jsonError, jsonOk } from "@/lib/http";
+import { safeRevalidatePaths } from "@/lib/revalidate";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 import { isValidUuid } from "@/lib/time-slots";
 import "@/lib/facilities/sync-applier";
@@ -63,23 +64,6 @@ export async function PATCH(
     const now = new Date();
     const db = getDb();
 
-    if (body.facilityId) {
-      const fac = await db
-        .select({ id: facilities.id })
-        .from(facilities)
-        .where(eq(facilities.id, body.facilityId))
-        .limit(1);
-      if (!fac[0]) throw new HttpError(404, "Selected facility not found");
-    }
-    if (body.ministryId) {
-      const min = await db
-        .select({ id: ministries.id })
-        .from(ministries)
-        .where(eq(ministries.id, body.ministryId))
-        .limit(1);
-      if (!min[0]) throw new HttpError(404, "Selected ministry not found");
-    }
-
     const updated = await db.transaction(async (tx) => {
       const existingRows = await tx
         .select()
@@ -88,6 +72,23 @@ export async function PATCH(
         .limit(1);
       const existing = existingRows[0];
       if (!existing) throw new HttpError(404, "Parish event not found");
+
+      if (body.facilityId && body.facilityId !== existing.facilityId) {
+        const fac = await tx
+          .select({ id: facilities.id })
+          .from(facilities)
+          .where(and(eq(facilities.id, body.facilityId), eq(facilities.isActive, true)))
+          .limit(1);
+        if (!fac[0]) throw new HttpError(404, "Selected facility not found or inactive");
+      }
+      if (body.ministryId && body.ministryId !== existing.ministryId) {
+        const min = await tx
+          .select({ id: ministries.id })
+          .from(ministries)
+          .where(and(eq(ministries.id, body.ministryId), eq(ministries.isActive, true)))
+          .limit(1);
+        if (!min[0]) throw new HttpError(404, "Selected ministry not found or inactive");
+      }
 
       const nextStartsAt = body.startsAt ? new Date(body.startsAt) : existing.startsAt;
       const nextEndsAt = body.endsAt ? new Date(body.endsAt) : existing.endsAt;
@@ -147,6 +148,7 @@ export async function PATCH(
       return rows[0];
     });
 
+    safeRevalidatePaths(["/", "/facilities"]);
     return jsonOk({ event: updated });
   } catch (err) {
     return jsonError(err);
@@ -164,6 +166,7 @@ export async function DELETE(
       throw new HttpError(400, "Invalid parish event ID");
     }
     const originNode = getEnv().NODE_ORIGIN;
+    const now = new Date();
 
     await getDb().transaction(async (tx) => {
       const existingRows = await tx
@@ -174,7 +177,26 @@ export async function DELETE(
       const existing = existingRows[0];
       if (!existing) throw new HttpError(404, "Parish event not found");
 
-      await tx.delete(parishEvents).where(eq(parishEvents.id, id));
+      try {
+        await tx.delete(parishEvents).where(eq(parishEvents.id, id));
+      } catch (err) {
+        if (extractPgCode(err) === "23503") {
+          throw new HttpError(409, "Cannot delete parish event while referenced by other records.");
+        }
+        throw err;
+      }
+
+      await emitOutboxEvent(tx, {
+        entityType: "parish_events",
+        entityId: id,
+        operation: "UPSERT",
+        originNode,
+        payload: {
+          id,
+          _deleted: true,
+          updatedAt: now.toISOString(),
+        },
+      });
 
       await writeAuditLog(tx, {
         actorId: user.id,

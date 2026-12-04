@@ -39,6 +39,7 @@ export async function POST(
         .set({
           status: "PENDING",
           attemptCount: 0,
+          claimedAt: null,
           lastError: null,
         })
         .where(eq(notificationOutbox.id, id))

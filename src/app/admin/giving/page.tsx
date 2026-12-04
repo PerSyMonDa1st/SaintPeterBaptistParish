@@ -1,21 +1,59 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AccessRestrictedCard } from "@/components/admin/access-restricted-card";
 import { useAdminSession } from "@/components/admin/admin-session-context";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import {
+  CheckboxCard,
+  FileDropzone,
+  FormAlert,
+  FormField,
+  FormModal,
+  Input,
+  Select,
+  Textarea,
+  getFieldDescribedBy,
+} from "@/components/ui/form";
 import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
-import { getCached, setCached } from "@/lib/client-cache";
+import { redirectToAdminLogin } from "@/lib/admin-auth-client";
+import { hasCapability } from "@/lib/auth/capabilities";
+import { getCached, invalidateCache, setCached } from "@/lib/client-cache";
+import {
+  type FieldErrors,
+  focusFirstInvalidField,
+  isValidEmail,
+  isValidIsoDate,
+  omitFieldError,
+  parseApiFormError,
+  parsePositiveCentavos,
+  validateAttachmentFile,
+} from "@/lib/form-validation";
 import { toPhtDateString } from "@/lib/time";
 
-type StaffRole =
-  | "SUPER_ADMIN"
-  | "PARISH_PRIEST"
-  | "SECRETARY_STAFF"
-  | "TREASURER_FINANCE"
-  | "MINISTRY_LEAD";
+const MAX_ATTACHMENT_MB = Number(process.env.NEXT_PUBLIC_MAX_ATTACHMENT_MB) || 10;
+const MAX_ATTACHMENT_BYTES = MAX_ATTACHMENT_MB * 1024 * 1024;
+
+type WalkInField = "fundId" | "donorName" | "donorEmail" | "amountCentavos" | "notes" | "proof";
+type CreateFundField = "code" | "name" | "description" | "goalCentavos";
+type EditFundField = "name" | "description" | "goalCentavos";
+type ReasonField = "reason";
+type PledgeField =
+  | "fundId"
+  | "donorName"
+  | "donorEmail"
+  | "amountCentavos"
+  | "frequency"
+  | "startDate";
+type EditPledgeField = PledgeField | "status" | "endDate";
+
+const ATTACHMENT_MESSAGES = {
+  empty: "Selected attachment file is empty.",
+  tooLarge: `Attachment exceeds the ${MAX_ATTACHMENT_MB} MB limit.`,
+  invalidType: "Unsupported file type. Please upload a JPG, PNG, WebP, or PDF file.",
+};
 
 type PledgeFrequency = "WEEKLY" | "MONTHLY" | "QUARTERLY" | "ANNUAL";
 type PledgeStatus = "ACTIVE" | "PAUSED" | "COMPLETED" | "CANCELLED";
@@ -66,11 +104,6 @@ interface PledgeRow {
   endDate: string | null;
 }
 
-interface CurrentUser {
-  id: string;
-  role: StaffRole;
-}
-
 type ConfirmState =
   | { kind: "DISABLE_FUND"; fund: Fund }
   | { kind: "ENABLE_FUND"; fund: Fund }
@@ -89,25 +122,24 @@ interface GivingCacheData {
 const GIVING_CACHE_KEY = "admin:giving";
 
 export default function AdminGivingPage() {
-  const router = useRouter();
   const toast = useToast();
   const sessionUser = useAdminSession();
-  const editFundTitleId = useId();
-  const rejectTitleId = useId();
-  const voidTitleId = useId();
-  const editPledgeTitleId = useId();
-  const proofInputRef = useRef<HTMLInputElement | null>(null);
-  const initialCached = getCached<GivingCacheData>(GIVING_CACHE_KEY);
+  const canReadFunds = sessionUser ? hasCapability(sessionUser.role, "funds:read") : false;
+  const canReadGiving = sessionUser ? hasCapability(sessionUser.role, "giving:read") : false;
+  const canRead = canReadFunds || canReadGiving;
+  const canWalkIn = sessionUser ? hasCapability(sessionUser.role, "giving:walkin") : false;
+  const canVerify = sessionUser ? hasCapability(sessionUser.role, "giving:verify_bank") : false;
+  const canManageFunds = sessionUser ? hasCapability(sessionUser.role, "funds:manage") : false;
+  const canVoid = sessionUser ? hasCapability(sessionUser.role, "receipts:void") : false;
 
-  const currentUser: CurrentUser | null = sessionUser
-    ? { id: sessionUser.id, role: sessionUser.role }
-    : null;
+  const initialCached = canRead ? getCached<GivingCacheData>(GIVING_CACHE_KEY) : undefined;
+
   const [funds, setFunds] = useState<Fund[]>(() => initialCached?.funds ?? []);
   const [donations, setDonations] = useState<DonationRow[]>(
     () => initialCached?.donations ?? []
   );
   const [pledges, setPledges] = useState<PledgeRow[]>(() => initialCached?.pledges ?? []);
-  const [loading, setLoading] = useState(!initialCached);
+  const [loading, setLoading] = useState(canRead && !initialCached);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -124,6 +156,7 @@ export default function AdminGivingPage() {
   const [receiptUrl, setReceiptUrl] = useState<string | null>(null);
   const [orNumber, setOrNumber] = useState<string | null>(null);
   const [walkInError, setWalkInError] = useState<string | null>(null);
+  const [walkInFieldErrors, setWalkInFieldErrors] = useState<FieldErrors<WalkInField>>({});
 
   // Parish Fund create form state
   const [newFundCode, setNewFundCode] = useState("");
@@ -132,6 +165,7 @@ export default function AdminGivingPage() {
   const [newFundGoalPhp, setNewFundGoalPhp] = useState("");
   const [fundSubmitting, setFundSubmitting] = useState(false);
   const [fundError, setFundError] = useState<string | null>(null);
+  const [fundFieldErrors, setFundFieldErrors] = useState<FieldErrors<CreateFundField>>({});
   const [fundSuccess, setFundSuccess] = useState<string | null>(null);
 
   // Edit Fund modal state
@@ -143,18 +177,21 @@ export default function AdminGivingPage() {
   const [editFundActive, setEditFundActive] = useState(true);
   const [editFundSubmitting, setEditFundSubmitting] = useState(false);
   const [editFundError, setEditFundError] = useState<string | null>(null);
+  const [editFundFieldErrors, setEditFundFieldErrors] = useState<FieldErrors<EditFundField>>({});
 
   // Reject Bank Transfer modal state
   const [rejectingDonation, setRejectingDonation] = useState<DonationRow | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   const [rejectSubmitting, setRejectSubmitting] = useState(false);
   const [rejectError, setRejectError] = useState<string | null>(null);
+  const [rejectFieldErrors, setRejectFieldErrors] = useState<FieldErrors<ReasonField>>({});
 
   // Void OR modal state
   const [voidingDonation, setVoidingDonation] = useState<DonationRow | null>(null);
   const [voidReason, setVoidReason] = useState("");
   const [voidSubmitting, setVoidSubmitting] = useState(false);
   const [voidError, setVoidError] = useState<string | null>(null);
+  const [voidFieldErrors, setVoidFieldErrors] = useState<FieldErrors<ReasonField>>({});
 
   // Pledge create form state
   const [pledgeFundId, setPledgeFundId] = useState(
@@ -166,7 +203,9 @@ export default function AdminGivingPage() {
   const [pledgeFrequency, setPledgeFrequency] = useState<PledgeFrequency>("MONTHLY");
   const [pledgeStartDate, setPledgeStartDate] = useState(() => toPhtDateString());
   const [pledgeSubmitting, setPledgeSubmitting] = useState(false);
-  const [pledgeError, setPledgeError] = useState<string | null>(null);
+  const [pledgeLoadError, setPledgeLoadError] = useState<string | null>(null);
+  const [pledgeFormError, setPledgeFormError] = useState<string | null>(null);
+  const [pledgeFieldErrors, setPledgeFieldErrors] = useState<FieldErrors<PledgeField>>({});
   const [pledgeSuccess, setPledgeSuccess] = useState<string | null>(null);
 
   // Edit Pledge modal state
@@ -180,6 +219,7 @@ export default function AdminGivingPage() {
   const [editPledgeEndDate, setEditPledgeEndDate] = useState("");
   const [editPledgeSubmitting, setEditPledgeSubmitting] = useState(false);
   const [editPledgeError, setEditPledgeError] = useState<string | null>(null);
+  const [editPledgeFieldErrors, setEditPledgeFieldErrors] = useState<FieldErrors<EditPledgeField>>({});
 
   // Shared ConfirmDialog state
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
@@ -190,6 +230,11 @@ export default function AdminGivingPage() {
   const activeFunds = useMemo(() => funds.filter((f) => f.isActive), [funds]);
 
   const loadData = useCallback(async () => {
+    if (!canRead) {
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
     setLoadError(null);
     if (getCached<GivingCacheData>(GIVING_CACHE_KEY)) {
       setRefreshing(true);
@@ -198,24 +243,24 @@ export default function AdminGivingPage() {
     }
     try {
       const [fRes, dRes, pRes] = await Promise.all([
-        fetch("/api/admin/funds"),
-        fetch("/api/admin/donations"),
-        fetch("/api/admin/pledges"),
+        canReadFunds ? fetch("/api/admin/funds") : Promise.resolve(null),
+        canReadGiving ? fetch("/api/admin/donations") : Promise.resolve(null),
+        canReadGiving ? fetch("/api/admin/pledges") : Promise.resolve(null),
       ]);
 
-      if ([fRes, dRes, pRes].some((r) => r.status === 401)) {
-        router.replace("/admin/login");
+      if ([fRes, dRes, pRes].some((r) => r?.status === 401)) {
+        redirectToAdminLogin();
         return;
       }
 
-      if (!fRes.ok || !dRes.ok) {
-        const failed = !fRes.ok ? fRes : dRes;
-        const errJson = (await failed.json().catch(() => ({}))) as { error?: string };
-        setLoadError(errJson.error ?? "Unable to load giving records.");
+      if ((fRes && !fRes.ok) || (dRes && !dRes.ok)) {
+        const failed = fRes && !fRes.ok ? fRes : dRes;
+        const errJson = (await failed?.json().catch(() => ({}))) as { error?: string };
+        setLoadError(errJson?.error ?? "Unable to load giving records.");
         return;
       }
 
-      const fJson = (await fRes.json()) as { funds: Fund[] };
+      const fJson = fRes ? ((await fRes.json()) as { funds: Fund[] }) : { funds: [] };
       const nextFunds = fJson.funds ?? [];
       setFunds(nextFunds);
 
@@ -227,15 +272,23 @@ export default function AdminGivingPage() {
         prev && nextActive.some((f) => f.id === prev) ? prev : (nextActive[0]?.id ?? "")
       );
 
-      const dJson = (await dRes.json()) as { donations: DonationRow[] };
+      const dJson = dRes
+        ? ((await dRes.json()) as { donations: DonationRow[] })
+        : { donations: [] };
       const nextDonations = dJson.donations ?? [];
       setDonations(nextDonations);
 
       let nextPledges = getCached<GivingCacheData>(GIVING_CACHE_KEY)?.pledges ?? [];
-      if (pRes.ok) {
-        const pJson = (await pRes.json()) as { pledges: PledgeRow[] };
-        nextPledges = pJson.pledges ?? [];
-        setPledges(nextPledges);
+      if (pRes) {
+        if (pRes.ok) {
+          const pJson = (await pRes.json()) as { pledges: PledgeRow[] };
+          nextPledges = pJson.pledges ?? [];
+          setPledges(nextPledges);
+          setPledgeLoadError(null);
+        } else {
+          const pErr = (await pRes.json().catch(() => ({}))) as { error?: string };
+          setPledgeLoadError(pErr.error ?? "Unable to load recurring pledges.");
+        }
       }
 
       setCached(GIVING_CACHE_KEY, {
@@ -249,56 +302,87 @@ export default function AdminGivingPage() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [router]);
+  }, [canRead, canReadFunds, canReadGiving]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (editingFund && !editFundSubmitting) setEditingFund(null);
-      if (rejectingDonation && !rejectSubmitting) setRejectingDonation(null);
-      if (voidingDonation && !voidSubmitting) setVoidingDonation(null);
-      if (editingPledge && !editPledgeSubmitting) setEditingPledge(null);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    editingFund,
-    editFundSubmitting,
-    rejectingDonation,
-    rejectSubmitting,
-    voidingDonation,
-    voidSubmitting,
-    editingPledge,
-    editPledgeSubmitting,
-  ]);
+  function handleProofChange(file: File | null) {
+    setWalkInProof(file);
+    const err = validateAttachmentFile(file, {
+      required: false,
+      maxBytes: MAX_ATTACHMENT_BYTES,
+      messages: ATTACHMENT_MESSAGES,
+    });
+    setWalkInFieldErrors((prev) => {
+      if (err) return { ...prev, proof: err };
+      return omitFieldError(prev, "proof");
+    });
+  }
 
-  async function recordWalkIn(e: React.FormEvent) {
+  async function recordWalkIn(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (walkInSubmitting) return;
+    const formEl = e.currentTarget;
     setWalkInError(null);
     setReceiptUrl(null);
     setOrNumber(null);
 
-    const centavos = Math.round(Number(amountPesos) * 100);
-    if (!Number.isFinite(centavos) || centavos <= 0) {
-      setWalkInError("Please enter a valid positive donation amount.");
+    const trimmedDonor = donorName.trim();
+    const trimmedEmail = donorEmail.trim();
+    const trimmedNotes = notes.trim();
+    const nextErrors: FieldErrors<WalkInField> = {};
+
+    if (!fundId) {
+      nextErrors.fundId = "Please select an active fund.";
+    }
+    if (!trimmedDonor) {
+      nextErrors.donorName = "Donor full name is required.";
+    } else if (trimmedDonor.length > 160) {
+      nextErrors.donorName = "Donor name must be 160 characters or fewer.";
+    }
+    if (trimmedEmail) {
+      if (trimmedEmail.length > 255) {
+        nextErrors.donorEmail = "Email must be 255 characters or fewer.";
+      } else if (!isValidEmail(trimmedEmail)) {
+        nextErrors.donorEmail = "Please enter a valid email address.";
+      }
+    }
+    const centavos = parsePositiveCentavos(amountPesos, 1);
+    if (centavos === null) {
+      nextErrors.amountCentavos = "Please enter a valid donation amount greater than PHP 0.00.";
+    }
+    if (trimmedNotes.length > 500) {
+      nextErrors.notes = "Notes must be 500 characters or fewer.";
+    }
+    const proofErr = validateAttachmentFile(walkInProof, {
+      required: false,
+      maxBytes: MAX_ATTACHMENT_BYTES,
+      messages: ATTACHMENT_MESSAGES,
+    });
+    if (proofErr) {
+      nextErrors.proof = proofErr;
+    }
+
+    if (Object.keys(nextErrors).length > 0 || centavos === null) {
+      setWalkInFieldErrors(nextErrors);
+      setWalkInError("Please review the highlighted fields below.");
+      focusFirstInvalidField(formEl);
       return;
     }
 
+    setWalkInFieldErrors({});
     setWalkInSubmitting(true);
     try {
       let res: Response;
       if (walkInProof) {
         const fd = new FormData();
         fd.append("fundId", fundId);
-        fd.append("donorName", donorName);
-        if (donorEmail.trim()) fd.append("donorEmail", donorEmail.trim());
+        fd.append("donorName", trimmedDonor);
+        if (trimmedEmail) fd.append("donorEmail", trimmedEmail);
         fd.append("amountCentavos", String(centavos));
-        if (notes.trim()) fd.append("notes", notes.trim());
+        if (trimmedNotes) fd.append("notes", trimmedNotes);
         fd.append("proof", walkInProof);
         res = await fetch("/api/admin/donations/walk-in", {
           method: "POST",
@@ -310,16 +394,16 @@ export default function AdminGivingPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             fundId,
-            donorName,
-            donorEmail: donorEmail.trim() || null,
+            donorName: trimmedDonor,
+            donorEmail: trimmedEmail || null,
             amountCentavos: centavos,
-            notes: notes.trim() || null,
+            notes: trimmedNotes || null,
           }),
         });
       }
 
       if (res.status === 401) {
-        router.replace("/admin/login");
+        redirectToAdminLogin();
         return;
       }
 
@@ -327,11 +411,26 @@ export default function AdminGivingPage() {
         officialReceipt?: { orNumber: string };
         receiptPdfUrl?: string;
         error?: string;
+        details?: Record<string, string[]>;
       };
       if (!res.ok) {
-        const msg = data.error ?? "Failed to record walk-in donation.";
-        setWalkInError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<WalkInField>(data, {
+          fallback: "Failed to record walk-in donation.",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: {
+            fundId: "fundId",
+            donorName: "donorName",
+            donorEmail: "donorEmail",
+            amountCentavos: "amountCentavos",
+            notes: "notes",
+          },
+        });
+        setWalkInFieldErrors(parsed.fieldErrors);
+        setWalkInError(parsed.formError);
+        toast.error(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formEl);
+        }
         return;
       }
 
@@ -340,12 +439,14 @@ export default function AdminGivingPage() {
       toast.success(
         `Walk-in donation recorded${data.officialReceipt?.orNumber ? ` (${data.officialReceipt.orNumber})` : ""}.`
       );
+      setWalkInFieldErrors({});
       setDonorName("");
       setDonorEmail("");
       setAmountPesos("");
       setNotes("");
       setWalkInProof(null);
-      if (proofInputRef.current) proofInputRef.current.value = "";
+      invalidateCache("admin:finance:");
+      invalidateCache("admin:audit");
       await loadData();
     } catch {
       const msg = "Network error while recording walk-in donation.";
@@ -356,22 +457,50 @@ export default function AdminGivingPage() {
     }
   }
 
-  async function createFund(e: React.FormEvent) {
+  async function createFund(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (fundSubmitting) return;
+    const formEl = e.currentTarget;
     setFundError(null);
     setFundSuccess(null);
 
-    let goalCentavos: number | null = null;
-    if (newFundGoalPhp.trim()) {
-      const parsed = Math.round(Number(newFundGoalPhp.trim()) * 100);
-      if (!Number.isFinite(parsed) || parsed < 100) {
-        setFundError("Target goal must be at least PHP 1.00, or leave blank for an ongoing fund.");
-        return;
-      }
-      goalCentavos = parsed;
+    const trimmedCode = newFundCode.trim();
+    const trimmedName = newFundName.trim();
+    const trimmedDesc = newFundDesc.trim();
+    const trimmedGoal = newFundGoalPhp.trim();
+    const nextErrors: FieldErrors<CreateFundField> = {};
+
+    if (trimmedCode.length < 2 || trimmedCode.length > 32) {
+      nextErrors.code = "Fund code must be 2 to 32 characters.";
+    }
+    if (trimmedName.length < 2 || trimmedName.length > 120) {
+      nextErrors.name = "Fund name must be 2 to 120 characters.";
+    }
+    if (trimmedDesc.length > 500) {
+      nextErrors.description = "Description must be 500 characters or fewer.";
     }
 
+    let goalCentavos: number | null = null;
+    if (trimmedGoal) {
+      const parsed = parsePositiveCentavos(trimmedGoal, 100);
+      if (parsed === null) {
+        nextErrors.goalCentavos =
+          "Target goal must be at least PHP 1.00, or leave blank for an ongoing fund.";
+      } else {
+        goalCentavos = parsed;
+      }
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFundFieldErrors(nextErrors);
+      setFundError(
+        nextErrors.goalCentavos ?? "Please review the highlighted fields below."
+      );
+      focusFirstInvalidField(formEl);
+      return;
+    }
+
+    setFundFieldErrors({});
     setFundSubmitting(true);
 
     try {
@@ -379,32 +508,52 @@ export default function AdminGivingPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          code: newFundCode,
-          name: newFundName,
-          description: newFundDesc.trim() || null,
+          code: trimmedCode,
+          name: trimmedName,
+          description: trimmedDesc || null,
           goalCentavos,
         }),
       });
 
       if (res.status === 401) {
-        router.replace("/admin/login");
+        redirectToAdminLogin();
         return;
       }
 
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        details?: Record<string, string[]>;
+      };
       if (!res.ok) {
-        const msg = data.error ?? "Failed to create parish fund.";
-        setFundError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<CreateFundField>(data, {
+          fallback: "Failed to create parish fund.",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: {
+            code: "code",
+            name: "name",
+            description: "description",
+            goalCentavos: "goalCentavos",
+          },
+        });
+        setFundFieldErrors(parsed.fieldErrors);
+        setFundError(parsed.formError);
+        toast.error(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formEl);
+        }
         return;
       }
 
+      setFundFieldErrors({});
       setNewFundCode("");
       setNewFundName("");
       setNewFundDesc("");
       setNewFundGoalPhp("");
       setFundSuccess("Parish fund created.");
       toast.success("Parish fund created.");
+      invalidateCache("admin:finance:");
+      invalidateCache("admin:offertory");
+      invalidateCache("admin:audit");
       await loadData();
     } catch {
       const msg = "Network error while creating parish fund.";
@@ -419,27 +568,52 @@ export default function AdminGivingPage() {
     setEditingFund(fund);
     setEditFundName(fund.name);
     setEditFundDesc(fund.description ?? "");
-    setEditFundGoalPhp(fund.goalCentavos ? String(fund.goalCentavos / 100) : "");
+    setEditFundGoalPhp(fund.goalCentavos ? (fund.goalCentavos / 100).toFixed(2) : "");
     setEditFundPublic(fund.isPublicGivingEnabled);
     setEditFundActive(fund.isActive);
     setEditFundError(null);
+    setEditFundFieldErrors({});
   }
 
-  async function submitEditFund(e: React.FormEvent) {
+  async function submitEditFund(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!editingFund || editFundSubmitting) return;
+    const formEl = e.currentTarget;
     setEditFundError(null);
 
-    let goalCentavos: number | null = null;
-    if (editFundGoalPhp.trim()) {
-      const parsed = Math.round(Number(editFundGoalPhp.trim()) * 100);
-      if (!Number.isFinite(parsed) || parsed < 100) {
-        setEditFundError("Target goal must be at least PHP 1.00, or leave blank for an ongoing fund.");
-        return;
-      }
-      goalCentavos = parsed;
+    const trimmedName = editFundName.trim();
+    const trimmedDesc = editFundDesc.trim();
+    const trimmedGoal = editFundGoalPhp.trim();
+    const nextErrors: FieldErrors<EditFundField> = {};
+
+    if (trimmedName.length < 2 || trimmedName.length > 120) {
+      nextErrors.name = "Fund name must be 2 to 120 characters.";
+    }
+    if (trimmedDesc.length > 500) {
+      nextErrors.description = "Description must be 500 characters or fewer.";
     }
 
+    let goalCentavos: number | null = null;
+    if (trimmedGoal) {
+      const parsed = parsePositiveCentavos(trimmedGoal, 100);
+      if (parsed === null) {
+        nextErrors.goalCentavos =
+          "Target goal must be at least PHP 1.00, or leave blank for an ongoing fund.";
+      } else {
+        goalCentavos = parsed;
+      }
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setEditFundFieldErrors(nextErrors);
+      setEditFundError(
+        nextErrors.goalCentavos ?? "Please review the highlighted fields below."
+      );
+      focusFirstInvalidField(formEl);
+      return;
+    }
+
+    setEditFundFieldErrors({});
     setEditFundSubmitting(true);
 
     try {
@@ -447,27 +621,46 @@ export default function AdminGivingPage() {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: editFundName,
-          description: editFundDesc.trim() || null,
+          name: trimmedName,
+          description: trimmedDesc || null,
           goalCentavos,
           isPublicGivingEnabled: editFundPublic,
           isActive: editFundActive,
         }),
       });
       if (res.status === 401) {
-        router.replace("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        details?: Record<string, string[]>;
+      };
       if (!res.ok) {
-        const msg = data.error ?? "Failed to update fund.";
-        setEditFundError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<EditFundField>(data, {
+          fallback: "Failed to update fund.",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: {
+            name: "name",
+            description: "description",
+            goalCentavos: "goalCentavos",
+          },
+        });
+        setEditFundFieldErrors(parsed.fieldErrors);
+        setEditFundError(parsed.formError);
+        toast.error(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formEl);
+        }
         return;
       }
+      setEditFundFieldErrors({});
       setEditingFund(null);
       setFundSuccess("Parish fund updated.");
       toast.success("Parish fund updated.");
+      invalidateCache("admin:finance:");
+      invalidateCache("admin:offertory");
+      invalidateCache("admin:audit");
       await loadData();
     } catch {
       const msg = "Network error while updating fund.";
@@ -478,38 +671,61 @@ export default function AdminGivingPage() {
     }
   }
 
-  async function submitRejectDonation(e: React.FormEvent) {
+  async function submitRejectDonation(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!rejectingDonation || rejectSubmitting) return;
+    const formEl = e.currentTarget;
     setRejectError(null);
-    if (rejectReason.trim().length < 3) {
-      setRejectError("Rejection reason must be at least 3 characters.");
+    const trimmedReason = rejectReason.trim();
+    if (trimmedReason.length < 3 || trimmedReason.length > 500) {
+      const msg =
+        trimmedReason.length < 3
+          ? "Rejection reason must be at least 3 characters."
+          : "Rejection reason must be 500 characters or fewer.";
+      setRejectFieldErrors({ reason: msg });
+      setRejectError(msg);
+      focusFirstInvalidField(formEl);
       return;
     }
+    setRejectFieldErrors({});
     setRejectSubmitting(true);
     try {
       const res = await fetch(`/api/admin/donations/${rejectingDonation.id}/verify`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ decision: "REJECTED", reason: rejectReason.trim() }),
+        body: JSON.stringify({ decision: "REJECTED", reason: trimmedReason }),
       });
       if (res.status === 401) {
-        router.replace("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        details?: Record<string, string[]>;
+      };
       if (!res.ok) {
-        const msg = data.error ?? "Failed to reject bank transfer.";
-        setRejectError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<ReasonField>(data, {
+          fallback: "Failed to reject bank transfer.",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: { reason: "reason" },
+        });
+        setRejectFieldErrors(parsed.fieldErrors);
+        setRejectError(parsed.formError);
+        toast.error(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formEl);
+        }
         return;
       }
       const code = rejectingDonation.trackingCode;
+      setRejectFieldErrors({});
       setRejectingDonation(null);
       setRejectReason("");
       const msg = `Rejected bank transfer ${code}.`;
       setQueueMessage(msg);
       toast.success(msg);
+      invalidateCache("admin:finance:");
+      invalidateCache("admin:audit");
       await loadData();
     } catch {
       const msg = "Network error while rejecting bank transfer.";
@@ -520,38 +736,61 @@ export default function AdminGivingPage() {
     }
   }
 
-  async function submitVoidReceipt(e: React.FormEvent) {
+  async function submitVoidReceipt(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!voidingDonation?.receiptId || voidSubmitting) return;
+    const formEl = e.currentTarget;
     setVoidError(null);
-    if (voidReason.trim().length < 5) {
-      setVoidError("Void reason must be at least 5 characters.");
+    const trimmedReason = voidReason.trim();
+    if (trimmedReason.length < 5 || trimmedReason.length > 500) {
+      const msg =
+        trimmedReason.length < 5
+          ? "Void reason must be at least 5 characters."
+          : "Void reason must be 500 characters or fewer.";
+      setVoidFieldErrors({ reason: msg });
+      setVoidError(msg);
+      focusFirstInvalidField(formEl);
       return;
     }
+    setVoidFieldErrors({});
     setVoidSubmitting(true);
     try {
       const res = await fetch(`/api/admin/receipts/${voidingDonation.receiptId}/void`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason: voidReason.trim() }),
+        body: JSON.stringify({ reason: trimmedReason }),
       });
       if (res.status === 401) {
-        router.replace("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        details?: Record<string, string[]>;
+      };
       if (!res.ok) {
-        const msg = data.error ?? "Failed to void Official Receipt.";
-        setVoidError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<ReasonField>(data, {
+          fallback: "Failed to void Official Receipt.",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: { reason: "reason" },
+        });
+        setVoidFieldErrors(parsed.fieldErrors);
+        setVoidError(parsed.formError);
+        toast.error(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formEl);
+        }
         return;
       }
       const orNum = voidingDonation.orNumber ?? voidingDonation.trackingCode;
+      setVoidFieldErrors({});
       setVoidingDonation(null);
       setVoidReason("");
       const msg = `Voided Official Receipt ${orNum}.`;
       setQueueMessage(msg);
       toast.success(msg);
+      invalidateCache("admin:finance:");
+      invalidateCache("admin:audit");
       await loadData();
     } catch {
       const msg = "Network error while voiding Official Receipt.";
@@ -562,18 +801,48 @@ export default function AdminGivingPage() {
     }
   }
 
-  async function createPledge(e: React.FormEvent) {
+  async function createPledge(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (pledgeSubmitting) return;
-    setPledgeError(null);
+    const formEl = e.currentTarget;
+    setPledgeFormError(null);
     setPledgeSuccess(null);
 
-    const centavos = Math.round(Number(pledgeAmountPesos) * 100);
-    if (!Number.isFinite(centavos) || centavos <= 0) {
-      setPledgeError("Please enter a valid positive pledge amount.");
+    const trimmedDonor = pledgeDonorName.trim();
+    const trimmedEmail = pledgeDonorEmail.trim();
+    const nextErrors: FieldErrors<PledgeField> = {};
+
+    if (!pledgeFundId) {
+      nextErrors.fundId = "Please select a pledge fund.";
+    }
+    if (!trimmedDonor) {
+      nextErrors.donorName = "Donor name is required.";
+    } else if (trimmedDonor.length > 160) {
+      nextErrors.donorName = "Donor name must be 160 characters or fewer.";
+    }
+    if (trimmedEmail) {
+      if (trimmedEmail.length > 255) {
+        nextErrors.donorEmail = "Email must be 255 characters or fewer.";
+      } else if (!isValidEmail(trimmedEmail)) {
+        nextErrors.donorEmail = "Please enter a valid email address.";
+      }
+    }
+    const centavos = parsePositiveCentavos(pledgeAmountPesos, 1);
+    if (centavos === null) {
+      nextErrors.amountCentavos = "Please enter a valid positive pledge amount.";
+    }
+    if (!isValidIsoDate(pledgeStartDate)) {
+      nextErrors.startDate = "Please enter a valid start date.";
+    }
+
+    if (Object.keys(nextErrors).length > 0 || centavos === null) {
+      setPledgeFieldErrors(nextErrors);
+      setPledgeFormError("Please review the highlighted fields below.");
+      focusFirstInvalidField(formEl);
       return;
     }
 
+    setPledgeFieldErrors({});
     setPledgeSubmitting(true);
     try {
       const res = await fetch("/api/admin/pledges", {
@@ -581,33 +850,53 @@ export default function AdminGivingPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           fundId: pledgeFundId,
-          donorName: pledgeDonorName,
-          donorEmail: pledgeDonorEmail.trim() || null,
+          donorName: trimmedDonor,
+          donorEmail: trimmedEmail || null,
           amountCentavos: centavos,
           frequency: pledgeFrequency,
-          startDate: pledgeStartDate,
+          startDate: pledgeStartDate.trim(),
         }),
       });
       if (res.status === 401) {
-        router.replace("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        details?: Record<string, string[]>;
+      };
       if (!res.ok) {
-        const msg = data.error ?? "Failed to create pledge.";
-        setPledgeError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<PledgeField>(data, {
+          fallback: "Failed to create pledge.",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: {
+            fundId: "fundId",
+            donorName: "donorName",
+            donorEmail: "donorEmail",
+            amountCentavos: "amountCentavos",
+            frequency: "frequency",
+            startDate: "startDate",
+          },
+        });
+        setPledgeFieldErrors(parsed.fieldErrors);
+        setPledgeFormError(parsed.formError);
+        toast.error(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formEl);
+        }
         return;
       }
+      setPledgeFieldErrors({});
       setPledgeDonorName("");
       setPledgeDonorEmail("");
       setPledgeAmountPesos("");
       setPledgeSuccess("Recurring pledge created.");
       toast.success("Recurring pledge created.");
+      invalidateCache("admin:audit");
       await loadData();
     } catch {
       const msg = "Network error while creating pledge.";
-      setPledgeError(msg);
+      setPledgeFormError(msg);
       toast.error(msg);
     } finally {
       setPledgeSubmitting(false);
@@ -624,48 +913,103 @@ export default function AdminGivingPage() {
     setEditPledgeStartDate(p.startDate);
     setEditPledgeEndDate(p.endDate ?? "");
     setEditPledgeError(null);
+    setEditPledgeFieldErrors({});
   }
 
-  async function submitEditPledge(e: React.FormEvent) {
+  async function submitEditPledge(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!editingPledge || editPledgeSubmitting) return;
+    const formEl = e.currentTarget;
     setEditPledgeError(null);
 
-    const centavos = Math.round(Number(editPledgeAmountPesos) * 100);
-    if (!Number.isFinite(centavos) || centavos <= 0) {
-      setEditPledgeError("Please enter a valid positive amount.");
+    const trimmedDonor = editPledgeDonorName.trim();
+    const trimmedStart = editPledgeStartDate.trim();
+    const trimmedEnd = editPledgeEndDate.trim();
+    const nextErrors: FieldErrors<EditPledgeField> = {};
+
+    if (!trimmedDonor) {
+      nextErrors.donorName = "Donor name is required.";
+    } else if (trimmedDonor.length > 160) {
+      nextErrors.donorName = "Donor name must be 160 characters or fewer.";
+    }
+    if (!editPledgeFundId) {
+      nextErrors.fundId = "Please select a fund.";
+    }
+    const centavos = parsePositiveCentavos(editPledgeAmountPesos, 1);
+    if (centavos === null) {
+      nextErrors.amountCentavos = "Please enter a valid positive amount.";
+    }
+    if (!isValidIsoDate(trimmedStart)) {
+      nextErrors.startDate = "Please enter a valid start date.";
+    }
+    if (trimmedEnd) {
+      if (!isValidIsoDate(trimmedEnd)) {
+        nextErrors.endDate = "Please enter a valid end date.";
+      } else if (isValidIsoDate(trimmedStart) && trimmedEnd < trimmedStart) {
+        nextErrors.endDate = "End date cannot be earlier than start date.";
+      }
+    }
+
+    if (Object.keys(nextErrors).length > 0 || centavos === null) {
+      setEditPledgeFieldErrors(nextErrors);
+      setEditPledgeError(
+        nextErrors.endDate ?? "Please review the highlighted fields below."
+      );
+      focusFirstInvalidField(formEl);
       return;
     }
 
+    setEditPledgeFieldErrors({});
     setEditPledgeSubmitting(true);
     try {
       const res = await fetch(`/api/admin/pledges/${editingPledge.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          donorName: editPledgeDonorName,
+          donorName: trimmedDonor,
           fundId: editPledgeFundId,
           amountCentavos: centavos,
           frequency: editPledgeFrequency,
           status: editPledgeStatus,
-          startDate: editPledgeStartDate,
-          endDate: editPledgeEndDate.trim() || null,
+          startDate: trimmedStart,
+          endDate: trimmedEnd || null,
         }),
       });
       if (res.status === 401) {
-        router.replace("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        details?: Record<string, string[]>;
+      };
       if (!res.ok) {
-        const msg = data.error ?? "Failed to update pledge.";
-        setEditPledgeError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<EditPledgeField>(data, {
+          fallback: "Failed to update pledge.",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: {
+            donorName: "donorName",
+            fundId: "fundId",
+            amountCentavos: "amountCentavos",
+            frequency: "frequency",
+            status: "status",
+            startDate: "startDate",
+            endDate: "endDate",
+          },
+        });
+        setEditPledgeFieldErrors(parsed.fieldErrors);
+        setEditPledgeError(parsed.formError);
+        toast.error(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formEl);
+        }
         return;
       }
+      setEditPledgeFieldErrors({});
       setEditingPledge(null);
       setPledgeSuccess("Recurring pledge updated.");
       toast.success("Recurring pledge updated.");
+      invalidateCache("admin:audit");
       await loadData();
     } catch {
       const msg = "Network error while updating pledge.";
@@ -738,7 +1082,7 @@ export default function AdminGivingPage() {
       }
 
       if (res.status === 401) {
-        router.replace("/admin/login");
+        redirectToAdminLogin();
         return;
       }
 
@@ -764,6 +1108,9 @@ export default function AdminGivingPage() {
       toast.success(doneMsg);
 
       setConfirmState(null);
+      invalidateCache("admin:finance:");
+      invalidateCache("admin:offertory");
+      invalidateCache("admin:audit");
       await loadData();
     } catch {
       const msg = "Network error while executing action.";
@@ -773,16 +1120,6 @@ export default function AdminGivingPage() {
       setConfirmBusy(false);
     }
   }
-
-  const role = currentUser?.role;
-  const canWalkIn =
-    !role || role === "SUPER_ADMIN" || role === "SECRETARY_STAFF" || role === "TREASURER_FINANCE";
-  const canVerify =
-    !role || role === "SUPER_ADMIN" || role === "SECRETARY_STAFF" || role === "TREASURER_FINANCE";
-  const canManageFunds =
-    !role || role === "SUPER_ADMIN" || role === "TREASURER_FINANCE";
-  const canVoid =
-    !role || role === "SUPER_ADMIN" || role === "PARISH_PRIEST" || role === "TREASURER_FINANCE";
 
   const confirmCopy = (() => {
     if (!confirmState) {
@@ -841,13 +1178,15 @@ export default function AdminGivingPage() {
     }
   })();
 
+  if (!canRead) {
+    return (
+      <AccessRestrictedCard message="You do not have permission to view parish funds, donations, or recurring pledges." />
+    );
+  }
+
   return (
     <div className="space-y-6">
-      {loadError && (
-        <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash px-4 py-3 text-sm text-crimson-deep">
-          {loadError}
-        </p>
-      )}
+      {loadError && <FormAlert tone="error">{loadError}</FormAlert>}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card
@@ -855,123 +1194,194 @@ export default function AdminGivingPage() {
           subtitle="Issues an immediate gapless LOC- or WEB- PDF Official Receipt (works offline)."
         >
           {canWalkIn ? (
-            <form onSubmit={recordWalkIn} className="space-y-4 text-sm">
-              <div>
-                <label htmlFor="walkin-fund" className="block text-xs font-semibold text-ink-secondary">
-                  Fund
-                </label>
-                <select
+            <form onSubmit={recordWalkIn} noValidate className="space-y-4 text-sm">
+              <FormField
+                id="walkin-fund"
+                label="Fund"
+                required
+                error={walkInFieldErrors.fundId}
+              >
+                <Select
                   id="walkin-fund"
                   value={fundId}
-                  onChange={(e) => setFundId(e.target.value)}
+                  onChange={(e) => {
+                    setFundId(e.target.value);
+                    setWalkInFieldErrors((prev) => omitFieldError(prev, "fundId"));
+                  }}
                   required
-                  className="mt-1.5 w-full rounded-xl border px-3.5 py-2.5"
+                  invalid={Boolean(walkInFieldErrors.fundId)}
+                  aria-describedby={getFieldDescribedBy(
+                    "walkin-fund",
+                    walkInFieldErrors.fundId
+                  )}
                 >
+                  {activeFunds.length === 0 && (
+                    <option value="" disabled>
+                      No active funds available
+                    </option>
+                  )}
                   {activeFunds.map((f) => (
                     <option key={f.id} value={f.id}>
                       {f.name} ({f.code})
                     </option>
                   ))}
-                </select>
-              </div>
+                </Select>
+              </FormField>
+
               <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="walkin-donor" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-                    Donor Full Name
-                  </label>
-                  <input
+                <FormField
+                  id="walkin-donor"
+                  label="Donor Full Name"
+                  required
+                  error={walkInFieldErrors.donorName}
+                >
+                  <Input
                     id="walkin-donor"
                     type="text"
                     required
+                    maxLength={160}
                     placeholder="Donor Full Name"
                     value={donorName}
-                    onChange={(e) => setDonorName(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
+                    onChange={(e) => {
+                      setDonorName(e.target.value);
+                      setWalkInFieldErrors((prev) => omitFieldError(prev, "donorName"));
+                    }}
+                    invalid={Boolean(walkInFieldErrors.donorName)}
+                    aria-describedby={getFieldDescribedBy(
+                      "walkin-donor",
+                      walkInFieldErrors.donorName
+                    )}
                   />
-                </div>
-                <div>
-                  <label htmlFor="walkin-amount" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-                    Amount (PHP)
-                  </label>
-                  <input
+                </FormField>
+
+                <FormField
+                  id="walkin-amount"
+                  label="Amount (PHP)"
+                  required
+                  error={walkInFieldErrors.amountCentavos}
+                >
+                  <Input
                     id="walkin-amount"
                     type="number"
-                    min="1"
+                    min="0.01"
+                    max={1_000_000_000}
                     step="0.01"
                     required
+                    leftAdornment="₱"
+                    hideNumberSpinners
                     placeholder="Amount (PHP)"
                     value={amountPesos}
-                    onChange={(e) => setAmountPesos(e.target.value)}
-                    className="tabular-nums w-full rounded-xl border px-3.5 py-2.5"
+                    onChange={(e) => {
+                      setAmountPesos(e.target.value);
+                      setWalkInFieldErrors((prev) => omitFieldError(prev, "amountCentavos"));
+                    }}
+                    invalid={Boolean(walkInFieldErrors.amountCentavos)}
+                    aria-describedby={getFieldDescribedBy(
+                      "walkin-amount",
+                      walkInFieldErrors.amountCentavos
+                    )}
+                    className="tabular-nums"
                   />
-                </div>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="walkin-email" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-                    Email (optional)
-                  </label>
-                  <input
-                    id="walkin-email"
-                    type="email"
-                    placeholder="Email (optional)"
-                    value={donorEmail}
-                    onChange={(e) => setDonorEmail(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="walkin-notes" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-                    Notes (optional)
-                  </label>
-                  <input
-                    id="walkin-notes"
-                    type="text"
-                    placeholder="Notes (optional)"
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  />
-                </div>
-              </div>
-              <div>
-                <label htmlFor="walkin-proof" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-                  Supporting Document / Slip (optional: JPEG, PNG, WebP, PDF)
-                </label>
-                <input
-                  id="walkin-proof"
-                  ref={proofInputRef}
-                  type="file"
-                  accept=".pdf,.png,.jpg,.jpeg,.webp,image/jpeg,image/png,image/webp,application/pdf"
-                  onChange={(e) => setWalkInProof(e.target.files?.[0] ?? null)}
-                  className="block w-full rounded-xl border border-chiseled bg-paper px-3 py-2 text-xs text-ink"
-                />
+                </FormField>
               </div>
 
-              {walkInError && (
-                <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2 text-xs text-crimson-deep">
-                  {walkInError}
-                </p>
-              )}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <FormField
+                  id="walkin-email"
+                  label="Email"
+                  optionalLabel="optional"
+                  error={walkInFieldErrors.donorEmail}
+                >
+                  <Input
+                    id="walkin-email"
+                    type="email"
+                    maxLength={255}
+                    placeholder="Email (optional)"
+                    value={donorEmail}
+                    onChange={(e) => {
+                      setDonorEmail(e.target.value);
+                      setWalkInFieldErrors((prev) => omitFieldError(prev, "donorEmail"));
+                    }}
+                    invalid={Boolean(walkInFieldErrors.donorEmail)}
+                    aria-describedby={getFieldDescribedBy(
+                      "walkin-email",
+                      walkInFieldErrors.donorEmail
+                    )}
+                  />
+                </FormField>
+
+                <FormField
+                  id="walkin-notes"
+                  label="Notes"
+                  optionalLabel="optional"
+                  error={walkInFieldErrors.notes}
+                >
+                  <Input
+                    id="walkin-notes"
+                    type="text"
+                    maxLength={500}
+                    placeholder="Notes (optional)"
+                    value={notes}
+                    onChange={(e) => {
+                      setNotes(e.target.value);
+                      setWalkInFieldErrors((prev) => omitFieldError(prev, "notes"));
+                    }}
+                    invalid={Boolean(walkInFieldErrors.notes)}
+                    aria-describedby={getFieldDescribedBy(
+                      "walkin-notes",
+                      walkInFieldErrors.notes
+                    )}
+                  />
+                </FormField>
+              </div>
+
+              <FormField
+                id="walkin-proof"
+                label="Supporting Document / Slip"
+                optionalLabel="optional"
+                hint={`JPEG, PNG, WebP, or PDF up to ${MAX_ATTACHMENT_MB} MB.`}
+                error={walkInFieldErrors.proof}
+              >
+                <FileDropzone
+                  id="walkin-proof"
+                  accept=".pdf,.png,.jpg,.jpeg,.webp,image/jpeg,image/png,image/webp,application/pdf"
+                  file={walkInProof}
+                  onFileChange={handleProofChange}
+                  maxMb={MAX_ATTACHMENT_MB}
+                  invalid={Boolean(walkInFieldErrors.proof)}
+                  describedBy={getFieldDescribedBy(
+                    "walkin-proof",
+                    walkInFieldErrors.proof,
+                    `JPEG, PNG, WebP, or PDF up to ${MAX_ATTACHMENT_MB} MB.`
+                  )}
+                  labels={{
+                    acceptedFormats: `JPG, PNG, WebP, or PDF (max ${MAX_ATTACHMENT_MB} MB)`,
+                  }}
+                />
+              </FormField>
+
+              {walkInError && <FormAlert tone="error">{walkInError}</FormAlert>}
               {receiptUrl && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-olive/25 bg-olive-wash p-3.5 text-olive">
-                  <span className="tabular-nums text-xs font-semibold">
-                    Issued OR: <span className="font-mono">{orNumber}</span>
-                  </span>
-                  <a
-                    href={receiptUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="whitespace-nowrap rounded-lg bg-olive px-3 py-1.5 text-xs font-semibold text-walnut-ink transition-colors hover:opacity-90"
-                  >
-                    Print PDF Receipt
-                  </a>
-                </div>
+                <FormAlert tone="success">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="tabular-nums text-xs font-semibold">
+                      Issued OR: <span className="font-mono">{orNumber}</span>
+                    </span>
+                    <a
+                      href={receiptUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="whitespace-nowrap rounded-lg bg-olive px-3 py-1.5 text-xs font-semibold text-walnut-ink transition-colors hover:opacity-90"
+                    >
+                      Print PDF Receipt
+                    </a>
+                  </div>
+                </FormAlert>
               )}
               <button
                 type="submit"
                 disabled={walkInSubmitting || activeFunds.length === 0}
-                className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
+                className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
               >
                 {walkInSubmitting ? (
                   <>
@@ -996,72 +1406,117 @@ export default function AdminGivingPage() {
           action={<InlineRefreshBadge visible={refreshing} />}
         >
           {canManageFunds && (
-            <form onSubmit={createFund} className="mb-4 space-y-3 text-sm">
-              <div className="flex flex-wrap gap-2">
-                <div className="w-32">
-                  <label htmlFor="fund-code" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                    Code
-                  </label>
-                  <input
+            <form onSubmit={createFund} noValidate className="mb-4 space-y-3 text-sm">
+              <div className="grid gap-3 sm:grid-cols-12">
+                <FormField
+                  id="fund-code"
+                  label="Code"
+                  required
+                  className="sm:col-span-4"
+                  error={fundFieldErrors.code}
+                >
+                  <Input
                     id="fund-code"
                     type="text"
                     required
                     minLength={2}
+                    maxLength={32}
                     placeholder="Code (YOUTH)"
                     value={newFundCode}
-                    onChange={(e) => setNewFundCode(e.target.value)}
-                    className="w-full rounded-xl border px-3 py-2"
+                    onChange={(e) => {
+                      setNewFundCode(e.target.value);
+                      setFundFieldErrors((prev) => omitFieldError(prev, "code"));
+                    }}
+                    invalid={Boolean(fundFieldErrors.code)}
+                    aria-describedby={getFieldDescribedBy("fund-code", fundFieldErrors.code)}
                   />
-                </div>
-                <div className="min-w-40 flex-1">
-                  <label htmlFor="fund-name" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                    Fund Name
-                  </label>
-                  <input
+                </FormField>
+
+                <FormField
+                  id="fund-name"
+                  label="Fund Name"
+                  required
+                  className="sm:col-span-8"
+                  error={fundFieldErrors.name}
+                >
+                  <Input
                     id="fund-name"
                     type="text"
                     required
                     minLength={2}
+                    maxLength={120}
                     placeholder="Fund Name"
                     value={newFundName}
-                    onChange={(e) => setNewFundName(e.target.value)}
-                    className="w-full rounded-xl border px-3 py-2"
+                    onChange={(e) => {
+                      setNewFundName(e.target.value);
+                      setFundFieldErrors((prev) => omitFieldError(prev, "name"));
+                    }}
+                    invalid={Boolean(fundFieldErrors.name)}
+                    aria-describedby={getFieldDescribedBy("fund-name", fundFieldErrors.name)}
                   />
-                </div>
-              </div>
-              <div className="flex flex-wrap items-end gap-2">
-                <div className="min-w-44 flex-1">
-                  <label htmlFor="fund-desc" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                    Description (optional)
-                  </label>
-                  <input
+                </FormField>
+
+                <FormField
+                  id="fund-desc"
+                  label="Description"
+                  optionalLabel="optional"
+                  className="sm:col-span-7"
+                  error={fundFieldErrors.description}
+                >
+                  <Input
                     id="fund-desc"
                     type="text"
+                    maxLength={500}
                     placeholder="Description (optional)"
                     value={newFundDesc}
-                    onChange={(e) => setNewFundDesc(e.target.value)}
-                    className="w-full rounded-xl border px-3 py-2"
+                    onChange={(e) => {
+                      setNewFundDesc(e.target.value);
+                      setFundFieldErrors((prev) => omitFieldError(prev, "description"));
+                    }}
+                    invalid={Boolean(fundFieldErrors.description)}
+                    aria-describedby={getFieldDescribedBy(
+                      "fund-desc",
+                      fundFieldErrors.description
+                    )}
                   />
-                </div>
-                <div className="w-44">
-                  <label htmlFor="fund-goal" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                    Target Goal (PHP)
-                  </label>
-                  <input
+                </FormField>
+
+                <FormField
+                  id="fund-goal"
+                  label="Target Goal (PHP)"
+                  optionalLabel="optional"
+                  className="sm:col-span-5"
+                  error={fundFieldErrors.goalCentavos}
+                >
+                  <Input
                     id="fund-goal"
                     type="number"
                     min="1"
+                    max={1_000_000_000}
                     step="0.01"
+                    leftAdornment="₱"
+                    hideNumberSpinners
                     placeholder="Goal PHP (optional)"
                     value={newFundGoalPhp}
-                    onChange={(e) => setNewFundGoalPhp(e.target.value)}
-                    className="tabular-nums w-full rounded-xl border px-3 py-2"
+                    onChange={(e) => {
+                      setNewFundGoalPhp(e.target.value);
+                      setFundFieldErrors((prev) => omitFieldError(prev, "goalCentavos"));
+                    }}
+                    invalid={Boolean(fundFieldErrors.goalCentavos)}
+                    aria-describedby={getFieldDescribedBy(
+                      "fund-goal",
+                      fundFieldErrors.goalCentavos
+                    )}
+                    className="tabular-nums"
                   />
-                </div>
+                </FormField>
+              </div>
+
+              <div className="flex justify-end">
                 <button
                   type="submit"
                   disabled={fundSubmitting}
-                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-umber px-4 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
+                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-umber px-4 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
                 >
                   {fundSubmitting ? (
                     <>
@@ -1073,17 +1528,15 @@ export default function AdminGivingPage() {
                   )}
                 </button>
               </div>
-              {fundError && (
-                <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2 text-xs text-crimson-deep">
-                  {fundError}
-                </p>
-              )}
-              {fundSuccess && (
-                <p role="status" className="rounded-xl border border-olive/25 bg-olive-wash px-3.5 py-2 text-xs font-medium text-olive">
-                  {fundSuccess}
-                </p>
-              )}
+
+              {fundError && <FormAlert tone="error">{fundError}</FormAlert>}
             </form>
+          )}
+
+          {fundSuccess && (
+            <FormAlert tone="success" className="mb-4">
+              {fundSuccess}
+            </FormAlert>
           )}
 
           {loading ? (
@@ -1174,9 +1627,9 @@ export default function AdminGivingPage() {
         action={<InlineRefreshBadge visible={refreshing} />}
       >
         {queueMessage && (
-          <p role="status" className="mb-4 rounded-xl border border-olive/25 bg-olive-wash px-3.5 py-2 text-xs font-medium text-olive">
+          <FormAlert tone="success" className="mb-4">
             {queueMessage}
-          </p>
+          </FormAlert>
         )}
         {loading ? (
           <SectionLoader label="Loading donations queue..." rows={4} />
@@ -1305,89 +1758,174 @@ export default function AdminGivingPage() {
         action={<InlineRefreshBadge visible={refreshing} />}
       >
         {canWalkIn && (
-          <form onSubmit={createPledge} className="mb-6 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-6">
-            <div>
-              <label htmlFor="pledge-fund" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                Pledge Fund
-              </label>
-              <select
+          <form onSubmit={createPledge} noValidate className="mb-6 space-y-4 text-sm">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <FormField
                 id="pledge-fund"
-                value={pledgeFundId}
-                onChange={(e) => setPledgeFundId(e.target.value)}
+                label="Pledge Fund"
                 required
-                className="w-full rounded-xl border px-3 py-2"
+                error={pledgeFieldErrors.fundId}
               >
-                {activeFunds.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name} ({f.code})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="pledge-donor" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                Pledge Donor Name
-              </label>
-              <input
+                <Select
+                  id="pledge-fund"
+                  value={pledgeFundId}
+                  onChange={(e) => {
+                    setPledgeFundId(e.target.value);
+                    setPledgeFieldErrors((prev) => omitFieldError(prev, "fundId"));
+                  }}
+                  required
+                  invalid={Boolean(pledgeFieldErrors.fundId)}
+                  aria-describedby={getFieldDescribedBy(
+                    "pledge-fund",
+                    pledgeFieldErrors.fundId
+                  )}
+                >
+                  {activeFunds.length === 0 && (
+                    <option value="" disabled>
+                      No active funds available
+                    </option>
+                  )}
+                  {activeFunds.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name} ({f.code})
+                    </option>
+                  ))}
+                </Select>
+              </FormField>
+
+              <FormField
                 id="pledge-donor"
-                type="text"
+                label="Pledge Donor Name"
                 required
-                placeholder="Pledge Donor Name"
-                value={pledgeDonorName}
-                onChange={(e) => setPledgeDonorName(e.target.value)}
-                className="w-full rounded-xl border px-3 py-2"
-              />
-            </div>
-            <div>
-              <label htmlFor="pledge-amount" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                Pledge Amount (PHP)
-              </label>
-              <input
-                id="pledge-amount"
-                type="number"
-                min="1"
-                step="0.01"
-                required
-                placeholder="Recurring PHP (e.g. 500)"
-                value={pledgeAmountPesos}
-                onChange={(e) => setPledgeAmountPesos(e.target.value)}
-                className="tabular-nums w-full rounded-xl border px-3 py-2"
-              />
-            </div>
-            <div>
-              <label htmlFor="pledge-frequency" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                Frequency
-              </label>
-              <select
-                id="pledge-frequency"
-                value={pledgeFrequency}
-                onChange={(e) => setPledgeFrequency(e.target.value as PledgeFrequency)}
-                className="w-full rounded-xl border px-3 py-2"
+                error={pledgeFieldErrors.donorName}
               >
-                <option value="WEEKLY">WEEKLY</option>
-                <option value="MONTHLY">MONTHLY</option>
-                <option value="QUARTERLY">QUARTERLY</option>
-                <option value="ANNUAL">ANNUAL</option>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="pledge-start" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                Start Date (PHT)
-              </label>
-              <input
-                id="pledge-start"
-                type="date"
+                <Input
+                  id="pledge-donor"
+                  type="text"
+                  required
+                  maxLength={160}
+                  placeholder="Pledge Donor Name"
+                  value={pledgeDonorName}
+                  onChange={(e) => {
+                    setPledgeDonorName(e.target.value);
+                    setPledgeFieldErrors((prev) => omitFieldError(prev, "donorName"));
+                  }}
+                  invalid={Boolean(pledgeFieldErrors.donorName)}
+                  aria-describedby={getFieldDescribedBy(
+                    "pledge-donor",
+                    pledgeFieldErrors.donorName
+                  )}
+                />
+              </FormField>
+
+              <FormField
+                id="pledge-donor-email"
+                label="Donor Email"
+                optionalLabel="optional"
+                error={pledgeFieldErrors.donorEmail}
+              >
+                <Input
+                  id="pledge-donor-email"
+                  type="email"
+                  maxLength={255}
+                  placeholder="donor@example.com"
+                  value={pledgeDonorEmail}
+                  onChange={(e) => {
+                    setPledgeDonorEmail(e.target.value);
+                    setPledgeFieldErrors((prev) => omitFieldError(prev, "donorEmail"));
+                  }}
+                  invalid={Boolean(pledgeFieldErrors.donorEmail)}
+                  aria-describedby={getFieldDescribedBy(
+                    "pledge-donor-email",
+                    pledgeFieldErrors.donorEmail
+                  )}
+                />
+              </FormField>
+
+              <FormField
+                id="pledge-amount"
+                label="Pledge Amount (PHP)"
                 required
-                value={pledgeStartDate}
-                onChange={(e) => setPledgeStartDate(e.target.value)}
-                className="w-full rounded-xl border px-3 py-2"
-              />
+                error={pledgeFieldErrors.amountCentavos}
+              >
+                <Input
+                  id="pledge-amount"
+                  type="number"
+                  min="0.01"
+                  max={1_000_000_000}
+                  step="0.01"
+                  required
+                  leftAdornment="₱"
+                  hideNumberSpinners
+                  placeholder="Recurring PHP (e.g. 500)"
+                  value={pledgeAmountPesos}
+                  onChange={(e) => {
+                    setPledgeAmountPesos(e.target.value);
+                    setPledgeFieldErrors((prev) => omitFieldError(prev, "amountCentavos"));
+                  }}
+                  invalid={Boolean(pledgeFieldErrors.amountCentavos)}
+                  aria-describedby={getFieldDescribedBy(
+                    "pledge-amount",
+                    pledgeFieldErrors.amountCentavos
+                  )}
+                  className="tabular-nums"
+                />
+              </FormField>
+
+              <FormField
+                id="pledge-frequency"
+                label="Frequency"
+                error={pledgeFieldErrors.frequency}
+              >
+                <Select
+                  id="pledge-frequency"
+                  value={pledgeFrequency}
+                  onChange={(e) => {
+                    setPledgeFrequency(e.target.value as PledgeFrequency);
+                    setPledgeFieldErrors((prev) => omitFieldError(prev, "frequency"));
+                  }}
+                  invalid={Boolean(pledgeFieldErrors.frequency)}
+                  aria-describedby={getFieldDescribedBy(
+                    "pledge-frequency",
+                    pledgeFieldErrors.frequency
+                  )}
+                >
+                  <option value="WEEKLY">Weekly</option>
+                  <option value="MONTHLY">Monthly</option>
+                  <option value="QUARTERLY">Quarterly</option>
+                  <option value="ANNUAL">Annual</option>
+                </Select>
+              </FormField>
+
+              <FormField
+                id="pledge-start"
+                label="Start Date (PHT)"
+                required
+                error={pledgeFieldErrors.startDate}
+              >
+                <Input
+                  id="pledge-start"
+                  type="date"
+                  required
+                  value={pledgeStartDate}
+                  onChange={(e) => {
+                    setPledgeStartDate(e.target.value);
+                    setPledgeFieldErrors((prev) => omitFieldError(prev, "startDate"));
+                  }}
+                  invalid={Boolean(pledgeFieldErrors.startDate)}
+                  aria-describedby={getFieldDescribedBy(
+                    "pledge-start",
+                    pledgeFieldErrors.startDate
+                  )}
+                />
+              </FormField>
             </div>
-            <div className="flex items-end">
+
+            <div className="flex justify-end">
               <button
                 type="submit"
                 disabled={pledgeSubmitting || activeFunds.length === 0}
-                className="inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
+                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
               >
                 {pledgeSubmitting ? (
                   <>
@@ -1402,15 +1940,20 @@ export default function AdminGivingPage() {
           </form>
         )}
 
-        {pledgeError && (
-          <p role="alert" className="mb-4 rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2 text-xs text-crimson-deep">
-            {pledgeError}
-          </p>
+        {pledgeLoadError && (
+          <FormAlert tone="error" className="mb-4">
+            {pledgeLoadError}
+          </FormAlert>
+        )}
+        {pledgeFormError && (
+          <FormAlert tone="error" className="mb-4">
+            {pledgeFormError}
+          </FormAlert>
         )}
         {pledgeSuccess && (
-          <p role="status" className="mb-4 rounded-xl border border-olive/25 bg-olive-wash px-3.5 py-2 text-xs font-medium text-olive">
+          <FormAlert tone="success" className="mb-4">
             {pledgeSuccess}
-          </p>
+          </FormAlert>
         )}
 
         {loading ? (
@@ -1507,431 +2050,545 @@ export default function AdminGivingPage() {
         )}
       </Card>
 
-      {editingFund && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!editFundSubmitting) setEditingFund(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={editFundTitleId}
-            className="w-full max-w-md rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2 id={editFundTitleId} className="font-serif text-xl font-normal text-ink">
-              Edit Parish Fund ({editingFund.code})
-            </h2>
-            <form onSubmit={submitEditFund} className="mt-4 space-y-4 text-sm">
-              <div>
-                <label htmlFor="edit-fund-name" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Fund Name
-                </label>
-                <input
-                  id="edit-fund-name"
-                  type="text"
-                  required
-                  minLength={2}
-                  value={editFundName}
-                  onChange={(e) => setEditFundName(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-fund-desc" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Description
-                </label>
-                <textarea
-                  id="edit-fund-desc"
-                  rows={2}
-                  value={editFundDesc}
-                  onChange={(e) => setEditFundDesc(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-fund-goal" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Target Goal (PHP, optional)
-                </label>
-                <input
-                  id="edit-fund-goal"
-                  type="number"
-                  min="1"
-                  step="0.01"
-                  placeholder="Leave blank for ongoing fund"
-                  value={editFundGoalPhp}
-                  onChange={(e) => setEditFundGoalPhp(e.target.value)}
-                  className="tabular-nums w-full rounded-xl border px-3.5 py-2"
-                />
-                <p className="mt-1 text-[11px] text-muted-stone">
-                  Leave blank for ongoing funds with no fixed target goal.
-                </p>
-              </div>
-              <div className="flex items-center gap-2.5">
-                <input
-                  id="edit-fund-public"
-                  type="checkbox"
-                  checked={editFundPublic}
-                  onChange={(e) => setEditFundPublic(e.target.checked)}
-                />
-                <label htmlFor="edit-fund-public" className="text-xs font-medium text-ink">
-                  Allow on public giving page
-                </label>
-              </div>
-              <div>
-                <label htmlFor="edit-fund-status" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Status
-                </label>
-                <select
-                  id="edit-fund-status"
-                  value={editFundActive ? "ACTIVE" : "INACTIVE"}
-                  onChange={(e) => setEditFundActive(e.target.value === "ACTIVE")}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                >
-                  <option value="ACTIVE">Active</option>
-                  <option value="INACTIVE">Inactive</option>
-                </select>
-              </div>
-              {editFundError && (
-                <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
-                  {editFundError}
-                </p>
+      <FormModal
+        open={editingFund !== null}
+        title={editingFund ? `Edit Parish Fund (${editingFund.code})` : "Edit Parish Fund"}
+        onClose={() => {
+          setEditFundFieldErrors({});
+          setEditFundError(null);
+          setEditingFund(null);
+        }}
+        busy={editFundSubmitting}
+        size="md"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={editFundSubmitting}
+              onClick={() => {
+                setEditFundFieldErrors({});
+                setEditFundError(null);
+                setEditingFund(null);
+              }}
+              className="whitespace-nowrap rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="edit-fund-form"
+              disabled={editFundSubmitting}
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+            >
+              {editFundSubmitting ? (
+                <>
+                  <Spinner className="h-3.5 w-3.5" />
+                  <span>Saving...</span>
+                </>
+              ) : (
+                "Save Fund"
               )}
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  disabled={editFundSubmitting}
-                  onClick={() => setEditingFund(null)}
-                  className="whitespace-nowrap rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={editFundSubmitting}
-                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover"
-                >
-                  {editFundSubmitting ? (
-                    <>
-                      <Spinner className="h-3.5 w-3.5" />
-                      <span>Saving...</span>
-                    </>
-                  ) : (
-                    "Save Fund"
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {rejectingDonation && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!rejectSubmitting) setRejectingDonation(null);
-          }}
+            </button>
+          </>
+        }
+      >
+        <form
+          id="edit-fund-form"
+          onSubmit={submitEditFund}
+          noValidate
+          className="space-y-4 text-sm"
         >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={rejectTitleId}
-            className="w-full max-w-md rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
+          <FormField
+            id="edit-fund-name"
+            label="Fund Name"
+            required
+            error={editFundFieldErrors.name}
           >
-            <h2 id={rejectTitleId} className="font-serif text-xl font-normal text-ink">
-              Reject Bank Transfer
-            </h2>
-            <p className="mt-1.5 text-xs text-muted-stone">
-              Rejecting {rejectingDonation.trackingCode} from {rejectingDonation.donorName} (PHP{" "}
-              {(rejectingDonation.amountCentavos / 100).toFixed(2)}) will notify the donor.
-            </p>
-            <form onSubmit={submitRejectDonation} className="mt-4 space-y-4 text-sm">
-              <div>
-                <label htmlFor="reject-reason" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Rejection Reason (min 3 characters)
-                </label>
-                <textarea
-                  id="reject-reason"
-                  required
-                  minLength={3}
-                  rows={3}
-                  value={rejectReason}
-                  onChange={(e) => setRejectReason(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              {rejectError && (
-                <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
-                  {rejectError}
-                </p>
+            <Input
+              id="edit-fund-name"
+              type="text"
+              required
+              minLength={2}
+              maxLength={120}
+              value={editFundName}
+              onChange={(e) => {
+                setEditFundName(e.target.value);
+                setEditFundFieldErrors((prev) => omitFieldError(prev, "name"));
+              }}
+              invalid={Boolean(editFundFieldErrors.name)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-fund-name",
+                editFundFieldErrors.name
               )}
-              <div className="flex flex-wrap justify-end gap-2.5">
-                <button
-                  type="button"
-                  disabled={rejectSubmitting}
-                  onClick={() => setRejectingDonation(null)}
-                  className="whitespace-nowrap rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={rejectSubmitting}
-                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-crimson px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-crimson-deep"
-                >
-                  {rejectSubmitting ? (
-                    <>
-                      <Spinner className="h-3.5 w-3.5" />
-                      <span>Rejecting...</span>
-                    </>
-                  ) : (
-                    "Confirm Rejection"
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+            />
+          </FormField>
 
-      {voidingDonation && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!voidSubmitting) setVoidingDonation(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={voidTitleId}
-            className="w-full max-w-md rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
+          <FormField
+            id="edit-fund-desc"
+            label="Description"
+            optionalLabel="optional"
+            charCount={{ current: editFundDesc.length, max: 500 }}
+            error={editFundFieldErrors.description}
           >
-            <h2 id={voidTitleId} className="font-serif text-xl font-normal text-ink">
-              Void Official Receipt ({voidingDonation.orNumber})
-            </h2>
-            <p className="mt-1.5 text-xs text-muted-stone">
-              Voiding {voidingDonation.orNumber} for {voidingDonation.donorName} (PHP{" "}
-              {(voidingDonation.amountCentavos / 100).toFixed(2)}) permanently marks the receipt and
-              donation as voided and posts an append-only void reversal to the ledger.
-            </p>
-            <form onSubmit={submitVoidReceipt} className="mt-4 space-y-4 text-sm">
-              <div>
-                <label htmlFor="void-reason" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Mandatory Void Reason (min 5 characters)
-                </label>
-                <textarea
-                  id="void-reason"
-                  required
-                  minLength={5}
-                  rows={3}
-                  value={voidReason}
-                  onChange={(e) => setVoidReason(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              {voidError && (
-                <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
-                  {voidError}
-                </p>
+            <Textarea
+              id="edit-fund-desc"
+              rows={2}
+              maxLength={500}
+              value={editFundDesc}
+              onChange={(e) => {
+                setEditFundDesc(e.target.value);
+                setEditFundFieldErrors((prev) => omitFieldError(prev, "description"));
+              }}
+              invalid={Boolean(editFundFieldErrors.description)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-fund-desc",
+                editFundFieldErrors.description
               )}
-              <div className="flex flex-wrap justify-end gap-2.5">
-                <button
-                  type="button"
-                  disabled={voidSubmitting}
-                  onClick={() => setVoidingDonation(null)}
-                  className="whitespace-nowrap rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={voidSubmitting}
-                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-crimson px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-crimson-deep"
-                >
-                  {voidSubmitting ? (
-                    <>
-                      <Spinner className="h-3.5 w-3.5" />
-                      <span>Voiding...</span>
-                    </>
-                  ) : (
-                    "Confirm Void"
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+            />
+          </FormField>
 
-      {editingPledge && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!editPledgeSubmitting) setEditingPledge(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={editPledgeTitleId}
-            className="w-full max-w-lg rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
+          <FormField
+            id="edit-fund-goal"
+            label="Target Goal (PHP)"
+            optionalLabel="optional"
+            hint="Leave blank for ongoing funds with no fixed target goal."
+            error={editFundFieldErrors.goalCentavos}
           >
-            <h2 id={editPledgeTitleId} className="font-serif text-xl font-normal text-ink">
-              Edit Recurring Pledge ({editingPledge.trackingCode})
-            </h2>
-            <form onSubmit={submitEditPledge} className="mt-4 space-y-4 text-sm">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="edit-pledge-donor" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                    Donor Name
-                  </label>
-                  <input
-                    id="edit-pledge-donor"
-                    type="text"
-                    required
-                    value={editPledgeDonorName}
-                    onChange={(e) => setEditPledgeDonorName(e.target.value)}
-                    className="w-full rounded-xl border px-3 py-2"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="edit-pledge-fund" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                    Fund
-                  </label>
-                  <select
-                    id="edit-pledge-fund"
-                    value={editPledgeFundId}
-                    onChange={(e) => setEditPledgeFundId(e.target.value)}
-                    className="w-full rounded-xl border px-3 py-2"
-                  >
-                    {funds.map((f) => (
+            <Input
+              id="edit-fund-goal"
+              type="number"
+              min="1"
+              max={1_000_000_000}
+              step="0.01"
+              leftAdornment="₱"
+              hideNumberSpinners
+              placeholder="Leave blank for ongoing fund"
+              value={editFundGoalPhp}
+              onChange={(e) => {
+                setEditFundGoalPhp(e.target.value);
+                setEditFundFieldErrors((prev) => omitFieldError(prev, "goalCentavos"));
+              }}
+              invalid={Boolean(editFundFieldErrors.goalCentavos)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-fund-goal",
+                editFundFieldErrors.goalCentavos,
+                "Leave blank for ongoing funds with no fixed target goal."
+              )}
+              className="tabular-nums"
+            />
+          </FormField>
+
+          <CheckboxCard
+            id="edit-fund-public"
+            label="Allow on public giving page"
+            checked={editFundPublic}
+            onChange={(e) => setEditFundPublic(e.target.checked)}
+          />
+
+          <FormField id="edit-fund-status" label="Status">
+            <Select
+              id="edit-fund-status"
+              value={editFundActive ? "ACTIVE" : "INACTIVE"}
+              onChange={(e) => setEditFundActive(e.target.value === "ACTIVE")}
+            >
+              <option value="ACTIVE">Active</option>
+              <option value="INACTIVE">Inactive</option>
+            </Select>
+          </FormField>
+
+          {editFundError && <FormAlert tone="error">{editFundError}</FormAlert>}
+        </form>
+      </FormModal>
+
+      <FormModal
+        open={rejectingDonation !== null}
+        title="Reject Bank Transfer"
+        subtitle={
+          rejectingDonation
+            ? `Rejecting ${rejectingDonation.trackingCode} from ${rejectingDonation.donorName} (PHP ${(rejectingDonation.amountCentavos / 100).toFixed(2)}) will notify the donor.`
+            : undefined
+        }
+        onClose={() => {
+          setRejectFieldErrors({});
+          setRejectError(null);
+          setRejectingDonation(null);
+        }}
+        busy={rejectSubmitting}
+        size="md"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={rejectSubmitting}
+              onClick={() => {
+                setRejectFieldErrors({});
+                setRejectError(null);
+                setRejectingDonation(null);
+              }}
+              className="whitespace-nowrap rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="reject-donation-form"
+              disabled={rejectSubmitting}
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-crimson px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-crimson-deep disabled:opacity-60"
+            >
+              {rejectSubmitting ? (
+                <>
+                  <Spinner className="h-3.5 w-3.5" />
+                  <span>Rejecting...</span>
+                </>
+              ) : (
+                "Confirm Rejection"
+              )}
+            </button>
+          </>
+        }
+      >
+        <form
+          id="reject-donation-form"
+          onSubmit={submitRejectDonation}
+          noValidate
+          className="space-y-4 text-sm"
+        >
+          <FormField
+            id="reject-reason"
+            label="Rejection Reason"
+            required
+            hint="Minimum 3 characters."
+            charCount={{ current: rejectReason.length, max: 500 }}
+            error={rejectFieldErrors.reason}
+          >
+            <Textarea
+              id="reject-reason"
+              required
+              minLength={3}
+              maxLength={500}
+              rows={3}
+              value={rejectReason}
+              onChange={(e) => {
+                setRejectReason(e.target.value);
+                setRejectFieldErrors((prev) => omitFieldError(prev, "reason"));
+              }}
+              invalid={Boolean(rejectFieldErrors.reason)}
+              aria-describedby={getFieldDescribedBy(
+                "reject-reason",
+                rejectFieldErrors.reason,
+                "Minimum 3 characters."
+              )}
+            />
+          </FormField>
+
+          {rejectError && <FormAlert tone="error">{rejectError}</FormAlert>}
+        </form>
+      </FormModal>
+
+      <FormModal
+        open={voidingDonation !== null}
+        title={
+          voidingDonation
+            ? `Void Official Receipt (${voidingDonation.orNumber})`
+            : "Void Official Receipt"
+        }
+        subtitle={
+          voidingDonation
+            ? `Voiding ${voidingDonation.orNumber} for ${voidingDonation.donorName} (PHP ${(voidingDonation.amountCentavos / 100).toFixed(2)}) permanently marks the receipt and donation as voided and posts an append-only void reversal to the ledger.`
+            : undefined
+        }
+        onClose={() => {
+          setVoidFieldErrors({});
+          setVoidError(null);
+          setVoidingDonation(null);
+        }}
+        busy={voidSubmitting}
+        size="md"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={voidSubmitting}
+              onClick={() => {
+                setVoidFieldErrors({});
+                setVoidError(null);
+                setVoidingDonation(null);
+              }}
+              className="whitespace-nowrap rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="void-donation-receipt-form"
+              disabled={voidSubmitting}
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-crimson px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-crimson-deep disabled:opacity-60"
+            >
+              {voidSubmitting ? (
+                <>
+                  <Spinner className="h-3.5 w-3.5" />
+                  <span>Voiding...</span>
+                </>
+              ) : (
+                "Confirm Void"
+              )}
+            </button>
+          </>
+        }
+      >
+        <form
+          id="void-donation-receipt-form"
+          onSubmit={submitVoidReceipt}
+          noValidate
+          className="space-y-4 text-sm"
+        >
+          <FormField
+            id="void-reason"
+            label="Mandatory Void Reason"
+            required
+            hint="Minimum 5 characters."
+            charCount={{ current: voidReason.length, max: 500 }}
+            error={voidFieldErrors.reason}
+          >
+            <Textarea
+              id="void-reason"
+              required
+              minLength={5}
+              maxLength={500}
+              rows={3}
+              value={voidReason}
+              onChange={(e) => {
+                setVoidReason(e.target.value);
+                setVoidFieldErrors((prev) => omitFieldError(prev, "reason"));
+              }}
+              invalid={Boolean(voidFieldErrors.reason)}
+              aria-describedby={getFieldDescribedBy(
+                "void-reason",
+                voidFieldErrors.reason,
+                "Minimum 5 characters."
+              )}
+            />
+          </FormField>
+
+          {voidError && <FormAlert tone="error">{voidError}</FormAlert>}
+        </form>
+      </FormModal>
+
+      <FormModal
+        open={editingPledge !== null}
+        title={
+          editingPledge
+            ? `Edit Recurring Pledge (${editingPledge.trackingCode})`
+            : "Edit Recurring Pledge"
+        }
+        onClose={() => {
+          setEditPledgeFieldErrors({});
+          setEditPledgeError(null);
+          setEditingPledge(null);
+        }}
+        busy={editPledgeSubmitting}
+        size="lg"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={editPledgeSubmitting}
+              onClick={() => {
+                setEditPledgeFieldErrors({});
+                setEditPledgeError(null);
+                setEditingPledge(null);
+              }}
+              className="whitespace-nowrap rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="edit-pledge-form"
+              disabled={editPledgeSubmitting}
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+            >
+              {editPledgeSubmitting ? (
+                <>
+                  <Spinner className="h-3.5 w-3.5" />
+                  <span>Saving...</span>
+                </>
+              ) : (
+                "Save Pledge"
+              )}
+            </button>
+          </>
+        }
+      >
+        <form
+          id="edit-pledge-form"
+          onSubmit={submitEditPledge}
+          noValidate
+          className="space-y-4 text-sm"
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField
+              id="edit-pledge-donor"
+              label="Donor Name"
+              required
+              error={editPledgeFieldErrors.donorName}
+            >
+              <Input
+                id="edit-pledge-donor"
+                type="text"
+                required
+                maxLength={160}
+                value={editPledgeDonorName}
+                onChange={(e) => {
+                  setEditPledgeDonorName(e.target.value);
+                  setEditPledgeFieldErrors((prev) => omitFieldError(prev, "donorName"));
+                }}
+                invalid={Boolean(editPledgeFieldErrors.donorName)}
+                aria-describedby={getFieldDescribedBy(
+                  "edit-pledge-donor",
+                  editPledgeFieldErrors.donorName
+                )}
+              />
+            </FormField>
+
+            <FormField
+              id="edit-pledge-fund"
+              label="Fund"
+              error={editPledgeFieldErrors.fundId}
+            >
+              <Select
+                id="edit-pledge-fund"
+                value={editPledgeFundId}
+                onChange={(e) => {
+                  setEditPledgeFundId(e.target.value);
+                  setEditPledgeFieldErrors((prev) => omitFieldError(prev, "fundId"));
+                }}
+                invalid={Boolean(editPledgeFieldErrors.fundId)}
+                aria-describedby={getFieldDescribedBy(
+                  "edit-pledge-fund",
+                  editPledgeFieldErrors.fundId
+                )}
+              >
+                {editingPledge &&
+                  funds
+                    .filter((f) => f.isActive || f.id === editingPledge.fundId)
+                    .map((f) => (
                       <option key={f.id} value={f.id}>
-                        {f.name} ({f.code})
+                        {f.name} ({f.code}){f.isActive ? "" : " — Inactive"}
                       </option>
                     ))}
-                  </select>
-                </div>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div>
-                  <label htmlFor="edit-pledge-amount" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                    Amount (PHP)
-                  </label>
-                  <input
-                    id="edit-pledge-amount"
-                    type="number"
-                    min="1"
-                    step="0.01"
-                    required
-                    value={editPledgeAmountPesos}
-                    onChange={(e) => setEditPledgeAmountPesos(e.target.value)}
-                    className="tabular-nums w-full rounded-xl border px-3 py-2"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="edit-pledge-frequency" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                    Frequency
-                  </label>
-                  <select
-                    id="edit-pledge-frequency"
-                    value={editPledgeFrequency}
-                    onChange={(e) => setEditPledgeFrequency(e.target.value as PledgeFrequency)}
-                    className="w-full rounded-xl border px-3 py-2"
-                  >
-                    <option value="WEEKLY">WEEKLY</option>
-                    <option value="MONTHLY">MONTHLY</option>
-                    <option value="QUARTERLY">QUARTERLY</option>
-                    <option value="ANNUAL">ANNUAL</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="edit-pledge-status" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                    Status
-                  </label>
-                  <select
-                    id="edit-pledge-status"
-                    value={editPledgeStatus}
-                    onChange={(e) => setEditPledgeStatus(e.target.value as PledgeStatus)}
-                    className="w-full rounded-xl border px-3 py-2"
-                  >
-                    <option value="ACTIVE">ACTIVE</option>
-                    <option value="PAUSED">PAUSED</option>
-                    <option value="COMPLETED">COMPLETED</option>
-                    <option value="CANCELLED">CANCELLED</option>
-                  </select>
-                </div>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="edit-pledge-start" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                    Start Date
-                  </label>
-                  <input
-                    id="edit-pledge-start"
-                    type="date"
-                    required
-                    value={editPledgeStartDate}
-                    onChange={(e) => setEditPledgeStartDate(e.target.value)}
-                    className="w-full rounded-xl border px-3 py-2"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="edit-pledge-end" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                    End Date (optional)
-                  </label>
-                  <input
-                    id="edit-pledge-end"
-                    type="date"
-                    value={editPledgeEndDate}
-                    onChange={(e) => setEditPledgeEndDate(e.target.value)}
-                    className="w-full rounded-xl border px-3 py-2"
-                  />
-                </div>
-              </div>
-              {editPledgeError && (
-                <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
-                  {editPledgeError}
-                </p>
-              )}
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  disabled={editPledgeSubmitting}
-                  onClick={() => setEditingPledge(null)}
-                  className="whitespace-nowrap rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={editPledgeSubmitting}
-                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover"
-                >
-                  {editPledgeSubmitting ? (
-                    <>
-                      <Spinner className="h-3.5 w-3.5" />
-                      <span>Saving...</span>
-                    </>
-                  ) : (
-                    "Save Pledge"
-                  )}
-                </button>
-              </div>
-            </form>
+              </Select>
+            </FormField>
           </div>
-        </div>
-      )}
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            <FormField
+              id="edit-pledge-amount"
+              label="Amount (PHP)"
+              required
+              error={editPledgeFieldErrors.amountCentavos}
+            >
+              <Input
+                id="edit-pledge-amount"
+                type="number"
+                min="0.01"
+                max={1_000_000_000}
+                step="0.01"
+                required
+                leftAdornment="₱"
+                hideNumberSpinners
+                value={editPledgeAmountPesos}
+                onChange={(e) => {
+                  setEditPledgeAmountPesos(e.target.value);
+                  setEditPledgeFieldErrors((prev) => omitFieldError(prev, "amountCentavos"));
+                }}
+                invalid={Boolean(editPledgeFieldErrors.amountCentavos)}
+                aria-describedby={getFieldDescribedBy(
+                  "edit-pledge-amount",
+                  editPledgeFieldErrors.amountCentavos
+                )}
+                className="tabular-nums"
+              />
+            </FormField>
+
+            <FormField id="edit-pledge-frequency" label="Frequency">
+              <Select
+                id="edit-pledge-frequency"
+                value={editPledgeFrequency}
+                onChange={(e) => setEditPledgeFrequency(e.target.value as PledgeFrequency)}
+              >
+                <option value="WEEKLY">Weekly</option>
+                <option value="MONTHLY">Monthly</option>
+                <option value="QUARTERLY">Quarterly</option>
+                <option value="ANNUAL">Annual</option>
+              </Select>
+            </FormField>
+
+            <FormField id="edit-pledge-status" label="Status">
+              <Select
+                id="edit-pledge-status"
+                value={editPledgeStatus}
+                onChange={(e) => setEditPledgeStatus(e.target.value as PledgeStatus)}
+              >
+                <option value="ACTIVE">Active</option>
+                <option value="PAUSED">Paused</option>
+                <option value="COMPLETED">Completed</option>
+                <option value="CANCELLED">Cancelled</option>
+              </Select>
+            </FormField>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField
+              id="edit-pledge-start"
+              label="Start Date"
+              required
+              error={editPledgeFieldErrors.startDate}
+            >
+              <Input
+                id="edit-pledge-start"
+                type="date"
+                required
+                value={editPledgeStartDate}
+                onChange={(e) => {
+                  setEditPledgeStartDate(e.target.value);
+                  setEditPledgeFieldErrors((prev) => omitFieldError(prev, "startDate"));
+                }}
+                invalid={Boolean(editPledgeFieldErrors.startDate)}
+                aria-describedby={getFieldDescribedBy(
+                  "edit-pledge-start",
+                  editPledgeFieldErrors.startDate
+                )}
+              />
+            </FormField>
+
+            <FormField
+              id="edit-pledge-end"
+              label="End Date"
+              optionalLabel="optional"
+              error={editPledgeFieldErrors.endDate}
+            >
+              <Input
+                id="edit-pledge-end"
+                type="date"
+                min={editPledgeStartDate || undefined}
+                value={editPledgeEndDate}
+                onChange={(e) => {
+                  setEditPledgeEndDate(e.target.value);
+                  setEditPledgeFieldErrors((prev) => omitFieldError(prev, "endDate"));
+                }}
+                invalid={Boolean(editPledgeFieldErrors.endDate)}
+                aria-describedby={getFieldDescribedBy(
+                  "edit-pledge-end",
+                  editPledgeFieldErrors.endDate
+                )}
+              />
+            </FormField>
+          </div>
+
+          {editPledgeError && <FormAlert tone="error">{editPledgeError}</FormAlert>}
+        </form>
+      </FormModal>
 
       <ConfirmDialog
         open={confirmState !== null}

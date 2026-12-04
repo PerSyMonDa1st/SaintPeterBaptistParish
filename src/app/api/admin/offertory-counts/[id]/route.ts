@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { massOffertoryCounts } from "@/db/schema/finance";
@@ -74,6 +74,7 @@ export async function PATCH(
         .select()
         .from(massOffertoryCounts)
         .where(eq(massOffertoryCounts.id, id))
+        .for("update")
         .limit(1);
       const existing = existingRows[0];
       if (!existing) throw new HttpError(404, "Offertory count not found");
@@ -88,8 +89,11 @@ export async function PATCH(
             status: "DEPOSITED",
             depositReference: body.depositReference,
           })
-          .where(eq(massOffertoryCounts.id, id))
+          .where(and(eq(massOffertoryCounts.id, id), eq(massOffertoryCounts.status, "RECORDED")))
           .returning();
+        if (!rows[0]) {
+          throw new HttpError(409, "Offertory count status changed concurrently");
+        }
 
         await emitOutboxEvent(tx, {
           entityType: "mass_offertory_counts",
@@ -123,8 +127,11 @@ export async function PATCH(
       const rows = await tx
         .update(massOffertoryCounts)
         .set({ status: "VOIDED" })
-        .where(eq(massOffertoryCounts.id, id))
+        .where(and(eq(massOffertoryCounts.id, id), ne(massOffertoryCounts.status, "VOIDED")))
         .returning();
+      if (!rows[0]) {
+        throw new HttpError(409, "Offertory count is already voided");
+      }
 
       await emitOutboxEvent(tx, {
         entityType: "mass_offertory_counts",

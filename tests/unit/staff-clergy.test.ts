@@ -70,6 +70,54 @@ describe("Staff & Clergy Identity Helpers", () => {
     expect(sorted.map((p) => p.id)).toEqual(["1", "3", "2"]);
   });
 
+  it("sorts priests within the same sortOrder and role by numeric termStart year descending", () => {
+    const sorted = sortPriestsByPrecedence([
+      {
+        id: "old",
+        clergyRole: "PAROCHIAL_VICAR",
+        sortOrder: 1,
+        termStart: "1999",
+        fullName: "Fr. Old",
+      },
+      {
+        id: "june-2023",
+        clergyRole: "PAROCHIAL_VICAR",
+        sortOrder: 1,
+        termStart: "June 2023",
+        fullName: "Fr. June",
+      },
+      {
+        id: "jan-2025",
+        clergyRole: "PAROCHIAL_VICAR",
+        sortOrder: 1,
+        termStart: "January 2025",
+        fullName: "Fr. Jan",
+      },
+      {
+        id: "y2024",
+        clergyRole: "PAROCHIAL_VICAR",
+        sortOrder: 1,
+        termStart: "2024",
+        fullName: "Fr. Mid",
+      },
+      {
+        id: "undated",
+        clergyRole: "PAROCHIAL_VICAR",
+        sortOrder: 1,
+        termStart: "Early Founding",
+        fullName: "Fr. Undated",
+      },
+    ]);
+
+    expect(sorted.map((p) => p.id)).toEqual([
+      "jan-2025",
+      "y2024",
+      "june-2023",
+      "old",
+      "undated",
+    ]);
+  });
+
   it("grants priests:manage capability only to SUPER_ADMIN, PARISH_PRIEST, and SECRETARY_STAFF", () => {
     expect(hasCapability("SUPER_ADMIN", "priests:manage")).toBe(true);
     expect(hasCapability("PARISH_PRIEST", "priests:manage")).toBe(true);

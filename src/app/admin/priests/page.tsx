@@ -2,15 +2,35 @@
 
 import { ExternalLink } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AccessRestrictedCard } from "@/components/admin/access-restricted-card";
+import { useAdminSession } from "@/components/admin/admin-session-context";
 import { ClergyRoleBadge } from "@/components/admin/staff-identity-badge";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import {
+  FormAlert,
+  FormField,
+  FormModal,
+  getFieldDescribedBy,
+  Input,
+  Select,
+  Textarea,
+} from "@/components/ui/form";
 import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
+import type { StaffRole } from "@/db/schema/common";
 import type { ClergyRole, PriestAssignmentStatus } from "@/db/schema/priests";
-import { getCached, setCached } from "@/lib/client-cache";
+import { redirectToAdminLogin } from "@/lib/admin-auth-client";
+import { hasCapability } from "@/lib/auth/capabilities";
+import { getCached, invalidateCache, setCached } from "@/lib/client-cache";
+import {
+  FieldErrors,
+  focusFirstInvalidField,
+  isValidPortraitUrl,
+  omitFieldError,
+  parseApiFormError,
+} from "@/lib/form-validation";
 import {
   CLERGY_HONORIFIC_OPTIONS,
   CLERGY_ROLE_META,
@@ -39,7 +59,7 @@ interface StaffPriestOption {
   id: string;
   fullName: string;
   honorific: string | null;
-  role: string;
+  role: StaffRole;
 }
 
 interface PriestsCacheData {
@@ -58,16 +78,19 @@ const CLERGY_ROLES: ClergyRole[] = [
 const PRIESTS_CACHE_KEY = "admin:priests";
 
 export default function AdminPriestsPage() {
-  const router = useRouter();
+  const sessionUser = useAdminSession();
   const toast = useToast();
-  const editTitleId = useId();
-  const initialCached = getCached<PriestsCacheData>(PRIESTS_CACHE_KEY);
+  const canManagePriests = sessionUser ? hasCapability(sessionUser.role, "priests:manage") : false;
+  const initialCached = canManagePriests
+    ? getCached<PriestsCacheData>(PRIESTS_CACHE_KEY)
+    : undefined;
 
   const [priests, setPriests] = useState<PriestRow[]>(() => initialCached?.priests ?? []);
   const [staffPriests, setStaffPriests] = useState<StaffPriestOption[]>(
     () => initialCached?.staffPriests ?? []
   );
-  const [loading, setLoading] = useState(!initialCached);
+  const [brokenPortraitIds, setBrokenPortraitIds] = useState<Record<string, boolean>>({});
+  const [loading, setLoading] = useState(canManagePriests && !initialCached);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -87,6 +110,18 @@ export default function AdminPriestsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [listNotice, setListNotice] = useState<string | null>(null);
+  const [createFieldErrors, setCreateFieldErrors] = useState<
+    FieldErrors<
+      | "fullName"
+      | "termStart"
+      | "termEnd"
+      | "ordinationYear"
+      | "portraitUrl"
+      | "sortOrder"
+      | "motto"
+      | "bio"
+    >
+  >({});
 
   // Edit modal state
   const [editing, setEditing] = useState<PriestRow | null>(null);
@@ -104,6 +139,18 @@ export default function AdminPriestsPage() {
   const [editStaffUserId, setEditStaffUserId] = useState("");
   const [editBusy, setEditBusy] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const [editFieldErrors, setEditFieldErrors] = useState<
+    FieldErrors<
+      | "fullName"
+      | "termStart"
+      | "termEnd"
+      | "ordinationYear"
+      | "portraitUrl"
+      | "sortOrder"
+      | "motto"
+      | "bio"
+    >
+  >({});
 
   // ConfirmDialog state
   const [confirmState, setConfirmState] = useState<
@@ -111,10 +158,16 @@ export default function AdminPriestsPage() {
     | { kind: "DELETE"; priest: PriestRow }
     | null
   >(null);
+  const [toggleTermEnd, setToggleTermEnd] = useState("");
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (!canManagePriests) {
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
     setLoadError(null);
     if (getCached<PriestsCacheData>(PRIESTS_CACHE_KEY)) {
       setRefreshing(true);
@@ -124,7 +177,7 @@ export default function AdminPriestsPage() {
     try {
       const res = await fetch("/api/admin/priests");
       if (res.status === 401) {
-        router.replace("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       if (!res.ok) {
@@ -141,28 +194,18 @@ export default function AdminPriestsPage() {
       setCached(PRIESTS_CACHE_KEY, { priests: nextPriests, staffPriests: nextStaffPriests });
       setPriests(nextPriests);
       setStaffPriests(nextStaffPriests);
+      setBrokenPortraitIds({});
     } catch {
       setLoadError("Network error while loading parish priests directory.");
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [router]);
+  }, [canManagePriests]);
 
   useEffect(() => {
     void load();
   }, [load]);
-
-  useEffect(() => {
-    if (!editing) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !editBusy) {
-        setEditing(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editing, editBusy]);
 
   const currentPriests = useMemo(
     () => priests.filter((p) => p.assignmentStatus === "CURRENT"),
@@ -173,10 +216,68 @@ export default function AdminPriestsPage() {
     [priests]
   );
 
-  async function createPriest(e: React.FormEvent) {
+  async function createPriest(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (submitting) return;
     setCreateError(null);
+
+    const formEl = e.currentTarget;
+    const errors: FieldErrors<
+      | "fullName"
+      | "termStart"
+      | "termEnd"
+      | "ordinationYear"
+      | "portraitUrl"
+      | "sortOrder"
+      | "motto"
+      | "bio"
+    > = {};
+
+    const trimmedFullName = fullName.trim();
+    const trimmedTermStart = termStart.trim();
+    const trimmedTermEnd = termEnd.trim();
+    const trimmedPortrait = portraitUrl.trim();
+    const trimmedMotto = motto.trim();
+    const trimmedBio = bio.trim();
+
+    if (trimmedFullName.length < 2 || trimmedFullName.length > 120) {
+      errors.fullName = "Full name must be 2 to 120 characters.";
+    }
+    if (trimmedTermStart.length < 2 || trimmedTermStart.length > 32) {
+      errors.termStart = "Term start must be 2 to 32 characters.";
+    }
+    if (trimmedTermEnd.length > 32) {
+      errors.termEnd = "Term end cannot exceed 32 characters.";
+    }
+    const parsedOrdination = ordinationYear.trim() ? Number(ordinationYear.trim()) : null;
+    if (
+      parsedOrdination !== null &&
+      (!Number.isInteger(parsedOrdination) || parsedOrdination < 1940 || parsedOrdination > 2100)
+    ) {
+      errors.ordinationYear = "Ordination year must be between 1940 and 2100.";
+    }
+    if (trimmedPortrait && !isValidPortraitUrl(trimmedPortrait)) {
+      errors.portraitUrl = "Enter a /images/... path or https://... URL (max 255 chars).";
+    }
+    const parsedSort = sortOrder.trim() === "" ? 0 : Number(sortOrder.trim());
+    if (!Number.isInteger(parsedSort) || parsedSort < 0 || parsedSort > 9999) {
+      errors.sortOrder = "Display order must be a whole number between 0 and 9,999.";
+    }
+    if (trimmedMotto.length > 200) {
+      errors.motto = "Pastoral motto cannot exceed 200 characters.";
+    }
+    if (trimmedBio.length > 2500) {
+      errors.bio = "Biography notes cannot exceed 2,500 characters.";
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setCreateFieldErrors(errors);
+      setCreateError("Please review the highlighted priest directory fields.");
+      focusFirstInvalidField(formEl);
+      return;
+    }
+
+    setCreateFieldErrors({});
     setSubmitting(true);
     try {
       const res = await fetch("/api/admin/priests", {
@@ -184,28 +285,51 @@ export default function AdminPriestsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           honorific: honorific.trim() || "Rev. Fr.",
-          fullName,
+          fullName: trimmedFullName,
           clergyRole,
           assignmentStatus,
-          termStart,
-          termEnd: termEnd.trim() || null,
-          ordinationYear: ordinationYear.trim() ? Number(ordinationYear) : null,
-          portraitUrl: portraitUrl.trim() || null,
-          motto: motto.trim() || null,
-          bio: bio.trim() || null,
-          sortOrder: Number(sortOrder) || 0,
+          termStart: trimmedTermStart,
+          termEnd: trimmedTermEnd || null,
+          ordinationYear: parsedOrdination,
+          portraitUrl: trimmedPortrait || null,
+          motto: trimmedMotto || null,
+          bio: trimmedBio || null,
+          sortOrder: parsedSort,
           staffUserId: staffUserId || null,
         }),
       });
       if (res.status === 401) {
-        router.replace("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = data.error ?? "Failed to record priest assignment.";
-        setCreateError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<
+          | "fullName"
+          | "termStart"
+          | "termEnd"
+          | "ordinationYear"
+          | "portraitUrl"
+          | "sortOrder"
+          | "motto"
+          | "bio"
+        >(data, {
+          fallback: "Failed to record priest assignment.",
+          fieldMap: {
+            fullName: "fullName",
+            termStart: "termStart",
+            termEnd: "termEnd",
+            ordinationYear: "ordinationYear",
+            portraitUrl: "portraitUrl",
+            sortOrder: "sortOrder",
+            motto: "motto",
+            bio: "bio",
+          },
+        });
+        setCreateFieldErrors(parsed.fieldErrors);
+        setCreateError(parsed.formError);
+        toast.error(parsed.formError);
+        focusFirstInvalidField(formEl);
         return;
       }
 
@@ -217,9 +341,11 @@ export default function AdminPriestsPage() {
       setMotto("");
       setBio("");
       setStaffUserId("");
+      setCreateFieldErrors({});
       const msg = "Priest assignment saved and published.";
       setListNotice(msg);
       toast.success(msg);
+      invalidateCache(PRIESTS_CACHE_KEY);
       await load();
     } catch {
       const msg = "Network error while saving priest assignment.";
@@ -245,48 +371,135 @@ export default function AdminPriestsPage() {
     setEditSortOrder(String(p.sortOrder));
     setEditStaffUserId(p.staffUserId ?? "");
     setEditError(null);
+    setEditFieldErrors({});
   }
 
-  async function submitEdit(e: React.FormEvent) {
+  async function submitEdit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!editing || editBusy) return;
-    setEditBusy(true);
     setEditError(null);
+
+    const formEl = e.currentTarget;
+    const errors: FieldErrors<
+      | "fullName"
+      | "termStart"
+      | "termEnd"
+      | "ordinationYear"
+      | "portraitUrl"
+      | "sortOrder"
+      | "motto"
+      | "bio"
+    > = {};
+
+    const trimmedFullName = editFullName.trim();
+    const trimmedTermStart = editTermStart.trim();
+    const trimmedTermEnd = editTermEnd.trim();
+    const trimmedPortrait = editPortraitUrl.trim();
+    const trimmedMotto = editMotto.trim();
+    const trimmedBio = editBio.trim();
+
+    if (trimmedFullName.length < 2 || trimmedFullName.length > 120) {
+      errors.fullName = "Full name must be 2 to 120 characters.";
+    }
+    if (trimmedTermStart.length < 2 || trimmedTermStart.length > 32) {
+      errors.termStart = "Term start must be 2 to 32 characters.";
+    }
+    if (trimmedTermEnd.length > 32) {
+      errors.termEnd = "Term end cannot exceed 32 characters.";
+    }
+    const parsedOrdination = editOrdinationYear.trim() ? Number(editOrdinationYear.trim()) : null;
+    if (
+      parsedOrdination !== null &&
+      (!Number.isInteger(parsedOrdination) || parsedOrdination < 1940 || parsedOrdination > 2100)
+    ) {
+      errors.ordinationYear = "Ordination year must be between 1940 and 2100.";
+    }
+    if (trimmedPortrait && !isValidPortraitUrl(trimmedPortrait)) {
+      errors.portraitUrl = "Enter a /images/... path or https://... URL (max 255 chars).";
+    }
+    const parsedSort = editSortOrder.trim() === "" ? 0 : Number(editSortOrder.trim());
+    if (!Number.isInteger(parsedSort) || parsedSort < 0 || parsedSort > 9999) {
+      errors.sortOrder = "Display order must be a whole number between 0 and 9,999.";
+    }
+    if (trimmedMotto.length > 200) {
+      errors.motto = "Pastoral motto cannot exceed 200 characters.";
+    }
+    if (trimmedBio.length > 2500) {
+      errors.bio = "Biography notes cannot exceed 2,500 characters.";
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setEditFieldErrors(errors);
+      setEditError("Please review the highlighted priest directory fields.");
+      focusFirstInvalidField(formEl);
+      return;
+    }
+
+    setEditFieldErrors({});
+    setEditBusy(true);
     try {
       const res = await fetch(`/api/admin/priests/${editing.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           honorific: editHonorific.trim() || "Rev. Fr.",
-          fullName: editFullName,
+          fullName: trimmedFullName,
           clergyRole: editClergyRole,
           assignmentStatus: editStatus,
-          termStart: editTermStart,
-          termEnd: editTermEnd.trim() || null,
-          ordinationYear: editOrdinationYear.trim() ? Number(editOrdinationYear) : null,
-          portraitUrl: editPortraitUrl.trim() || null,
-          motto: editMotto.trim() || null,
-          bio: editBio.trim() || null,
-          sortOrder: Number(editSortOrder) || 0,
+          termStart: trimmedTermStart,
+          termEnd: trimmedTermEnd || null,
+          ordinationYear: parsedOrdination,
+          portraitUrl: trimmedPortrait || null,
+          motto: trimmedMotto || null,
+          bio: trimmedBio || null,
+          sortOrder: parsedSort,
           staffUserId: editStaffUserId || null,
         }),
       });
       if (res.status === 401) {
-        router.replace("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setEditError(data.error ?? "Failed to update priest record.");
+        const parsed = parseApiFormError<
+          | "fullName"
+          | "termStart"
+          | "termEnd"
+          | "ordinationYear"
+          | "portraitUrl"
+          | "sortOrder"
+          | "motto"
+          | "bio"
+        >(data, {
+          fallback: "Failed to update priest record.",
+          fieldMap: {
+            fullName: "fullName",
+            termStart: "termStart",
+            termEnd: "termEnd",
+            ordinationYear: "ordinationYear",
+            portraitUrl: "portraitUrl",
+            sortOrder: "sortOrder",
+            motto: "motto",
+            bio: "bio",
+          },
+        });
+        setEditFieldErrors(parsed.fieldErrors);
+        setEditError(parsed.formError);
+        toast.error(parsed.formError);
+        focusFirstInvalidField(formEl);
         return;
       }
       setEditing(null);
       const msg = "Priest assignment updated.";
       setListNotice(msg);
       toast.success(msg);
+      invalidateCache(PRIESTS_CACHE_KEY);
       await load();
     } catch {
-      setEditError("Network error while updating priest record.");
+      const msg = "Network error while updating priest record.";
+      setEditError(msg);
+      toast.error(msg);
     } finally {
       setEditBusy(false);
     }
@@ -307,10 +520,15 @@ export default function AdminPriestsPage() {
       } else {
         const nextStatus: PriestAssignmentStatus =
           confirmState.priest.assignmentStatus === "CURRENT" ? "PAST" : "CURRENT";
+        const nextTermEnd =
+          nextStatus === "PAST" ? toggleTermEnd.trim() || confirmState.priest.termEnd || null : null;
         res = await fetch(`/api/admin/priests/${confirmState.priest.id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ assignmentStatus: nextStatus }),
+          body: JSON.stringify({
+            assignmentStatus: nextStatus,
+            termEnd: nextTermEnd,
+          }),
         });
         msg =
           nextStatus === "PAST"
@@ -319,7 +537,7 @@ export default function AdminPriestsPage() {
       }
 
       if (res.status === 401) {
-        router.replace("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -331,8 +549,10 @@ export default function AdminPriestsPage() {
       }
 
       setConfirmState(null);
+      setToggleTermEnd("");
       setListNotice(msg);
       toast.success(msg);
+      invalidateCache(PRIESTS_CACHE_KEY);
       await load();
     } catch {
       setConfirmError("Network error while updating priest record.");
@@ -351,10 +571,13 @@ export default function AdminPriestsPage() {
         className="flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-chiseled border-l-4 border-l-brass bg-paper p-4"
       >
         <div className="flex min-w-0 flex-1 items-start gap-4">
-          {p.portraitUrl ? (
+          {p.portraitUrl && !brokenPortraitIds[p.id] ? (
             <img
               src={p.portraitUrl}
               alt={displayName}
+              onError={() =>
+                setBrokenPortraitIds((prev) => (prev[p.id] ? prev : { ...prev, [p.id]: true }))
+              }
               className="h-14 w-14 shrink-0 rounded-full border border-chiseled object-cover"
             />
           ) : (
@@ -401,6 +624,7 @@ export default function AdminPriestsPage() {
             type="button"
             onClick={() => {
               setConfirmError(null);
+              setToggleTermEnd(p.termEnd ?? "");
               setConfirmState({ kind: "TOGGLE_STATUS", priest: p });
             }}
             className="whitespace-nowrap rounded-full border border-chiseled bg-travertine px-3 py-1 text-xs font-semibold text-umber transition-colors hover:border-brass"
@@ -422,6 +646,15 @@ export default function AdminPriestsPage() {
     );
   }
 
+  if (!canManagePriests) {
+    return (
+      <AccessRestrictedCard
+        title="Assigned Priests Directory"
+        message="Your staff role does not include permission to manage the Assigned Priests Directory."
+      />
+    );
+  }
+
   return (
     <div className="space-y-8">
       <Card
@@ -440,203 +673,264 @@ export default function AdminPriestsPage() {
           </Link>
         }
       >
-        <form onSubmit={createPriest} className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
-          <div>
-            <label htmlFor="priest-honorific" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-              Clergy Honorific
-            </label>
-            <select
+        <form noValidate onSubmit={createPriest} className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+          <FormField id="priest-honorific" label="Clergy Honorific">
+            <Select
               id="priest-honorific"
               value={honorific}
               onChange={(e) => setHonorific(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
             >
               {CLERGY_HONORIFIC_OPTIONS.map((h) => (
                 <option key={h} value={h}>
                   {h}
                 </option>
               ))}
-            </select>
-          </div>
+            </Select>
+          </FormField>
 
           <div className="sm:col-span-2">
-            <label htmlFor="priest-fullname" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-              Full Name
-            </label>
-            <input
+            <FormField
               id="priest-fullname"
-              type="text"
+              label="Full Name"
               required
-              minLength={2}
-              placeholder="e.g. Emmanuel G. Mojica"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
-            />
+              error={createFieldErrors.fullName}
+            >
+              <Input
+                id="priest-fullname"
+                type="text"
+                required
+                minLength={2}
+                maxLength={120}
+                placeholder="e.g. Emmanuel G. Mojica"
+                invalid={Boolean(createFieldErrors.fullName)}
+                aria-describedby={getFieldDescribedBy(
+                  "priest-fullname",
+                  createFieldErrors.fullName
+                )}
+                value={fullName}
+                onChange={(e) => {
+                  setFullName(e.target.value);
+                  setCreateFieldErrors((prev) => omitFieldError(prev, "fullName"));
+                }}
+              />
+            </FormField>
           </div>
 
-          <div>
-            <label htmlFor="priest-role" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-              Pastoral Assignment
-            </label>
-            <select
+          <FormField id="priest-role" label="Pastoral Assignment">
+            <Select
               id="priest-role"
               value={clergyRole}
               onChange={(e) => setClergyRole(e.target.value as ClergyRole)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
             >
               {CLERGY_ROLES.map((r) => (
                 <option key={r} value={r}>
                   {CLERGY_ROLE_META[r].label}
                 </option>
               ))}
-            </select>
-          </div>
+            </Select>
+          </FormField>
 
-          <div>
-            <label htmlFor="priest-status" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-              Assignment Status
-            </label>
-            <select
+          <FormField id="priest-status" label="Assignment Status">
+            <Select
               id="priest-status"
               value={assignmentStatus}
               onChange={(e) => setAssignmentStatus(e.target.value as PriestAssignmentStatus)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
             >
               <option value="CURRENT">Currently Assigned</option>
               <option value="PAST">Past Assigned</option>
-            </select>
-          </div>
+            </Select>
+          </FormField>
 
-          <div>
-            <label htmlFor="priest-term-start" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-              Term Start (Year or Date)
-            </label>
-            <input
+          <FormField
+            id="priest-term-start"
+            label="Term Start (Year or Date)"
+            required
+            error={createFieldErrors.termStart}
+          >
+            <Input
               id="priest-term-start"
               type="text"
               required
               minLength={2}
+              maxLength={32}
               placeholder="e.g. 2021 or Aug 1996"
+              invalid={Boolean(createFieldErrors.termStart)}
+              aria-describedby={getFieldDescribedBy(
+                "priest-term-start",
+                createFieldErrors.termStart
+              )}
               value={termStart}
-              onChange={(e) => setTermStart(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setTermStart(e.target.value);
+                setCreateFieldErrors((prev) => omitFieldError(prev, "termStart"));
+              }}
             />
-          </div>
+          </FormField>
 
-          <div>
-            <label htmlFor="priest-term-end" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-              Term End (blank if present)
-            </label>
-            <input
+          <FormField
+            id="priest-term-end"
+            label="Term End (blank if present)"
+            error={createFieldErrors.termEnd}
+          >
+            <Input
               id="priest-term-end"
               type="text"
+              maxLength={32}
               placeholder="e.g. 2024 or Present"
+              invalid={Boolean(createFieldErrors.termEnd)}
+              aria-describedby={getFieldDescribedBy("priest-term-end", createFieldErrors.termEnd)}
               value={termEnd}
-              onChange={(e) => setTermEnd(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setTermEnd(e.target.value);
+                setCreateFieldErrors((prev) => omitFieldError(prev, "termEnd"));
+              }}
             />
-          </div>
+          </FormField>
 
-          <div>
-            <label htmlFor="priest-ordination" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-              Ordination Year (optional)
-            </label>
-            <input
+          <FormField
+            id="priest-ordination"
+            label="Ordination Year"
+            optionalLabel="Optional"
+            error={createFieldErrors.ordinationYear}
+          >
+            <Input
               id="priest-ordination"
               type="number"
               min={1940}
               max={2100}
               placeholder="e.g. 2005"
+              hideNumberSpinners
+              invalid={Boolean(createFieldErrors.ordinationYear)}
+              aria-describedby={getFieldDescribedBy(
+                "priest-ordination",
+                createFieldErrors.ordinationYear
+              )}
               value={ordinationYear}
-              onChange={(e) => setOrdinationYear(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setOrdinationYear(e.target.value);
+                setCreateFieldErrors((prev) => omitFieldError(prev, "ordinationYear"));
+              }}
             />
-          </div>
+          </FormField>
 
           <div className="sm:col-span-2">
-            <label htmlFor="priest-portrait" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-              Portrait Image URL (optional)
-            </label>
-            <input
+            <FormField
               id="priest-portrait"
-              type="text"
-              placeholder="/images/... or https://..."
-              value={portraitUrl}
-              onChange={(e) => setPortraitUrl(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
-            />
+              label="Portrait Image URL"
+              optionalLabel="Optional"
+              error={createFieldErrors.portraitUrl}
+            >
+              <Input
+                id="priest-portrait"
+                type="text"
+                maxLength={255}
+                placeholder="/images/... or https://..."
+                invalid={Boolean(createFieldErrors.portraitUrl)}
+                aria-describedby={getFieldDescribedBy(
+                  "priest-portrait",
+                  createFieldErrors.portraitUrl
+                )}
+                value={portraitUrl}
+                onChange={(e) => {
+                  setPortraitUrl(e.target.value);
+                  setCreateFieldErrors((prev) => omitFieldError(prev, "portraitUrl"));
+                }}
+              />
+            </FormField>
           </div>
 
-          <div>
-            <label htmlFor="priest-sort-order" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-              Display Order
-            </label>
-            <input
+          <FormField
+            id="priest-sort-order"
+            label="Display Order"
+            error={createFieldErrors.sortOrder}
+          >
+            <Input
               id="priest-sort-order"
               type="number"
               min={0}
               max={9999}
+              hideNumberSpinners
+              invalid={Boolean(createFieldErrors.sortOrder)}
+              aria-describedby={getFieldDescribedBy(
+                "priest-sort-order",
+                createFieldErrors.sortOrder
+              )}
               value={sortOrder}
-              onChange={(e) => setSortOrder(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setSortOrder(e.target.value);
+                setCreateFieldErrors((prev) => omitFieldError(prev, "sortOrder"));
+              }}
             />
-          </div>
+          </FormField>
 
-          <div>
-            <label htmlFor="priest-staff-link" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-              Linked Staff Account (optional)
-            </label>
-            <select
+          <FormField id="priest-staff-link" label="Linked Staff Account" optionalLabel="Optional">
+            <Select
               id="priest-staff-link"
               value={staffUserId}
               onChange={(e) => setStaffUserId(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
             >
               <option value="">None</option>
               {staffPriests.map((sp) => (
                 <option key={sp.id} value={sp.id}>
-                  {formatStaffDisplayName(sp.fullName, sp.honorific, "PARISH_PRIEST")}
+                  {formatStaffDisplayName(sp.fullName, sp.honorific, sp.role)}
                 </option>
               ))}
-            </select>
+            </Select>
+          </FormField>
+
+          <div className="sm:col-span-2 lg:col-span-4">
+            <FormField
+              id="priest-motto"
+              label="Pastoral Motto / Scripture Quote"
+              optionalLabel="Optional"
+              error={createFieldErrors.motto}
+              charCount={{ current: motto.length, max: 200 }}
+            >
+              <Input
+                id="priest-motto"
+                type="text"
+                maxLength={200}
+                placeholder="e.g. Peace and Good (Pax et Bonum)"
+                invalid={Boolean(createFieldErrors.motto)}
+                aria-describedby={getFieldDescribedBy("priest-motto", createFieldErrors.motto)}
+                value={motto}
+                onChange={(e) => {
+                  setMotto(e.target.value);
+                  setCreateFieldErrors((prev) => omitFieldError(prev, "motto"));
+                }}
+              />
+            </FormField>
           </div>
 
           <div className="sm:col-span-2 lg:col-span-4">
-            <label htmlFor="priest-motto" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-              Pastoral Motto / Scripture Quote (optional)
-            </label>
-            <input
-              id="priest-motto"
-              type="text"
-              maxLength={200}
-              placeholder="e.g. Peace and Good (Pax et Bonum)"
-              value={motto}
-              onChange={(e) => setMotto(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
-            />
-          </div>
-
-          <div className="sm:col-span-2 lg:col-span-3">
-            <label htmlFor="priest-bio" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-              Biography / Assignment Notes (optional)
-            </label>
-            <textarea
+            <FormField
               id="priest-bio"
-              rows={2}
-              maxLength={2500}
-              placeholder="Short pastoral profile, parish milestones, or ministry focus..."
-              value={bio}
-              onChange={(e) => setBio(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
-            />
+              label="Biography / Assignment Notes"
+              optionalLabel="Optional"
+              error={createFieldErrors.bio}
+              charCount={{ current: bio.length, max: 2500 }}
+            >
+              <Textarea
+                id="priest-bio"
+                rows={2}
+                maxLength={2500}
+                placeholder="Short pastoral profile, parish milestones, or ministry focus..."
+                invalid={Boolean(createFieldErrors.bio)}
+                aria-describedby={getFieldDescribedBy("priest-bio", createFieldErrors.bio)}
+                value={bio}
+                onChange={(e) => {
+                  setBio(e.target.value);
+                  setCreateFieldErrors((prev) => omitFieldError(prev, "bio"));
+                }}
+              />
+            </FormField>
           </div>
 
-          <div className="flex items-end">
+          <div className="flex justify-end sm:col-span-2 lg:col-span-4">
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
             >
               {submitting ? (
                 <>
@@ -651,22 +945,14 @@ export default function AdminPriestsPage() {
         </form>
 
         {createError && (
-          <p role="alert" className="mt-3 rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
-            {createError}
-          </p>
+          <div className="mt-3">
+            <FormAlert tone="error">{createError}</FormAlert>
+          </div>
         )}
       </Card>
 
-      {loadError && (
-        <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
-          {loadError}
-        </p>
-      )}
-      {listNotice && (
-        <p role="status" className="rounded-xl border border-olive/25 bg-olive-wash p-3 text-xs font-medium text-olive">
-          {listNotice}
-        </p>
-      )}
+      {loadError && <FormAlert tone="error">{loadError}</FormAlert>}
+      {listNotice && <FormAlert tone="success">{listNotice}</FormAlert>}
 
       <Card
         eyebrow="Active Clergy"
@@ -708,247 +994,296 @@ export default function AdminPriestsPage() {
         )}
       </Card>
 
-      {editing && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!editBusy) setEditing(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={editTitleId}
-            className="w-full max-w-2xl rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
+      <FormModal
+        open={editing !== null}
+        title="Edit Priest Assignment"
+        subtitle="Update honorific, term dates, role, portrait, or biography shown on the public /priests page."
+        busy={editBusy}
+        size="lg"
+        onClose={() => setEditing(null)}
+      >
+        <form noValidate onSubmit={submitEdit} className="grid gap-4 text-sm sm:grid-cols-2">
+          <FormField id="edit-priest-honorific" label="Clergy Honorific">
+            <Select
+              id="edit-priest-honorific"
+              value={editHonorific}
+              onChange={(e) => setEditHonorific(e.target.value)}
+            >
+              {CLERGY_HONORIFIC_OPTIONS.map((h) => (
+                <option key={h} value={h}>
+                  {h}
+                </option>
+              ))}
+              {editHonorific &&
+                !(CLERGY_HONORIFIC_OPTIONS as readonly string[]).includes(editHonorific) && (
+                  <option value={editHonorific}>{editHonorific}</option>
+                )}
+            </Select>
+          </FormField>
+
+          <FormField
+            id="edit-priest-fullname"
+            label="Full Name"
+            required
+            error={editFieldErrors.fullName}
           >
-            <h2 id={editTitleId} className="font-serif text-xl font-normal text-ink">
-              Edit Priest Assignment
-            </h2>
-            <p className="mt-1 text-xs text-muted-stone">
-              Update honorific, term dates, role, portrait, or biography shown on the public /priests page.
-            </p>
-
-            <form onSubmit={submitEdit} className="mt-5 grid gap-4 text-sm sm:grid-cols-2">
-              <div>
-                <label htmlFor="edit-priest-honorific" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Clergy Honorific
-                </label>
-                <select
-                  id="edit-priest-honorific"
-                  value={editHonorific}
-                  onChange={(e) => setEditHonorific(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                >
-                  {CLERGY_HONORIFIC_OPTIONS.map((h) => (
-                    <option key={h} value={h}>
-                      {h}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="edit-priest-fullname" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Full Name
-                </label>
-                <input
-                  id="edit-priest-fullname"
-                  type="text"
-                  required
-                  minLength={2}
-                  value={editFullName}
-                  onChange={(e) => setEditFullName(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="edit-priest-role" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Pastoral Assignment
-                </label>
-                <select
-                  id="edit-priest-role"
-                  value={editClergyRole}
-                  onChange={(e) => setEditClergyRole(e.target.value as ClergyRole)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                >
-                  {CLERGY_ROLES.map((r) => (
-                    <option key={r} value={r}>
-                      {CLERGY_ROLE_META[r].label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="edit-priest-status" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Assignment Status
-                </label>
-                <select
-                  id="edit-priest-status"
-                  value={editStatus}
-                  onChange={(e) => setEditStatus(e.target.value as PriestAssignmentStatus)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                >
-                  <option value="CURRENT">Currently Assigned</option>
-                  <option value="PAST">Past Assigned</option>
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="edit-priest-term-start" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Term Start
-                </label>
-                <input
-                  id="edit-priest-term-start"
-                  type="text"
-                  required
-                  value={editTermStart}
-                  onChange={(e) => setEditTermStart(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="edit-priest-term-end" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Term End (optional)
-                </label>
-                <input
-                  id="edit-priest-term-end"
-                  type="text"
-                  value={editTermEnd}
-                  onChange={(e) => setEditTermEnd(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="edit-priest-ordination" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Ordination Year
-                </label>
-                <input
-                  id="edit-priest-ordination"
-                  type="number"
-                  min={1940}
-                  max={2100}
-                  value={editOrdinationYear}
-                  onChange={(e) => setEditOrdinationYear(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="edit-priest-sort" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Display Order
-                </label>
-                <input
-                  id="edit-priest-sort"
-                  type="number"
-                  min={0}
-                  max={9999}
-                  value={editSortOrder}
-                  onChange={(e) => setEditSortOrder(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="edit-priest-portrait" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Portrait Image URL
-                </label>
-                <input
-                  id="edit-priest-portrait"
-                  type="text"
-                  placeholder="/images/... or https://..."
-                  value={editPortraitUrl}
-                  onChange={(e) => setEditPortraitUrl(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="edit-priest-staff" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Linked Staff Account
-                </label>
-                <select
-                  id="edit-priest-staff"
-                  value={editStaffUserId}
-                  onChange={(e) => setEditStaffUserId(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                >
-                  <option value="">None</option>
-                  {staffPriests.map((sp) => (
-                    <option key={sp.id} value={sp.id}>
-                      {formatStaffDisplayName(sp.fullName, sp.honorific, "PARISH_PRIEST")}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="sm:col-span-2">
-                <label htmlFor="edit-priest-motto" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Pastoral Motto
-                </label>
-                <input
-                  id="edit-priest-motto"
-                  type="text"
-                  maxLength={200}
-                  value={editMotto}
-                  onChange={(e) => setEditMotto(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-
-              <div className="sm:col-span-2">
-                <label htmlFor="edit-priest-bio" className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Biography / Assignment Notes
-                </label>
-                <textarea
-                  id="edit-priest-bio"
-                  rows={3}
-                  maxLength={2500}
-                  value={editBio}
-                  onChange={(e) => setEditBio(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-
-              {editError && (
-                <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep sm:col-span-2">
-                  {editError}
-                </p>
+            <Input
+              id="edit-priest-fullname"
+              type="text"
+              required
+              minLength={2}
+              maxLength={120}
+              invalid={Boolean(editFieldErrors.fullName)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-priest-fullname",
+                editFieldErrors.fullName
               )}
+              value={editFullName}
+              onChange={(e) => {
+                setEditFullName(e.target.value);
+                setEditFieldErrors((prev) => omitFieldError(prev, "fullName"));
+              }}
+            />
+          </FormField>
 
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2 sm:col-span-2">
-                <button
-                  type="button"
-                  disabled={editBusy}
-                  onClick={() => setEditing(null)}
-                  className="whitespace-nowrap rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink transition-colors hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={editBusy}
-                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
-                >
-                  {editBusy ? (
-                    <>
-                      <Spinner className="h-3.5 w-3.5" />
-                      <span>Saving...</span>
-                    </>
-                  ) : (
-                    "Save Changes"
-                  )}
-                </button>
-              </div>
-            </form>
+          <FormField id="edit-priest-role" label="Pastoral Assignment">
+            <Select
+              id="edit-priest-role"
+              value={editClergyRole}
+              onChange={(e) => setEditClergyRole(e.target.value as ClergyRole)}
+            >
+              {CLERGY_ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {CLERGY_ROLE_META[r].label}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+
+          <FormField id="edit-priest-status" label="Assignment Status">
+            <Select
+              id="edit-priest-status"
+              value={editStatus}
+              onChange={(e) => setEditStatus(e.target.value as PriestAssignmentStatus)}
+            >
+              <option value="CURRENT">Currently Assigned</option>
+              <option value="PAST">Past Assigned</option>
+            </Select>
+          </FormField>
+
+          <FormField
+            id="edit-priest-term-start"
+            label="Term Start"
+            required
+            error={editFieldErrors.termStart}
+          >
+            <Input
+              id="edit-priest-term-start"
+              type="text"
+              required
+              minLength={2}
+              maxLength={32}
+              invalid={Boolean(editFieldErrors.termStart)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-priest-term-start",
+                editFieldErrors.termStart
+              )}
+              value={editTermStart}
+              onChange={(e) => {
+                setEditTermStart(e.target.value);
+                setEditFieldErrors((prev) => omitFieldError(prev, "termStart"));
+              }}
+            />
+          </FormField>
+
+          <FormField
+            id="edit-priest-term-end"
+            label="Term End"
+            optionalLabel="Optional"
+            error={editFieldErrors.termEnd}
+          >
+            <Input
+              id="edit-priest-term-end"
+              type="text"
+              maxLength={32}
+              invalid={Boolean(editFieldErrors.termEnd)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-priest-term-end",
+                editFieldErrors.termEnd
+              )}
+              value={editTermEnd}
+              onChange={(e) => {
+                setEditTermEnd(e.target.value);
+                setEditFieldErrors((prev) => omitFieldError(prev, "termEnd"));
+              }}
+            />
+          </FormField>
+
+          <FormField
+            id="edit-priest-ordination"
+            label="Ordination Year"
+            error={editFieldErrors.ordinationYear}
+          >
+            <Input
+              id="edit-priest-ordination"
+              type="number"
+              min={1940}
+              max={2100}
+              hideNumberSpinners
+              invalid={Boolean(editFieldErrors.ordinationYear)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-priest-ordination",
+                editFieldErrors.ordinationYear
+              )}
+              value={editOrdinationYear}
+              onChange={(e) => {
+                setEditOrdinationYear(e.target.value);
+                setEditFieldErrors((prev) => omitFieldError(prev, "ordinationYear"));
+              }}
+            />
+          </FormField>
+
+          <FormField
+            id="edit-priest-sort"
+            label="Display Order"
+            error={editFieldErrors.sortOrder}
+          >
+            <Input
+              id="edit-priest-sort"
+              type="number"
+              min={0}
+              max={9999}
+              hideNumberSpinners
+              invalid={Boolean(editFieldErrors.sortOrder)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-priest-sort",
+                editFieldErrors.sortOrder
+              )}
+              value={editSortOrder}
+              onChange={(e) => {
+                setEditSortOrder(e.target.value);
+                setEditFieldErrors((prev) => omitFieldError(prev, "sortOrder"));
+              }}
+            />
+          </FormField>
+
+          <FormField
+            id="edit-priest-portrait"
+            label="Portrait Image URL"
+            error={editFieldErrors.portraitUrl}
+          >
+            <Input
+              id="edit-priest-portrait"
+              type="text"
+              maxLength={255}
+              placeholder="/images/... or https://..."
+              invalid={Boolean(editFieldErrors.portraitUrl)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-priest-portrait",
+                editFieldErrors.portraitUrl
+              )}
+              value={editPortraitUrl}
+              onChange={(e) => {
+                setEditPortraitUrl(e.target.value);
+                setEditFieldErrors((prev) => omitFieldError(prev, "portraitUrl"));
+              }}
+            />
+          </FormField>
+
+          <FormField id="edit-priest-staff" label="Linked Staff Account">
+            <Select
+              id="edit-priest-staff"
+              value={editStaffUserId}
+              onChange={(e) => setEditStaffUserId(e.target.value)}
+            >
+              <option value="">None</option>
+              {staffPriests.map((sp) => (
+                <option key={sp.id} value={sp.id}>
+                  {formatStaffDisplayName(sp.fullName, sp.honorific, sp.role)}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+
+          <div className="sm:col-span-2">
+            <FormField
+              id="edit-priest-motto"
+              label="Pastoral Motto"
+              error={editFieldErrors.motto}
+              charCount={{ current: editMotto.length, max: 200 }}
+            >
+              <Input
+                id="edit-priest-motto"
+                type="text"
+                maxLength={200}
+                invalid={Boolean(editFieldErrors.motto)}
+                aria-describedby={getFieldDescribedBy(
+                  "edit-priest-motto",
+                  editFieldErrors.motto
+                )}
+                value={editMotto}
+                onChange={(e) => {
+                  setEditMotto(e.target.value);
+                  setEditFieldErrors((prev) => omitFieldError(prev, "motto"));
+                }}
+              />
+            </FormField>
           </div>
-        </div>
-      )}
+
+          <div className="sm:col-span-2">
+            <FormField
+              id="edit-priest-bio"
+              label="Biography / Assignment Notes"
+              error={editFieldErrors.bio}
+              charCount={{ current: editBio.length, max: 2500 }}
+            >
+              <Textarea
+                id="edit-priest-bio"
+                rows={3}
+                maxLength={2500}
+                invalid={Boolean(editFieldErrors.bio)}
+                aria-describedby={getFieldDescribedBy("edit-priest-bio", editFieldErrors.bio)}
+                value={editBio}
+                onChange={(e) => {
+                  setEditBio(e.target.value);
+                  setEditFieldErrors((prev) => omitFieldError(prev, "bio"));
+                }}
+              />
+            </FormField>
+          </div>
+
+          {editError && (
+            <div className="sm:col-span-2">
+              <FormAlert tone="error">{editError}</FormAlert>
+            </div>
+          )}
+
+          <div className="flex flex-wrap justify-end gap-2.5 pt-2 sm:col-span-2">
+            <button
+              type="button"
+              disabled={editBusy}
+              onClick={() => setEditing(null)}
+              className="whitespace-nowrap rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink transition-colors hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={editBusy}
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
+            >
+              {editBusy ? (
+                <>
+                  <Spinner className="h-3.5 w-3.5" />
+                  <span>Saving...</span>
+                </>
+              ) : (
+                "Save Changes"
+              )}
+            </button>
+          </div>
+        </form>
+      </FormModal>
 
       <ConfirmDialog
         open={confirmState !== null}
@@ -982,10 +1317,30 @@ export default function AdminPriestsPage() {
         onCancel={() => {
           if (!confirmBusy) {
             setConfirmError(null);
+            setToggleTermEnd("");
             setConfirmState(null);
           }
         }}
-      />
+      >
+        {confirmState?.kind === "TOGGLE_STATUS" &&
+          confirmState.priest.assignmentStatus === "CURRENT" && (
+            <FormField
+              id="toggle-priest-term-end"
+              label="Term Ended (e.g. 2026 or June 2026)"
+              optionalLabel="Optional"
+            >
+              <Input
+                id="toggle-priest-term-end"
+                type="text"
+                uiSize="sm"
+                maxLength={32}
+                placeholder="Leave blank if open-ended"
+                value={toggleTermEnd}
+                onChange={(e) => setToggleTermEnd(e.target.value)}
+              />
+            </FormField>
+          )}
+      </ConfirmDialog>
     </div>
   );
 }

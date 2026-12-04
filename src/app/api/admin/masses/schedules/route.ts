@@ -10,23 +10,49 @@ import { jsonError, jsonOk } from "@/lib/http";
 import { uuidv7 } from "@/lib/ids";
 import { safeRevalidatePaths } from "@/lib/revalidate";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
+import { isValidCalendarDate, isValidClockTime } from "@/lib/time-slots";
 import "@/lib/masses/sync-applier";
 
-const scheduleSchema = z.object({
-  title: z.string().trim().min(2).max(120),
-  dayOfWeek: z.number().int().min(0).max(6).nullable().optional(),
-  specialDate: z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal(""), z.null()]).optional(),
-  startTimePht: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/),
-  language: z.string().trim().min(2).max(40).default("Tagalog"),
-  isLivestreamed: z.boolean().default(false),
-});
+const scheduleSchema = z
+  .object({
+    title: z.string().trim().min(2).max(120),
+    dayOfWeek: z.number().int().min(0).max(6).nullable().optional(),
+    specialDate: z
+      .union([
+        z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isValidCalendarDate, "Invalid calendar date"),
+        z.literal(""),
+        z.null(),
+      ])
+      .optional(),
+    startTimePht: z
+      .string()
+      .regex(/^\d{2}:\d{2}(:\d{2})?$/)
+      .refine(isValidClockTime, "Invalid clock time"),
+    language: z.string().trim().min(2).max(40).default("Tagalog"),
+    isLivestreamed: z.boolean().default(false),
+  })
+  .refine(
+    (v) => {
+      const hasDay = v.dayOfWeek !== null && v.dayOfWeek !== undefined;
+      const hasSpecial = Boolean(v.specialDate && v.specialDate.trim() !== "");
+      return hasDay !== hasSpecial;
+    },
+    { message: "Mass schedule must set either Day of Week or Special Date, not both or neither." }
+  );
 
 export async function GET(req: NextRequest) {
   try {
     const user = await requireStaffCapability(req, "masses:read");
     const db = getDb();
     const [schedules, intentions] = await Promise.all([
-      db.select().from(massSchedules).orderBy(asc(massSchedules.dayOfWeek), asc(massSchedules.startTimePht)),
+      db
+        .select()
+        .from(massSchedules)
+        .orderBy(
+          asc(massSchedules.dayOfWeek),
+          asc(massSchedules.specialDate),
+          asc(massSchedules.startTimePht)
+        ),
       db.select().from(massIntentions).orderBy(desc(massIntentions.createdAt)).limit(100),
     ]);
     return jsonOk({
@@ -80,7 +106,7 @@ export async function POST(req: NextRequest) {
       });
     });
 
-    safeRevalidatePaths(["/"]);
+    safeRevalidatePaths(["/", "/masses"]);
     return jsonOk({ schedule: row }, 201);
   } catch (err) {
     return jsonError(err);

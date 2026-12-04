@@ -6,7 +6,7 @@ import { livestreamSessions, massSchedules } from "@/db/schema/masses";
 import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
-import { HttpError, jsonError, jsonOk } from "@/lib/http";
+import { extractPgCode, HttpError, jsonError, jsonOk } from "@/lib/http";
 import { parseAndSanitizeLivestreamUrl, type LivestreamPlatform } from "@/lib/livestream/embed";
 import { safeRevalidatePaths } from "@/lib/revalidate";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
@@ -17,7 +17,7 @@ const patchStreamSchema = z
   .object({
     title: z.string().trim().min(2).max(160).optional(),
     platform: z.enum(["YOUTUBE", "FACEBOOK"]).optional(),
-    sourceUrl: z.string().url().optional(),
+    sourceUrl: z.string().trim().url().optional(),
     massScheduleId: z.string().uuid().nullable().optional(),
     scheduledStartAt: z.string().datetime().optional(),
     status: z.enum(["SCHEDULED", "LIVE", "ARCHIVED"]).optional(),
@@ -190,7 +190,7 @@ export async function PATCH(
       return rows[0];
     });
 
-    safeRevalidatePaths(["/"]);
+    safeRevalidatePaths(["/", "/live"]);
     return jsonOk({ stream: updated });
   } catch (err) {
     return jsonError(err);
@@ -223,7 +223,14 @@ export async function DELETE(
         throw new HttpError(409, "Archive the live broadcast before deleting it");
       }
 
-      await tx.delete(livestreamSessions).where(eq(livestreamSessions.id, id));
+      try {
+        await tx.delete(livestreamSessions).where(eq(livestreamSessions.id, id));
+      } catch (err) {
+        if (extractPgCode(err) === "23503") {
+          throw new HttpError(409, "Cannot delete livestream session while referenced by other records.");
+        }
+        throw err;
+      }
 
       await emitOutboxEvent(tx, {
         entityType: "livestream_sessions",
@@ -231,9 +238,8 @@ export async function DELETE(
         operation: "UPSERT",
         originNode,
         payload: {
-          ...existing,
-          status: "ARCHIVED",
-          scheduledStartAt: existing.scheduledStartAt.toISOString(),
+          id,
+          _deleted: true,
           updatedAt: now.toISOString(),
         },
       });
@@ -253,7 +259,7 @@ export async function DELETE(
       });
     });
 
-    safeRevalidatePaths(["/"]);
+    safeRevalidatePaths(["/", "/live"]);
     return jsonOk({ deleted: true, id });
   } catch (err) {
     return jsonError(err);

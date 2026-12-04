@@ -16,10 +16,17 @@ const portraitUrlSchema = z
   .string()
   .trim()
   .max(255)
-  .refine(
-    (v) => v === "" || v.startsWith("/images/") || /^https:\/\//i.test(v),
-    "Portrait URL must start with /images/ or https://"
-  )
+  .refine((v) => {
+    if (v === "") return true;
+    if (v.startsWith("/images/")) {
+      return !v.includes("..") && !v.includes("\\") && !/%2e|%2f|%5c/i.test(v);
+    }
+    try {
+      return new URL(v).protocol === "https:";
+    } catch {
+      return false;
+    }
+  }, "Portrait URL must start with /images/ or a valid https:// URL")
   .nullable()
   .optional();
 
@@ -169,6 +176,12 @@ export async function PATCH(
           assignmentStatus: existing.assignmentStatus,
           termStart: existing.termStart,
           termEnd: existing.termEnd,
+          ordinationYear: existing.ordinationYear,
+          portraitUrl: existing.portraitUrl,
+          bio: existing.bio,
+          motto: existing.motto,
+          sortOrder: existing.sortOrder,
+          staffUserId: existing.staffUserId,
         },
         afterState: {
           honorific: rows[0].honorific,
@@ -177,6 +190,12 @@ export async function PATCH(
           assignmentStatus: rows[0].assignmentStatus,
           termStart: rows[0].termStart,
           termEnd: rows[0].termEnd,
+          ordinationYear: rows[0].ordinationYear,
+          portraitUrl: rows[0].portraitUrl,
+          bio: rows[0].bio,
+          motto: rows[0].motto,
+          sortOrder: rows[0].sortOrder,
+          staffUserId: rows[0].staffUserId,
         },
         originNode,
       });

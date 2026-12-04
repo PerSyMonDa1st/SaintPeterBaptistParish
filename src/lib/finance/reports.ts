@@ -16,10 +16,12 @@ export interface FinancialReportSummary {
     incomeCentavos: number;
     voidReversalCentavos: number;
     expenseCentavos: number;
+    adjustmentCentavos: number;
     netCentavos: number;
     incomeFormatted: string;
     voidReversalFormatted: string;
     expenseFormatted: string;
+    adjustmentFormatted: string;
     netFormatted: string;
   };
   byFund: Array<{
@@ -35,6 +37,14 @@ export interface FinancialReportSummary {
     totalCentavos: number;
     totalFormatted: string;
   }>;
+}
+
+function escapeCsvCell(raw: string, neutralizeFormula = true): string {
+  let val = raw;
+  if (neutralizeFormula && /^[=+\-@\t\r]/.test(val)) {
+    val = `'${val}`;
+  }
+  return `"${val.replace(/"/g, '""')}"`;
 }
 
 export async function generateFinancialReport(
@@ -102,10 +112,12 @@ export async function generateFinancialReport(
       incomeCentavos,
       voidReversalCentavos,
       expenseCentavos,
+      adjustmentCentavos,
       netCentavos,
       incomeFormatted: formatPhp(incomeCentavos),
       voidReversalFormatted: formatPhp(voidReversalCentavos),
       expenseFormatted: formatPhp(expenseCentavos),
+      adjustmentFormatted: formatPhp(adjustmentCentavos),
       netFormatted: formatPhp(netCentavos),
     },
     byFund: byFundRows.map((r) => {
@@ -133,16 +145,22 @@ export async function generateFinancialReport(
 export function financialReportToCsv(report: FinancialReportSummary): string {
   const lines = [
     "Section,Label,Sublabel,AmountCentavos,AmountPHP",
-    `Summary,Total Income,,${report.totals.incomeCentavos},"${report.totals.incomeFormatted}"`,
-    `Summary,Void Reversals,,${report.totals.voidReversalCentavos},"${report.totals.voidReversalFormatted}"`,
-    `Summary,Expenses,,${report.totals.expenseCentavos},"${report.totals.expenseFormatted}"`,
-    `Summary,Net Balance,,${report.totals.netCentavos},"${report.totals.netFormatted}"`,
+    `Period,${escapeCsvCell(report.fromDate, false)},${escapeCsvCell(report.toDate, false)},,`,
+    `Summary,Total Income,,${report.totals.incomeCentavos},${escapeCsvCell(report.totals.incomeFormatted, false)}`,
+    `Summary,Void Reversals,,${report.totals.voidReversalCentavos},${escapeCsvCell(report.totals.voidReversalFormatted, false)}`,
+    `Summary,Expenses,,${report.totals.expenseCentavos},${escapeCsvCell(report.totals.expenseFormatted, false)}`,
+    `Summary,Adjustments,,${report.totals.adjustmentCentavos},${escapeCsvCell(report.totals.adjustmentFormatted, false)}`,
+    `Summary,Net Balance,,${report.totals.netCentavos},${escapeCsvCell(report.totals.netFormatted, false)}`,
   ];
   for (const f of report.byFund) {
-    lines.push(`Fund,"${f.fundName}",${f.fundCode},${f.netCentavos},"${f.netFormatted}"`);
+    lines.push(
+      `Fund,${escapeCsvCell(f.fundName)},${escapeCsvCell(f.fundCode)},${f.netCentavos},${escapeCsvCell(f.netFormatted, false)}`
+    );
   }
   for (const c of report.byChannel) {
-    lines.push(`Channel,${c.paymentChannel},${c.entryType},${c.totalCentavos},"${c.totalFormatted}"`);
+    lines.push(
+      `Channel,${escapeCsvCell(c.paymentChannel)},${escapeCsvCell(c.entryType)},${c.totalCentavos},${escapeCsvCell(c.totalFormatted, false)}`
+    );
   }
   return lines.join("\n");
 }

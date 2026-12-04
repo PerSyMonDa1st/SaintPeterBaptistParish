@@ -1,12 +1,33 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { AccessRestrictedCard } from "@/components/admin/access-restricted-card";
+import { useAdminSession } from "@/components/admin/admin-session-context";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import {
+  FormAlert,
+  FormField,
+  FormModal,
+  getFieldDescribedBy,
+  Input,
+  Select,
+  Textarea,
+} from "@/components/ui/form";
 import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
-import { getCached, setCached } from "@/lib/client-cache";
+import { redirectToAdminLogin } from "@/lib/admin-auth-client";
+import { hasCapability } from "@/lib/auth/capabilities";
+import { getCached, invalidateCache, setCached } from "@/lib/client-cache";
+import {
+  FieldErrors,
+  focusFirstInvalidField,
+  isValidEmail,
+  isValidFlexiblePhone,
+  isValidIsoDate,
+  omitFieldError,
+  parseApiFormError,
+} from "@/lib/form-validation";
 import { todayPhtDateString } from "@/lib/time-slots";
 
 interface FamilyRow {
@@ -51,9 +72,16 @@ interface MembershipRow {
   status: "ACTIVE" | "INACTIVE";
 }
 
+interface EligibleMemberOption {
+  id: string;
+  firstName: string;
+  lastName: string;
+}
+
 interface RegistryCacheData {
   families: FamilyRow[];
   parishioners: ParishionerRow[];
+  eligibleMembers: EligibleMemberOption[];
   ministries: MinistryRow[];
   memberships: MembershipRow[];
   canManage: boolean;
@@ -63,13 +91,22 @@ interface RegistryCacheData {
 const REGISTRY_CACHE_KEY = "admin:registry";
 
 export default function AdminRegistryPage() {
-  const router = useRouter();
+  const sessionUser = useAdminSession();
   const toast = useToast();
-  const initialCached = getCached<RegistryCacheData>(REGISTRY_CACHE_KEY);
+  const canReadRegistry = sessionUser ? hasCapability(sessionUser.role, "registry:read") : false;
+  const canManageCap = sessionUser ? hasCapability(sessionUser.role, "registry:manage") : false;
+  const canManageOwnCap = sessionUser
+    ? hasCapability(sessionUser.role, "registry:own_ministry")
+    : false;
+  const canAccessPage = canReadRegistry || canManageCap || canManageOwnCap;
+  const initialCached = canAccessPage ? getCached<RegistryCacheData>(REGISTRY_CACHE_KEY) : undefined;
 
   const [families, setFamilies] = useState<FamilyRow[]>(() => initialCached?.families ?? []);
   const [parishioners, setParishioners] = useState<ParishionerRow[]>(
     () => initialCached?.parishioners ?? []
+  );
+  const [eligibleMembers, setEligibleMembers] = useState<EligibleMemberOption[]>(
+    () => initialCached?.eligibleMembers ?? []
   );
   const [ministries, setMinistries] = useState<MinistryRow[]>(
     () => initialCached?.ministries ?? []
@@ -77,9 +114,11 @@ export default function AdminRegistryPage() {
   const [memberships, setMemberships] = useState<MembershipRow[]>(
     () => initialCached?.memberships ?? []
   );
-  const [canManage, setCanManage] = useState(() => initialCached?.canManage ?? true);
-  const [canManageOwn, setCanManageOwn] = useState(() => initialCached?.canManageOwn ?? false);
-  const [loading, setLoading] = useState(!initialCached);
+  const [canManage, setCanManage] = useState(() => initialCached?.canManage ?? canManageCap);
+  const [canManageOwn, setCanManageOwn] = useState(
+    () => initialCached?.canManageOwn ?? canManageOwnCap
+  );
+  const [loading, setLoading] = useState(canAccessPage && !initialCached);
   const [refreshing, setRefreshing] = useState(false);
   const [searching, setSearching] = useState(false);
 
@@ -103,6 +142,9 @@ export default function AdminRegistryPage() {
   const [phone, setPhone] = useState("");
   const [householdRole, setHouseholdRole] = useState("");
   const [savingParishioner, setSavingParishioner] = useState(false);
+  const [parFieldErrors, setParFieldErrors] = useState<
+    FieldErrors<"familyName" | "firstName" | "lastName" | "email" | "phone" | "householdRole">
+  >({});
 
   // Add Ministry form
   const [ministryName, setMinistryName] = useState("");
@@ -110,6 +152,7 @@ export default function AdminRegistryPage() {
     useState<MinistryRow["category"]>("LITURGICAL");
   const [ministryDesc, setMinistryDesc] = useState("");
   const [savingMinistry, setSavingMinistry] = useState(false);
+  const [minFieldErrors, setMinFieldErrors] = useState<FieldErrors<"name" | "description">>({});
 
   // Search Parishioners (?q=)
   const [parSearch, setParSearch] = useState("");
@@ -125,12 +168,18 @@ export default function AdminRegistryPage() {
   const [memRoleTitle, setMemRoleTitle] = useState("");
   const [memJoinedDate, setMemJoinedDate] = useState(() => todayPhtDateString());
   const [savingMembership, setSavingMembership] = useState(false);
+  const [memFieldErrors, setMemFieldErrors] = useState<
+    FieldErrors<"ministryId" | "parishionerId" | "roleTitle" | "joinedDate">
+  >({});
 
   // Standalone Add Family form
   const [newFamName, setNewFamName] = useState("");
   const [newFamZone, setNewFamZone] = useState("");
   const [newFamPhone, setNewFamPhone] = useState("");
   const [savingFamily, setSavingFamily] = useState(false);
+  const [famFieldErrors, setFamFieldErrors] = useState<
+    FieldErrors<"familyName" | "barangayZone" | "primaryPhone">
+  >({});
 
   // Edit Modals
   const [editingFam, setEditingFam] = useState<FamilyRow | null>(null);
@@ -141,6 +190,9 @@ export default function AdminRegistryPage() {
   const [editFamAddress, setEditFamAddress] = useState("");
   const [editFamBusy, setEditFamBusy] = useState(false);
   const [editFamError, setEditFamError] = useState<string | null>(null);
+  const [editFamFieldErrors, setEditFamFieldErrors] = useState<
+    FieldErrors<"familyName" | "barangayZone" | "primaryPhone" | "primaryEmail" | "address">
+  >({});
 
   const [editingPar, setEditingPar] = useState<ParishionerRow | null>(null);
   const [editParFamilyId, setEditParFamilyId] = useState("");
@@ -151,6 +203,9 @@ export default function AdminRegistryPage() {
   const [editParRole, setEditParRole] = useState("");
   const [editParBusy, setEditParBusy] = useState(false);
   const [editParError, setEditParError] = useState<string | null>(null);
+  const [editParFieldErrors, setEditParFieldErrors] = useState<
+    FieldErrors<"firstName" | "lastName" | "email" | "phone" | "householdRole">
+  >({});
 
   const [editingMin, setEditingMin] = useState<MinistryRow | null>(null);
   const [editMinName, setEditMinName] = useState("");
@@ -158,6 +213,7 @@ export default function AdminRegistryPage() {
   const [editMinDesc, setEditMinDesc] = useState("");
   const [editMinBusy, setEditMinBusy] = useState(false);
   const [editMinError, setEditMinError] = useState<string | null>(null);
+  const [editMinFieldErrors, setEditMinFieldErrors] = useState<FieldErrors<"name" | "description">>({});
 
   const [editingMem, setEditingMem] = useState<MembershipRow | null>(null);
   const [editMemRole, setEditMemRole] = useState("");
@@ -165,6 +221,9 @@ export default function AdminRegistryPage() {
   const [editMemStatus, setEditMemStatus] = useState<"ACTIVE" | "INACTIVE">("ACTIVE");
   const [editMemBusy, setEditMemBusy] = useState(false);
   const [editMemError, setEditMemError] = useState<string | null>(null);
+  const [editMemFieldErrors, setEditMemFieldErrors] = useState<
+    FieldErrors<"roleTitle" | "joinedDate">
+  >({});
 
   // Shared ConfirmDialog
   const [confirmState, setConfirmState] = useState<
@@ -180,7 +239,13 @@ export default function AdminRegistryPage() {
   const [confirmError, setConfirmError] = useState<string | null>(null);
 
   const load = useCallback(
-    async (query: string = activeQuery) => {
+    async (query: string = activeQuery, signal?: AbortSignal) => {
+      if (!canAccessPage) {
+        setLoading(false);
+        setRefreshing(false);
+        setSearching(false);
+        return;
+      }
       setLoadError(null);
       const trimmed = query.trim();
       if (trimmed) {
@@ -194,14 +259,24 @@ export default function AdminRegistryPage() {
         const pUrl = trimmed
           ? `/api/admin/registry/parishioners?q=${encodeURIComponent(trimmed)}`
           : "/api/admin/registry/parishioners";
-        const [pRes, mRes, fRes] = await Promise.all([
-          fetch(pUrl),
-          fetch("/api/admin/registry/ministries"),
-          fetch("/api/admin/registry/families"),
+        const [pRes, mRes, fRes, lookupRes] = await Promise.all([
+          fetch(pUrl, { signal }),
+          fetch("/api/admin/registry/ministries", { signal }),
+          canReadRegistry ? fetch("/api/admin/registry/families", { signal }) : Promise.resolve(null),
+          canManageCap || canManageOwnCap
+            ? fetch("/api/admin/registry/parishioners/lookup", { signal })
+            : Promise.resolve(null),
         ]);
 
-        if (pRes.status === 401 || mRes.status === 401 || fRes.status === 401) {
-          router.push("/admin/login");
+        if (signal?.aborted) return;
+
+        if (
+          pRes.status === 401 ||
+          mRes.status === 401 ||
+          fRes?.status === 401 ||
+          lookupRes?.status === 401
+        ) {
+          redirectToAdminLogin();
           return;
         }
         if (!pRes.ok) {
@@ -226,13 +301,24 @@ export default function AdminRegistryPage() {
           canManageOwn?: boolean;
         };
         let loadedFamilies = getCached<RegistryCacheData>(REGISTRY_CACHE_KEY)?.families ?? [];
-        if (fRes.ok) {
+        if (fRes && fRes.ok) {
           const fJson = (await fRes.json()) as { families: FamilyRow[] };
           loadedFamilies = fJson.families ?? [];
           setFamilies(loadedFamilies);
+        } else if (!canReadRegistry) {
+          loadedFamilies = [];
+          setFamilies([]);
         }
 
         const loadedPars = pJson.parishioners ?? [];
+        let loadedEligible: EligibleMemberOption[] = loadedPars
+          .filter((p) => p.isActive)
+          .map((p) => ({ id: p.id, firstName: p.firstName, lastName: p.lastName }));
+        if (lookupRes && lookupRes.ok) {
+          const lJson = (await lookupRes.json()) as { parishioners?: EligibleMemberOption[] };
+          loadedEligible = lJson.parishioners ?? [];
+        }
+
         const loadedMins = mJson.ministries ?? [];
         const loadedMems = mJson.memberships ?? [];
         const resolvedCanManage = Boolean(pJson.canManage ?? mJson.canManage);
@@ -242,6 +328,7 @@ export default function AdminRegistryPage() {
           setCached(REGISTRY_CACHE_KEY, {
             families: loadedFamilies,
             parishioners: loadedPars,
+            eligibleMembers: loadedEligible,
             ministries: loadedMins,
             memberships: loadedMems,
             canManage: resolvedCanManage,
@@ -250,6 +337,7 @@ export default function AdminRegistryPage() {
         }
 
         setParishioners(loadedPars);
+        setEligibleMembers(loadedEligible);
         setMinistries(loadedMins);
         setMemberships(loadedMems);
         setCanManage(resolvedCanManage);
@@ -259,100 +347,115 @@ export default function AdminRegistryPage() {
         setMemMinistryId((prev) =>
           prev && activeMin.some((m) => m.id === prev) ? prev : (activeMin[0]?.id ?? "")
         );
-        const activePar = loadedPars.filter((p) => p.isActive);
         setMemParishionerId((prev) =>
-          prev && activePar.some((p) => p.id === prev) ? prev : (activePar[0]?.id ?? "")
+          prev && loadedEligible.some((p) => p.id === prev) ? prev : (loadedEligible[0]?.id ?? "")
         );
-      } catch {
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
         setLoadError("Network error while loading parish registry");
       } finally {
-        setLoading(false);
-        setRefreshing(false);
-        setSearching(false);
+        if (!signal?.aborted) {
+          setLoading(false);
+          setRefreshing(false);
+          setSearching(false);
+        }
       }
     },
-    [activeQuery, router]
+    [activeQuery, canAccessPage, canManageCap, canManageOwnCap, canReadRegistry]
   );
 
   useEffect(() => {
-    void load(activeQuery);
+    const controller = new AbortController();
+    void load(activeQuery, controller.signal);
+    return () => controller.abort();
   }, [load, activeQuery]);
 
-  useEffect(() => {
-    if (!editingFam && !editingPar && !editingMin && !editingMem) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (editingFam && !editFamBusy) setEditingFam(null);
-        if (editingPar && !editParBusy) setEditingPar(null);
-        if (editingMin && !editMinBusy) setEditingMin(null);
-        if (editingMem && !editMemBusy) setEditingMem(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    editingFam,
-    editFamBusy,
-    editingPar,
-    editParBusy,
-    editingMin,
-    editMinBusy,
-    editingMem,
-    editMemBusy,
-  ]);
-
-  async function addParishioner(e: React.FormEvent) {
+  async function addParishioner(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (savingParishioner) return;
     setParishionerError(null);
     setParishionerNotice(null);
+
+    const formEl = e.currentTarget;
+    const errors: FieldErrors<
+      "familyName" | "firstName" | "lastName" | "email" | "phone" | "householdRole"
+    > = {};
+
+    const resolvedFamilyId = existingFamilyId || null;
+    const trimmedNewFamily = familyName.trim();
+    const trimmedFirst = firstName.trim();
+    const trimmedLast = lastName.trim();
+    const trimmedEmail = email.trim();
+    const trimmedPhone = phone.trim();
+    const trimmedRole = householdRole.trim();
+
+    if (!resolvedFamilyId && trimmedNewFamily && (trimmedNewFamily.length < 2 || trimmedNewFamily.length > 120)) {
+      errors.familyName = "Household name must be 2 to 120 characters.";
+    }
+    if (trimmedFirst.length < 1 || trimmedFirst.length > 80) {
+      errors.firstName = "First name must be 1 to 80 characters.";
+    }
+    if (trimmedLast.length < 1 || trimmedLast.length > 80) {
+      errors.lastName = "Last name must be 1 to 80 characters.";
+    }
+    if (trimmedEmail && !isValidEmail(trimmedEmail)) {
+      errors.email = "Enter a valid email address.";
+    }
+    if (trimmedPhone && !isValidFlexiblePhone(trimmedPhone)) {
+      errors.phone = "Enter a valid phone number (at least 5 digits).";
+    }
+    if (trimmedRole.length > 60) {
+      errors.householdRole = "Household role cannot exceed 60 characters.";
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setParFieldErrors(errors);
+      setParishionerError("Please review the highlighted parishioner fields.");
+      focusFirstInvalidField(formEl);
+      return;
+    }
+
+    setParFieldErrors({});
     setSavingParishioner(true);
     try {
-      let resolvedFamilyId: string | null = existingFamilyId || null;
-      if (!resolvedFamilyId && familyName.trim()) {
-        const fRes = await fetch("/api/admin/registry/families", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ familyName: familyName.trim() }),
-        });
-        if (fRes.status === 401) {
-          router.push("/admin/login");
-          return;
-        }
-        const fJson = (await fRes.json().catch(() => ({}))) as {
-          error?: string;
-          family?: { id: string };
-        };
-        if (!fRes.ok || !fJson.family) {
-          const msg = fJson.error ?? "Failed to create family household";
-          setParishionerError(msg);
-          toast.error(msg);
-          return;
-        }
-        resolvedFamilyId = fJson.family.id;
-      }
-
       const pRes = await fetch("/api/admin/registry/parishioners", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           familyId: resolvedFamilyId,
-          firstName,
-          lastName,
-          email: email.trim() || null,
-          phone: phone.trim() || null,
-          householdRole: householdRole.trim() || null,
+          newFamily: !resolvedFamilyId && trimmedNewFamily ? { familyName: trimmedNewFamily } : null,
+          firstName: trimmedFirst,
+          lastName: trimmedLast,
+          email: trimmedEmail || null,
+          phone: trimmedPhone || null,
+          householdRole: trimmedRole || null,
         }),
       });
       if (pRes.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const pJson = (await pRes.json().catch(() => ({}))) as { error?: string };
+      const pJson = await pRes.json().catch(() => ({}));
       if (!pRes.ok) {
-        const msg = pJson.error ?? "Failed to save parishioner profile";
-        setParishionerError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<
+          "familyName" | "firstName" | "lastName" | "email" | "phone" | "householdRole"
+        >(pJson, {
+          fallback: "Failed to save parishioner profile",
+          fieldMap: {
+            familyName: "familyName",
+            firstName: "firstName",
+            lastName: "lastName",
+            email: "email",
+            phone: "phone",
+            householdRole: "householdRole",
+          },
+        });
+        setParFieldErrors(parsed.fieldErrors);
+        setParishionerError(parsed.formError);
+        toast.error(parsed.formError);
+        focusFirstInvalidField(formEl);
         return;
       }
 
@@ -363,8 +466,10 @@ export default function AdminRegistryPage() {
       setEmail("");
       setPhone("");
       setHouseholdRole("");
+      setParFieldErrors({});
       setParishionerNotice("Parishioner profile recorded.");
       toast.success("Parishioner profile recorded.");
+      invalidateCache(REGISTRY_CACHE_KEY);
       await load();
     } catch {
       const msg = "Network error while saving parishioner";
@@ -375,38 +480,74 @@ export default function AdminRegistryPage() {
     }
   }
 
-  async function addStandaloneFamily(e: React.FormEvent) {
+  async function addStandaloneFamily(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (savingFamily) return;
     setFamilyError(null);
     setFamilyNotice(null);
+
+    const formEl = e.currentTarget;
+    const errors: FieldErrors<"familyName" | "barangayZone" | "primaryPhone"> = {};
+    const trimmedName = newFamName.trim();
+    const trimmedZone = newFamZone.trim();
+    const trimmedPhone = newFamPhone.trim();
+
+    if (trimmedName.length < 2 || trimmedName.length > 120) {
+      errors.familyName = "Household name must be 2 to 120 characters.";
+    }
+    if (trimmedZone.length > 120) {
+      errors.barangayZone = "Barangay / zone cannot exceed 120 characters.";
+    }
+    if (trimmedPhone && !isValidFlexiblePhone(trimmedPhone)) {
+      errors.primaryPhone = "Enter a valid phone number (at least 5 digits).";
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setFamFieldErrors(errors);
+      setFamilyError("Please review the highlighted household fields.");
+      focusFirstInvalidField(formEl);
+      return;
+    }
+
+    setFamFieldErrors({});
     setSavingFamily(true);
     try {
       const res = await fetch("/api/admin/registry/families", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          familyName: newFamName,
-          barangayZone: newFamZone.trim() || null,
-          primaryPhone: newFamPhone.trim() || null,
+          familyName: trimmedName,
+          barangayZone: trimmedZone || null,
+          primaryPhone: trimmedPhone || null,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = data.error ?? "Failed to add family";
-        setFamilyError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<"familyName" | "barangayZone" | "primaryPhone">(data, {
+          fallback: "Failed to add family",
+          fieldMap: {
+            familyName: "familyName",
+            barangayZone: "barangayZone",
+            primaryPhone: "primaryPhone",
+          },
+        });
+        setFamFieldErrors(parsed.fieldErrors);
+        setFamilyError(parsed.formError);
+        toast.error(parsed.formError);
+        focusFirstInvalidField(formEl);
         return;
       }
       setNewFamName("");
       setNewFamZone("");
       setNewFamPhone("");
+      setFamFieldErrors({});
       setFamilyNotice("Family household added.");
       toast.success("Family household added.");
+      invalidateCache(REGISTRY_CACHE_KEY);
       await load();
     } catch {
       const msg = "Network error while adding family";
@@ -417,11 +558,32 @@ export default function AdminRegistryPage() {
     }
   }
 
-  async function addMinistry(e: React.FormEvent) {
+  async function addMinistry(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (savingMinistry) return;
     setMinistryError(null);
     setMinistryNotice(null);
+
+    const formEl = e.currentTarget;
+    const errors: FieldErrors<"name" | "description"> = {};
+    const trimmedName = ministryName.trim();
+    const trimmedDesc = ministryDesc.trim();
+
+    if (trimmedName.length < 2 || trimmedName.length > 120) {
+      errors.name = "Ministry name must be 2 to 120 characters.";
+    }
+    if (trimmedDesc.length > 500) {
+      errors.description = "Description cannot exceed 500 characters.";
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setMinFieldErrors(errors);
+      setMinistryError("Please review the highlighted ministry fields.");
+      focusFirstInvalidField(formEl);
+      return;
+    }
+
+    setMinFieldErrors({});
     setSavingMinistry(true);
     try {
       const res = await fetch("/api/admin/registry/ministries", {
@@ -429,26 +591,33 @@ export default function AdminRegistryPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           kind: "MINISTRY",
-          name: ministryName,
+          name: trimmedName,
           category: ministryCategory,
-          description: ministryDesc.trim() || null,
+          description: trimmedDesc || null,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = data.error ?? "Failed to add ministry";
-        setMinistryError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<"name" | "description">(data, {
+          fallback: "Failed to add ministry",
+          fieldMap: { name: "name", description: "description" },
+        });
+        setMinFieldErrors(parsed.fieldErrors);
+        setMinistryError(parsed.formError);
+        toast.error(parsed.formError);
+        focusFirstInvalidField(formEl);
         return;
       }
       setMinistryName("");
       setMinistryDesc("");
+      setMinFieldErrors({});
       setMinistryNotice("Parish ministry added.");
       toast.success("Parish ministry added.");
+      invalidateCache(REGISTRY_CACHE_KEY);
       await load();
     } catch {
       const msg = "Network error while adding ministry";
@@ -459,11 +628,38 @@ export default function AdminRegistryPage() {
     }
   }
 
-  async function assignMembership(e: React.FormEvent) {
+  async function assignMembership(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (savingMembership) return;
     setMembershipError(null);
     setMembershipNotice(null);
+
+    const formEl = e.currentTarget;
+    const errors: FieldErrors<"ministryId" | "parishionerId" | "roleTitle" | "joinedDate"> = {};
+    const trimmedRole = memRoleTitle.trim();
+    const trimmedDate = memJoinedDate.trim();
+
+    if (!memMinistryId) {
+      errors.ministryId = "Select an active ministry.";
+    }
+    if (!memParishionerId) {
+      errors.parishionerId = "Select a parishioner.";
+    }
+    if (trimmedRole.length > 80) {
+      errors.roleTitle = "Role title cannot exceed 80 characters.";
+    }
+    if (trimmedDate && !isValidIsoDate(trimmedDate)) {
+      errors.joinedDate = "Enter a valid joined date.";
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setMemFieldErrors(errors);
+      setMembershipError("Please review the highlighted membership fields.");
+      focusFirstInvalidField(formEl);
+      return;
+    }
+
+    setMemFieldErrors({});
     setSavingMembership(true);
     try {
       const res = await fetch("/api/admin/registry/ministries", {
@@ -473,24 +669,38 @@ export default function AdminRegistryPage() {
           kind: "MEMBERSHIP",
           ministryId: memMinistryId,
           parishionerId: memParishionerId,
-          roleTitle: memRoleTitle.trim() || null,
-          joinedDate: memJoinedDate.trim() || null,
+          roleTitle: trimmedRole || null,
+          joinedDate: trimmedDate || null,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = data.error ?? "Failed to assign ministry member";
-        setMembershipError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<
+          "ministryId" | "parishionerId" | "roleTitle" | "joinedDate"
+        >(data, {
+          fallback: "Failed to assign ministry member",
+          fieldMap: {
+            ministryId: "ministryId",
+            parishionerId: "parishionerId",
+            roleTitle: "roleTitle",
+            joinedDate: "joinedDate",
+          },
+        });
+        setMemFieldErrors(parsed.fieldErrors);
+        setMembershipError(parsed.formError);
+        toast.error(parsed.formError);
+        focusFirstInvalidField(formEl);
         return;
       }
       setMemRoleTitle("");
+      setMemFieldErrors({});
       setMembershipNotice("Parishioner assigned to ministry.");
       toast.success("Parishioner assigned to ministry.");
+      invalidateCache(REGISTRY_CACHE_KEY);
       await load();
     } catch {
       const msg = "Network error while assigning ministry member";
@@ -501,38 +711,87 @@ export default function AdminRegistryPage() {
     }
   }
 
-  async function submitEditFamily(e: React.FormEvent) {
+  async function submitEditFamily(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!editingFam || editFamBusy) return;
-    setEditFamBusy(true);
     setEditFamError(null);
+
+    const formEl = e.currentTarget;
+    const errors: FieldErrors<
+      "familyName" | "barangayZone" | "primaryPhone" | "primaryEmail" | "address"
+    > = {};
+    const trimmedName = editFamName.trim();
+    const trimmedZone = editFamZone.trim();
+    const trimmedPhone = editFamPhone.trim();
+    const trimmedEmail = editFamEmail.trim();
+    const trimmedAddress = editFamAddress.trim();
+
+    if (trimmedName.length < 2 || trimmedName.length > 120) {
+      errors.familyName = "Family name must be 2 to 120 characters.";
+    }
+    if (trimmedZone.length > 120) {
+      errors.barangayZone = "Barangay / zone cannot exceed 120 characters.";
+    }
+    if (trimmedPhone && !isValidFlexiblePhone(trimmedPhone)) {
+      errors.primaryPhone = "Enter a valid phone number (at least 5 digits).";
+    }
+    if (trimmedEmail && !isValidEmail(trimmedEmail)) {
+      errors.primaryEmail = "Enter a valid email address.";
+    }
+    if (trimmedAddress.length > 240) {
+      errors.address = "Address cannot exceed 240 characters.";
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setEditFamFieldErrors(errors);
+      setEditFamError("Please review the highlighted household fields.");
+      focusFirstInvalidField(formEl);
+      return;
+    }
+
+    setEditFamFieldErrors({});
+    setEditFamBusy(true);
     try {
       const res = await fetch(`/api/admin/registry/families/${editingFam.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          familyName: editFamName,
-          barangayZone: editFamZone.trim() || null,
-          primaryPhone: editFamPhone.trim() || null,
-          primaryEmail: editFamEmail.trim() || null,
-          address: editFamAddress.trim() || null,
+          familyName: trimmedName,
+          barangayZone: trimmedZone || null,
+          primaryPhone: trimmedPhone || null,
+          primaryEmail: trimmedEmail || null,
+          address: trimmedAddress || null,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = data.error ?? "Failed to update family";
-        setEditFamError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<
+          "familyName" | "barangayZone" | "primaryPhone" | "primaryEmail" | "address"
+        >(data, {
+          fallback: "Failed to update family",
+          fieldMap: {
+            familyName: "familyName",
+            barangayZone: "barangayZone",
+            primaryPhone: "primaryPhone",
+            primaryEmail: "primaryEmail",
+            address: "address",
+          },
+        });
+        setEditFamFieldErrors(parsed.fieldErrors);
+        setEditFamError(parsed.formError);
+        toast.error(parsed.formError);
+        focusFirstInvalidField(formEl);
         return;
       }
       setEditingFam(null);
       setFamilyError(null);
       setFamilyNotice("Family household updated.");
       toast.success("Family household updated.");
+      invalidateCache(REGISTRY_CACHE_KEY);
       await load();
     } catch {
       const msg = "Network error while updating family";
@@ -543,38 +802,87 @@ export default function AdminRegistryPage() {
     }
   }
 
-  async function submitEditParishioner(e: React.FormEvent) {
+  async function submitEditParishioner(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!editingPar || editParBusy) return;
-    setEditParBusy(true);
     setEditParError(null);
+
+    const formEl = e.currentTarget;
+    const errors: FieldErrors<
+      "firstName" | "lastName" | "email" | "phone" | "householdRole"
+    > = {};
+    const trimmedFirst = editParFirst.trim();
+    const trimmedLast = editParLast.trim();
+    const trimmedEmail = editParEmail.trim();
+    const trimmedPhone = editParPhone.trim();
+    const trimmedRole = editParRole.trim();
+
+    if (trimmedFirst.length < 1 || trimmedFirst.length > 80) {
+      errors.firstName = "First name must be 1 to 80 characters.";
+    }
+    if (trimmedLast.length < 1 || trimmedLast.length > 80) {
+      errors.lastName = "Last name must be 1 to 80 characters.";
+    }
+    if (trimmedEmail && !isValidEmail(trimmedEmail)) {
+      errors.email = "Enter a valid email address.";
+    }
+    if (trimmedPhone && !isValidFlexiblePhone(trimmedPhone)) {
+      errors.phone = "Enter a valid phone number (at least 5 digits).";
+    }
+    if (trimmedRole.length > 60) {
+      errors.householdRole = "Household role cannot exceed 60 characters.";
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setEditParFieldErrors(errors);
+      setEditParError("Please review the highlighted parishioner fields.");
+      focusFirstInvalidField(formEl);
+      return;
+    }
+
+    setEditParFieldErrors({});
+    setEditParBusy(true);
     try {
       const res = await fetch(`/api/admin/registry/parishioners/${editingPar.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           familyId: editParFamilyId || null,
-          firstName: editParFirst,
-          lastName: editParLast,
-          email: editParEmail.trim() || null,
-          phone: editParPhone.trim() || null,
-          householdRole: editParRole.trim() || null,
+          firstName: trimmedFirst,
+          lastName: trimmedLast,
+          email: trimmedEmail || null,
+          phone: trimmedPhone || null,
+          householdRole: trimmedRole || null,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = data.error ?? "Failed to update parishioner";
-        setEditParError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<
+          "firstName" | "lastName" | "email" | "phone" | "householdRole"
+        >(data, {
+          fallback: "Failed to update parishioner",
+          fieldMap: {
+            firstName: "firstName",
+            lastName: "lastName",
+            email: "email",
+            phone: "phone",
+            householdRole: "householdRole",
+          },
+        });
+        setEditParFieldErrors(parsed.fieldErrors);
+        setEditParError(parsed.formError);
+        toast.error(parsed.formError);
+        focusFirstInvalidField(formEl);
         return;
       }
       setEditingPar(null);
       setDirectoryNotice("Parishioner profile updated.");
       toast.success("Parishioner profile updated.");
+      invalidateCache(REGISTRY_CACHE_KEY);
       await load();
     } catch {
       const msg = "Network error while updating parishioner";
@@ -585,36 +893,63 @@ export default function AdminRegistryPage() {
     }
   }
 
-  async function submitEditMinistry(e: React.FormEvent) {
+  async function submitEditMinistry(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!editingMin || editMinBusy) return;
-    setEditMinBusy(true);
     setEditMinError(null);
+
+    const formEl = e.currentTarget;
+    const errors: FieldErrors<"name" | "description"> = {};
+    const trimmedName = editMinName.trim();
+    const trimmedDesc = editMinDesc.trim();
+
+    if (trimmedName.length < 2 || trimmedName.length > 120) {
+      errors.name = "Ministry name must be 2 to 120 characters.";
+    }
+    if (trimmedDesc.length > 500) {
+      errors.description = "Description cannot exceed 500 characters.";
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setEditMinFieldErrors(errors);
+      setEditMinError("Please review the highlighted ministry fields.");
+      focusFirstInvalidField(formEl);
+      return;
+    }
+
+    setEditMinFieldErrors({});
+    setEditMinBusy(true);
     try {
       const res = await fetch(`/api/admin/registry/ministries/${editingMin.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: editMinName,
+          name: trimmedName,
           category: editMinCat,
-          description: editMinDesc.trim() || null,
+          description: trimmedDesc || null,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = data.error ?? "Failed to update ministry";
-        setEditMinError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<"name" | "description">(data, {
+          fallback: "Failed to update ministry",
+          fieldMap: { name: "name", description: "description" },
+        });
+        setEditMinFieldErrors(parsed.fieldErrors);
+        setEditMinError(parsed.formError);
+        toast.error(parsed.formError);
+        focusFirstInvalidField(formEl);
         return;
       }
       setEditingMin(null);
       setMinistryError(null);
       setMinistryNotice("Ministry updated.");
       toast.success("Ministry updated.");
+      invalidateCache(REGISTRY_CACHE_KEY);
       await load();
     } catch {
       const msg = "Network error while updating ministry";
@@ -625,36 +960,63 @@ export default function AdminRegistryPage() {
     }
   }
 
-  async function submitEditMembership(e: React.FormEvent) {
+  async function submitEditMembership(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!editingMem || editMemBusy) return;
-    setEditMemBusy(true);
     setEditMemError(null);
+
+    const formEl = e.currentTarget;
+    const errors: FieldErrors<"roleTitle" | "joinedDate"> = {};
+    const trimmedRole = editMemRole.trim();
+    const trimmedJoined = editMemJoined.trim();
+
+    if (trimmedRole.length > 80) {
+      errors.roleTitle = "Role title cannot exceed 80 characters.";
+    }
+    if (trimmedJoined && !isValidIsoDate(trimmedJoined)) {
+      errors.joinedDate = "Enter a valid joined date.";
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setEditMemFieldErrors(errors);
+      setEditMemError("Please review the highlighted membership fields.");
+      focusFirstInvalidField(formEl);
+      return;
+    }
+
+    setEditMemFieldErrors({});
+    setEditMemBusy(true);
     try {
       const res = await fetch(`/api/admin/registry/memberships/${editingMem.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          roleTitle: editMemRole.trim() || null,
-          joinedDate: editMemJoined.trim() || null,
+          roleTitle: trimmedRole || null,
+          joinedDate: trimmedJoined || null,
           status: editMemStatus,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = data.error ?? "Failed to update membership";
-        setEditMemError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<"roleTitle" | "joinedDate">(data, {
+          fallback: "Failed to update membership",
+          fieldMap: { roleTitle: "roleTitle", joinedDate: "joinedDate" },
+        });
+        setEditMemFieldErrors(parsed.fieldErrors);
+        setEditMemError(parsed.formError);
+        toast.error(parsed.formError);
+        focusFirstInvalidField(formEl);
         return;
       }
       setEditingMem(null);
       setMembershipError(null);
       setMembershipNotice("Ministry membership updated.");
       toast.success("Ministry membership updated.");
+      invalidateCache(REGISTRY_CACHE_KEY);
       await load();
     } catch {
       const msg = "Network error while updating membership";
@@ -718,7 +1080,7 @@ export default function AdminRegistryPage() {
       }
 
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -742,6 +1104,7 @@ export default function AdminRegistryPage() {
         setMembershipNotice(msg);
       }
       toast.success(msg);
+      invalidateCache(REGISTRY_CACHE_KEY);
       await load();
     } catch {
       const errMsg = "Network error while performing action";
@@ -753,7 +1116,6 @@ export default function AdminRegistryPage() {
   }
 
   const activeMinistries = ministries.filter((m) => m.isActive);
-  const activeParishioners = parishioners.filter((p) => p.isActive);
 
   let dialogTitle = "";
   let dialogDesc = "";
@@ -792,27 +1154,33 @@ export default function AdminRegistryPage() {
     dialogConfirm = "Confirm Removal";
   }
 
+  if (!canAccessPage) {
+    return (
+      <AccessRestrictedCard
+        title="Parishioners, Families & Ministries"
+        message="Your staff role does not include access to the Parishioner & Ministry Registry."
+      />
+    );
+  }
+
   return (
     <div className="space-y-8">
-      {loadError && (
-        <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-sm text-crimson-deep">
-          {loadError}
-        </p>
-      )}
+      {loadError && <FormAlert tone="error">{loadError}</FormAlert>}
 
       <div className="grid gap-8 lg:grid-cols-2">
         <Card eyebrow="Community Directory" title="Add Parishioner / Family">
           {canManage ? (
-            <form onSubmit={addParishioner} className="space-y-4 text-sm">
-              <div>
-                <label htmlFor="par-existing-family" className="mb-1 block text-xs font-medium text-ink">
-                  Link Existing Family (optional)
-                </label>
-                <select
+            <form noValidate onSubmit={addParishioner} className="space-y-4 text-sm">
+              <FormField id="par-existing-family" label="Link Existing Family" optionalLabel="Optional">
+                <Select
                   id="par-existing-family"
                   value={existingFamilyId}
-                  onChange={(e) => setExistingFamilyId(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
+                  onChange={(e) => {
+                    setExistingFamilyId(e.target.value);
+                    if (e.target.value) {
+                      setParFieldErrors((prev) => omitFieldError(prev, "familyName"));
+                    }
+                  }}
                 >
                   <option value="">None / Create new household below</option>
                   {families.map((f) => (
@@ -820,92 +1188,127 @@ export default function AdminRegistryPage() {
                       {f.familyName}
                     </option>
                   ))}
-                </select>
-              </div>
+                </Select>
+              </FormField>
               {!existingFamilyId && (
-                <div>
-                  <label htmlFor="par-new-family" className="mb-1 block text-xs font-medium text-ink">
-                    New Family Household Name (optional)
-                  </label>
-                  <input
+                <FormField
+                  id="par-new-family"
+                  label="New Family Household Name"
+                  optionalLabel="Optional"
+                  error={parFieldErrors.familyName}
+                >
+                  <Input
                     id="par-new-family"
                     type="text"
+                    minLength={2}
+                    maxLength={120}
                     placeholder="Family Household Name (optional)"
+                    invalid={Boolean(parFieldErrors.familyName)}
+                    aria-describedby={getFieldDescribedBy(
+                      "par-new-family",
+                      parFieldErrors.familyName
+                    )}
                     value={familyName}
-                    onChange={(e) => setFamilyName(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
+                    onChange={(e) => {
+                      setFamilyName(e.target.value);
+                      setParFieldErrors((prev) => omitFieldError(prev, "familyName"));
+                    }}
                   />
-                </div>
+                </FormField>
               )}
               <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="par-first" className="mb-1 block text-xs font-medium text-ink">
-                    First Name
-                  </label>
-                  <input
+                <FormField id="par-first" label="First Name" required error={parFieldErrors.firstName}>
+                  <Input
                     id="par-first"
                     type="text"
                     required
+                    maxLength={80}
                     placeholder="First Name"
+                    invalid={Boolean(parFieldErrors.firstName)}
+                    aria-describedby={getFieldDescribedBy("par-first", parFieldErrors.firstName)}
                     value={firstName}
-                    onChange={(e) => setFirstName(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
+                    onChange={(e) => {
+                      setFirstName(e.target.value);
+                      setParFieldErrors((prev) => omitFieldError(prev, "firstName"));
+                    }}
                   />
-                </div>
-                <div>
-                  <label htmlFor="par-last" className="mb-1 block text-xs font-medium text-ink">
-                    Last Name
-                  </label>
-                  <input
+                </FormField>
+                <FormField id="par-last" label="Last Name" required error={parFieldErrors.lastName}>
+                  <Input
                     id="par-last"
                     type="text"
                     required
+                    maxLength={80}
                     placeholder="Last Name"
+                    invalid={Boolean(parFieldErrors.lastName)}
+                    aria-describedby={getFieldDescribedBy("par-last", parFieldErrors.lastName)}
                     value={lastName}
-                    onChange={(e) => setLastName(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
+                    onChange={(e) => {
+                      setLastName(e.target.value);
+                      setParFieldErrors((prev) => omitFieldError(prev, "lastName"));
+                    }}
                   />
-                </div>
-                <div>
-                  <label htmlFor="par-email" className="mb-1 block text-xs font-medium text-ink">
-                    Email (optional)
-                  </label>
-                  <input
+                </FormField>
+                <FormField
+                  id="par-email"
+                  label="Email"
+                  optionalLabel="Optional"
+                  error={parFieldErrors.email}
+                >
+                  <Input
                     id="par-email"
                     type="email"
                     placeholder="member@example.com"
+                    invalid={Boolean(parFieldErrors.email)}
+                    aria-describedby={getFieldDescribedBy("par-email", parFieldErrors.email)}
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      setParFieldErrors((prev) => omitFieldError(prev, "email"));
+                    }}
                   />
-                </div>
-                <div>
-                  <label htmlFor="par-phone" className="mb-1 block text-xs font-medium text-ink">
-                    Phone (optional)
-                  </label>
-                  <input
+                </FormField>
+                <FormField
+                  id="par-phone"
+                  label="Phone"
+                  optionalLabel="Optional"
+                  error={parFieldErrors.phone}
+                >
+                  <Input
                     id="par-phone"
                     type="tel"
+                    maxLength={40}
                     placeholder="+63 917 000 0000"
+                    invalid={Boolean(parFieldErrors.phone)}
+                    aria-describedby={getFieldDescribedBy("par-phone", parFieldErrors.phone)}
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
+                    onChange={(e) => {
+                      setPhone(e.target.value);
+                      setParFieldErrors((prev) => omitFieldError(prev, "phone"));
+                    }}
                   />
-                </div>
+                </FormField>
               </div>
-              <div>
-                <label htmlFor="par-role" className="mb-1 block text-xs font-medium text-ink">
-                  Household Role (optional)
-                </label>
-                <input
+              <FormField
+                id="par-role"
+                label="Household Role"
+                optionalLabel="Optional"
+                error={parFieldErrors.householdRole}
+              >
+                <Input
                   id="par-role"
                   type="text"
+                  maxLength={60}
                   placeholder="Head / Spouse / Child"
+                  invalid={Boolean(parFieldErrors.householdRole)}
+                  aria-describedby={getFieldDescribedBy("par-role", parFieldErrors.householdRole)}
                   value={householdRole}
-                  onChange={(e) => setHouseholdRole(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
+                  onChange={(e) => {
+                    setHouseholdRole(e.target.value);
+                    setParFieldErrors((prev) => omitFieldError(prev, "householdRole"));
+                  }}
                 />
-              </div>
+              </FormField>
               <button
                 type="submit"
                 disabled={savingParishioner}
@@ -922,56 +1325,69 @@ export default function AdminRegistryPage() {
           )}
           {(parishionerError || parishionerNotice) && (
             <div className="mt-4 space-y-2">
-              {parishionerError && (
-                <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-sm text-crimson-deep">
-                  {parishionerError}
-                </p>
-              )}
-              {parishionerNotice && (
-                <p role="status" className="rounded-xl border border-olive/30 bg-olive-wash p-3 text-sm text-olive">
-                  {parishionerNotice}
-                </p>
-              )}
+              {parishionerError && <FormAlert tone="error">{parishionerError}</FormAlert>}
+              {parishionerNotice && <FormAlert tone="success">{parishionerNotice}</FormAlert>}
             </div>
           )}
         </Card>
 
         <Card eyebrow="Liturgical & Pastoral Groups" title="Parish Ministries">
           {canManage && (
-            <form onSubmit={addMinistry} className="mb-4 grid gap-3 text-sm sm:grid-cols-3">
-              <div>
-                <label htmlFor="min-name" className="mb-1 block text-xs font-medium text-ink">
-                  Ministry Name
-                </label>
-                <input
+            <form noValidate onSubmit={addMinistry} className="mb-4 grid gap-4 text-sm sm:grid-cols-2">
+              <FormField id="min-name" label="Ministry Name" required error={minFieldErrors.name}>
+                <Input
                   id="min-name"
                   type="text"
                   required
                   minLength={2}
+                  maxLength={120}
                   placeholder="Ministry Name"
+                  invalid={Boolean(minFieldErrors.name)}
+                  aria-describedby={getFieldDescribedBy("min-name", minFieldErrors.name)}
                   value={ministryName}
-                  onChange={(e) => setMinistryName(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
+                  onChange={(e) => {
+                    setMinistryName(e.target.value);
+                    setMinFieldErrors((prev) => omitFieldError(prev, "name"));
+                  }}
                 />
-              </div>
-              <div>
-                <label htmlFor="min-category" className="mb-1 block text-xs font-medium text-ink">
-                  Category
-                </label>
-                <select
+              </FormField>
+              <FormField id="min-category" label="Category">
+                <Select
                   id="min-category"
                   value={ministryCategory}
                   onChange={(e) => setMinistryCategory(e.target.value as MinistryRow["category"])}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
                 >
                   <option value="LITURGICAL">Liturgical</option>
                   <option value="SOCIAL_ACTION">Social Action</option>
                   <option value="YOUTH">Youth</option>
                   <option value="FORMATION">Formation</option>
                   <option value="FINANCE_ADMIN">Finance / Admin</option>
-                </select>
+                </Select>
+              </FormField>
+              <div className="sm:col-span-2">
+                <FormField
+                  id="min-desc"
+                  label="Ministry Description"
+                  optionalLabel="Optional"
+                  error={minFieldErrors.description}
+                  charCount={{ current: ministryDesc.length, max: 500 }}
+                >
+                  <Input
+                    id="min-desc"
+                    type="text"
+                    maxLength={500}
+                    placeholder="Brief scope of ministry"
+                    invalid={Boolean(minFieldErrors.description)}
+                    aria-describedby={getFieldDescribedBy("min-desc", minFieldErrors.description)}
+                    value={ministryDesc}
+                    onChange={(e) => {
+                      setMinistryDesc(e.target.value);
+                      setMinFieldErrors((prev) => omitFieldError(prev, "description"));
+                    }}
+                  />
+                </FormField>
               </div>
-              <div className="flex items-end">
+              <div className="flex justify-end sm:col-span-2">
                 <button
                   type="submit"
                   disabled={savingMinistry}
@@ -981,33 +1397,12 @@ export default function AdminRegistryPage() {
                   {savingMinistry ? "Adding..." : "Add Ministry"}
                 </button>
               </div>
-              <div className="sm:col-span-3">
-                <label htmlFor="min-desc" className="mb-1 block text-xs font-medium text-ink">
-                  Ministry Description (optional)
-                </label>
-                <input
-                  id="min-desc"
-                  type="text"
-                  placeholder="Brief scope of ministry"
-                  value={ministryDesc}
-                  onChange={(e) => setMinistryDesc(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
             </form>
           )}
           {(ministryError || ministryNotice) && (
             <div className="mb-4 space-y-2">
-              {ministryError && (
-                <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-sm text-crimson-deep">
-                  {ministryError}
-                </p>
-              )}
-              {ministryNotice && (
-                <p role="status" className="rounded-xl border border-olive/30 bg-olive-wash p-3 text-sm text-olive">
-                  {ministryNotice}
-                </p>
-              )}
+              {ministryError && <FormAlert tone="error">{ministryError}</FormAlert>}
+              {ministryNotice && <FormAlert tone="success">{ministryNotice}</FormAlert>}
             </div>
           )}
           {refreshing && !loading && (
@@ -1040,6 +1435,7 @@ export default function AdminRegistryPage() {
                           setEditMinCat(m.category);
                           setEditMinDesc(m.description ?? "");
                           setEditMinError(null);
+                          setEditMinFieldErrors({});
                           setEditingMin(m);
                         }}
                         className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full border border-chiseled bg-paper px-3 py-1 text-xs font-semibold text-ink hover:bg-travertine"
@@ -1078,48 +1474,64 @@ export default function AdminRegistryPage() {
 
       <Card eyebrow="Households" title="Registered Families">
         {canManage && (
-          <form onSubmit={addStandaloneFamily} className="mb-5 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-              <label htmlFor="fam-name" className="mb-1 block text-xs font-medium text-ink">
-                Household Name
-              </label>
-              <input
+          <form noValidate onSubmit={addStandaloneFamily} className="mb-5 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+            <FormField id="fam-name" label="Household Name" required error={famFieldErrors.familyName}>
+              <Input
                 id="fam-name"
                 type="text"
                 required
                 minLength={2}
+                maxLength={120}
                 placeholder="Household Surname / Title"
+                invalid={Boolean(famFieldErrors.familyName)}
+                aria-describedby={getFieldDescribedBy("fam-name", famFieldErrors.familyName)}
                 value={newFamName}
-                onChange={(e) => setNewFamName(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setNewFamName(e.target.value);
+                  setFamFieldErrors((prev) => omitFieldError(prev, "familyName"));
+                }}
               />
-            </div>
-            <div>
-              <label htmlFor="fam-zone" className="mb-1 block text-xs font-medium text-ink">
-                Barangay / Zone (optional)
-              </label>
-              <input
+            </FormField>
+            <FormField
+              id="fam-zone"
+              label="Barangay / Zone"
+              optionalLabel="Optional"
+              error={famFieldErrors.barangayZone}
+            >
+              <Input
                 id="fam-zone"
                 type="text"
+                maxLength={120}
                 placeholder="Barangay Damayan"
+                invalid={Boolean(famFieldErrors.barangayZone)}
+                aria-describedby={getFieldDescribedBy("fam-zone", famFieldErrors.barangayZone)}
                 value={newFamZone}
-                onChange={(e) => setNewFamZone(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setNewFamZone(e.target.value);
+                  setFamFieldErrors((prev) => omitFieldError(prev, "barangayZone"));
+                }}
               />
-            </div>
-            <div>
-              <label htmlFor="fam-phone" className="mb-1 block text-xs font-medium text-ink">
-                Primary Phone (optional)
-              </label>
-              <input
+            </FormField>
+            <FormField
+              id="fam-phone"
+              label="Primary Phone"
+              optionalLabel="Optional"
+              error={famFieldErrors.primaryPhone}
+            >
+              <Input
                 id="fam-phone"
                 type="tel"
+                maxLength={40}
                 placeholder="+63 917 000 0000"
+                invalid={Boolean(famFieldErrors.primaryPhone)}
+                aria-describedby={getFieldDescribedBy("fam-phone", famFieldErrors.primaryPhone)}
                 value={newFamPhone}
-                onChange={(e) => setNewFamPhone(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setNewFamPhone(e.target.value);
+                  setFamFieldErrors((prev) => omitFieldError(prev, "primaryPhone"));
+                }}
               />
-            </div>
+            </FormField>
             <div className="flex items-end">
               <button
                 type="submit"
@@ -1135,16 +1547,8 @@ export default function AdminRegistryPage() {
 
         {(familyError || familyNotice) && (
           <div className="mb-4 space-y-2">
-            {familyError && (
-              <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-sm text-crimson-deep">
-                {familyError}
-              </p>
-            )}
-            {familyNotice && (
-              <p role="status" className="rounded-xl border border-olive/30 bg-olive-wash p-3 text-sm text-olive">
-                {familyNotice}
-              </p>
-            )}
+            {familyError && <FormAlert tone="error">{familyError}</FormAlert>}
+            {familyNotice && <FormAlert tone="success">{familyNotice}</FormAlert>}
           </div>
         )}
 
@@ -1184,6 +1588,7 @@ export default function AdminRegistryPage() {
                         setEditFamEmail(f.primaryEmail ?? "");
                         setEditFamAddress(f.address ?? "");
                         setEditFamError(null);
+                        setEditFamFieldErrors({});
                         setEditingFam(f);
                       }}
                       className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full border border-chiseled bg-paper px-3 py-1 text-xs font-semibold text-ink hover:bg-travertine"
@@ -1218,17 +1623,16 @@ export default function AdminRegistryPage() {
           className="mb-5 flex flex-wrap items-end gap-3 text-sm"
         >
           <div className="min-w-0 flex-1">
-            <label htmlFor="par-search" className="mb-1 block text-xs font-medium text-ink">
-              Search Parishioners
-            </label>
-            <input
-              id="par-search"
-              type="search"
-              placeholder="Search by name, email, or phone..."
-              value={parSearch}
-              onChange={(e) => setParSearch(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2"
-            />
+            <FormField id="par-search" label="Search Parishioners">
+              <Input
+                id="par-search"
+                type="search"
+                uiSize="sm"
+                placeholder="Search by name, email, or phone..."
+                value={parSearch}
+                onChange={(e) => setParSearch(e.target.value)}
+              />
+            </FormField>
           </div>
           <button
             type="submit"
@@ -1253,9 +1657,9 @@ export default function AdminRegistryPage() {
         </form>
 
         {directoryNotice && (
-          <p role="status" className="mb-4 rounded-xl border border-olive/30 bg-olive-wash p-3 text-sm text-olive">
-            {directoryNotice}
-          </p>
+          <div className="mb-4">
+            <FormAlert tone="success">{directoryNotice}</FormAlert>
+          </div>
         )}
 
         {refreshing && !loading && !searching && (
@@ -1302,6 +1706,7 @@ export default function AdminRegistryPage() {
                         setEditParPhone(p.phone ?? "");
                         setEditParRole(p.householdRole ?? "");
                         setEditParError(null);
+                        setEditParFieldErrors({});
                         setEditingPar(p);
                       }}
                       className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full border border-chiseled bg-paper px-3 py-1 text-xs font-semibold text-ink hover:bg-travertine"
@@ -1339,72 +1744,94 @@ export default function AdminRegistryPage() {
 
       <Card eyebrow="Volunteer Roster" title="Ministry Memberships & Roster">
         {(canManage || canManageOwn) && (
-          <form onSubmit={assignMembership} className="mb-5 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-5">
-            <div>
-              <label htmlFor="mem-ministry" className="mb-1 block text-xs font-medium text-ink">
-                Ministry
-              </label>
-              <select
+          <form noValidate onSubmit={assignMembership} className="mb-5 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+            <FormField id="mem-ministry" label="Ministry" required error={memFieldErrors.ministryId}>
+              <Select
                 id="mem-ministry"
                 required
+                invalid={Boolean(memFieldErrors.ministryId)}
+                aria-describedby={getFieldDescribedBy("mem-ministry", memFieldErrors.ministryId)}
                 value={memMinistryId}
-                onChange={(e) => setMemMinistryId(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setMemMinistryId(e.target.value);
+                  setMemFieldErrors((prev) => omitFieldError(prev, "ministryId"));
+                }}
               >
+                {activeMinistries.length === 0 && <option value="">No active ministries available</option>}
                 {activeMinistries.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.name}
                   </option>
                 ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="mem-parishioner" className="mb-1 block text-xs font-medium text-ink">
-                Parishioner
-              </label>
-              <select
+              </Select>
+            </FormField>
+            <FormField
+              id="mem-parishioner"
+              label="Parishioner"
+              required
+              error={memFieldErrors.parishionerId}
+            >
+              <Select
                 id="mem-parishioner"
                 required
+                invalid={Boolean(memFieldErrors.parishionerId)}
+                aria-describedby={getFieldDescribedBy(
+                  "mem-parishioner",
+                  memFieldErrors.parishionerId
+                )}
                 value={memParishionerId}
-                onChange={(e) => setMemParishionerId(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setMemParishionerId(e.target.value);
+                  setMemFieldErrors((prev) => omitFieldError(prev, "parishionerId"));
+                }}
               >
-                {activeParishioners.map((p) => (
+                {eligibleMembers.length === 0 && (
+                  <option value="">No active parishioners available</option>
+                )}
+                {eligibleMembers.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.lastName}, {p.firstName}
                   </option>
                 ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="mem-role" className="mb-1 block text-xs font-medium text-ink">
-                Role Title (optional)
-              </label>
-              <input
+              </Select>
+            </FormField>
+            <FormField
+              id="mem-role"
+              label="Role Title"
+              optionalLabel="Optional"
+              error={memFieldErrors.roleTitle}
+            >
+              <Input
                 id="mem-role"
                 type="text"
+                maxLength={80}
                 placeholder="Lector / Usher / Coordinator"
+                invalid={Boolean(memFieldErrors.roleTitle)}
+                aria-describedby={getFieldDescribedBy("mem-role", memFieldErrors.roleTitle)}
                 value={memRoleTitle}
-                onChange={(e) => setMemRoleTitle(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setMemRoleTitle(e.target.value);
+                  setMemFieldErrors((prev) => omitFieldError(prev, "roleTitle"));
+                }}
               />
-            </div>
-            <div>
-              <label htmlFor="mem-joined" className="mb-1 block text-xs font-medium text-ink">
-                Joined Date
-              </label>
-              <input
+            </FormField>
+            <FormField id="mem-joined" label="Joined Date" error={memFieldErrors.joinedDate}>
+              <Input
                 id="mem-joined"
                 type="date"
+                invalid={Boolean(memFieldErrors.joinedDate)}
+                aria-describedby={getFieldDescribedBy("mem-joined", memFieldErrors.joinedDate)}
                 value={memJoinedDate}
-                onChange={(e) => setMemJoinedDate(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setMemJoinedDate(e.target.value);
+                  setMemFieldErrors((prev) => omitFieldError(prev, "joinedDate"));
+                }}
               />
-            </div>
-            <div className="flex items-end">
+            </FormField>
+            <div className="flex justify-end sm:col-span-2 lg:col-span-4">
               <button
                 type="submit"
-                disabled={savingMembership || activeMinistries.length === 0 || activeParishioners.length === 0}
+                disabled={savingMembership || activeMinistries.length === 0 || eligibleMembers.length === 0}
                 className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
               >
                 {savingMembership && <Spinner className="h-3.5 w-3.5" />}
@@ -1416,16 +1843,8 @@ export default function AdminRegistryPage() {
 
         {(membershipError || membershipNotice) && (
           <div className="mb-4 space-y-2">
-            {membershipError && (
-              <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-sm text-crimson-deep">
-                {membershipError}
-              </p>
-            )}
-            {membershipNotice && (
-              <p role="status" className="rounded-xl border border-olive/30 bg-olive-wash p-3 text-sm text-olive">
-                {membershipNotice}
-              </p>
-            )}
+            {membershipError && <FormAlert tone="error">{membershipError}</FormAlert>}
+            {membershipNotice && <FormAlert tone="success">{membershipNotice}</FormAlert>}
           </div>
         )}
 
@@ -1466,6 +1885,7 @@ export default function AdminRegistryPage() {
                         setEditMemJoined(mem.joinedDate ?? "");
                         setEditMemStatus(mem.status);
                         setEditMemError(null);
+                        setEditMemFieldErrors({});
                         setEditingMem(mem);
                       }}
                       className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full border border-chiseled bg-paper px-3 py-1 text-xs font-semibold text-ink hover:bg-travertine"
@@ -1491,448 +1911,458 @@ export default function AdminRegistryPage() {
         )}
       </Card>
 
-      {editingFam && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!editFamBusy) setEditingFam(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-fam-title"
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
+      <FormModal
+        open={editingFam !== null}
+        title="Edit Family Household"
+        busy={editFamBusy}
+        size="md"
+        onClose={() => setEditingFam(null)}
+      >
+        <form noValidate onSubmit={submitEditFamily} className="space-y-4 text-sm">
+          <FormField
+            id="edit-fam-name"
+            label="Family Name"
+            required
+            error={editFamFieldErrors.familyName}
           >
-            <h2 id="edit-fam-title" className="font-serif text-xl font-normal text-ink">
-              Edit Family Household
-            </h2>
-            <form onSubmit={submitEditFamily} className="mt-5 space-y-4 text-sm">
-              <div>
-                <label htmlFor="edit-fam-name" className="mb-1 block text-xs font-medium text-ink">
-                  Family Name
-                </label>
-                <input
-                  id="edit-fam-name"
-                  type="text"
-                  required
-                  minLength={2}
-                  value={editFamName}
-                  onChange={(e) => setEditFamName(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="edit-fam-zone" className="mb-1 block text-xs font-medium text-ink">
-                    Barangay / Zone
-                  </label>
-                  <input
-                    id="edit-fam-zone"
-                    type="text"
-                    value={editFamZone}
-                    onChange={(e) => setEditFamZone(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="edit-fam-phone" className="mb-1 block text-xs font-medium text-ink">
-                    Primary Phone
-                  </label>
-                  <input
-                    id="edit-fam-phone"
-                    type="tel"
-                    value={editFamPhone}
-                    onChange={(e) => setEditFamPhone(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  />
-                </div>
-              </div>
-              <div>
-                <label htmlFor="edit-fam-email" className="mb-1 block text-xs font-medium text-ink">
-                  Primary Email
-                </label>
-                <input
-                  id="edit-fam-email"
-                  type="email"
-                  value={editFamEmail}
-                  onChange={(e) => setEditFamEmail(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-fam-address" className="mb-1 block text-xs font-medium text-ink">
-                  Address
-                </label>
-                <input
-                  id="edit-fam-address"
-                  type="text"
-                  value={editFamAddress}
-                  onChange={(e) => setEditFamAddress(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                />
-              </div>
-
-              {editFamError && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2.5 text-xs text-crimson-deep"
-                >
-                  {editFamError}
-                </p>
-              )}
-
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  disabled={editFamBusy}
-                  onClick={() => setEditingFam(null)}
-                  className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={editFamBusy}
-                  className="inline-flex items-center gap-2 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
-                >
-                  {editFamBusy && <Spinner className="h-3.5 w-3.5" />}
-                  {editFamBusy ? "Saving..." : "Save Family"}
-                </button>
-              </div>
-            </form>
+            <Input
+              id="edit-fam-name"
+              type="text"
+              required
+              minLength={2}
+              maxLength={120}
+              invalid={Boolean(editFamFieldErrors.familyName)}
+              aria-describedby={getFieldDescribedBy("edit-fam-name", editFamFieldErrors.familyName)}
+              value={editFamName}
+              onChange={(e) => {
+                setEditFamName(e.target.value);
+                setEditFamFieldErrors((prev) => omitFieldError(prev, "familyName"));
+              }}
+            />
+          </FormField>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField
+              id="edit-fam-zone"
+              label="Barangay / Zone"
+              error={editFamFieldErrors.barangayZone}
+            >
+              <Input
+                id="edit-fam-zone"
+                type="text"
+                maxLength={120}
+                invalid={Boolean(editFamFieldErrors.barangayZone)}
+                aria-describedby={getFieldDescribedBy(
+                  "edit-fam-zone",
+                  editFamFieldErrors.barangayZone
+                )}
+                value={editFamZone}
+                onChange={(e) => {
+                  setEditFamZone(e.target.value);
+                  setEditFamFieldErrors((prev) => omitFieldError(prev, "barangayZone"));
+                }}
+              />
+            </FormField>
+            <FormField
+              id="edit-fam-phone"
+              label="Primary Phone"
+              error={editFamFieldErrors.primaryPhone}
+            >
+              <Input
+                id="edit-fam-phone"
+                type="tel"
+                maxLength={40}
+                invalid={Boolean(editFamFieldErrors.primaryPhone)}
+                aria-describedby={getFieldDescribedBy(
+                  "edit-fam-phone",
+                  editFamFieldErrors.primaryPhone
+                )}
+                value={editFamPhone}
+                onChange={(e) => {
+                  setEditFamPhone(e.target.value);
+                  setEditFamFieldErrors((prev) => omitFieldError(prev, "primaryPhone"));
+                }}
+              />
+            </FormField>
           </div>
-        </div>
-      )}
-
-      {editingPar && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!editParBusy) setEditingPar(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-par-title"
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
+          <FormField
+            id="edit-fam-email"
+            label="Primary Email"
+            error={editFamFieldErrors.primaryEmail}
           >
-            <h2 id="edit-par-title" className="font-serif text-xl font-normal text-ink">
-              Edit Parishioner Profile
-            </h2>
-            <form onSubmit={submitEditParishioner} className="mt-5 space-y-4 text-sm">
-              <div>
-                <label htmlFor="edit-par-family" className="mb-1 block text-xs font-medium text-ink">
-                  Family Household
-                </label>
-                <select
-                  id="edit-par-family"
-                  value={editParFamilyId}
-                  onChange={(e) => setEditParFamilyId(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                >
-                  <option value="">No household assigned</option>
-                  {families.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.familyName}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="edit-par-first" className="mb-1 block text-xs font-medium text-ink">
-                    First Name
-                  </label>
-                  <input
-                    id="edit-par-first"
-                    type="text"
-                    required
-                    value={editParFirst}
-                    onChange={(e) => setEditParFirst(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="edit-par-last" className="mb-1 block text-xs font-medium text-ink">
-                    Last Name
-                  </label>
-                  <input
-                    id="edit-par-last"
-                    type="text"
-                    required
-                    value={editParLast}
-                    onChange={(e) => setEditParLast(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="edit-par-email" className="mb-1 block text-xs font-medium text-ink">
-                    Email
-                  </label>
-                  <input
-                    id="edit-par-email"
-                    type="email"
-                    value={editParEmail}
-                    onChange={(e) => setEditParEmail(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="edit-par-phone" className="mb-1 block text-xs font-medium text-ink">
-                    Phone
-                  </label>
-                  <input
-                    id="edit-par-phone"
-                    type="tel"
-                    value={editParPhone}
-                    onChange={(e) => setEditParPhone(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  />
-                </div>
-              </div>
-              <div>
-                <label htmlFor="edit-par-role" className="mb-1 block text-xs font-medium text-ink">
-                  Household Role
-                </label>
-                <input
-                  id="edit-par-role"
-                  type="text"
-                  value={editParRole}
-                  onChange={(e) => setEditParRole(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                />
-              </div>
-
-              {editParError && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2.5 text-xs text-crimson-deep"
-                >
-                  {editParError}
-                </p>
+            <Input
+              id="edit-fam-email"
+              type="email"
+              invalid={Boolean(editFamFieldErrors.primaryEmail)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-fam-email",
+                editFamFieldErrors.primaryEmail
               )}
+              value={editFamEmail}
+              onChange={(e) => {
+                setEditFamEmail(e.target.value);
+                setEditFamFieldErrors((prev) => omitFieldError(prev, "primaryEmail"));
+              }}
+            />
+          </FormField>
+          <FormField id="edit-fam-address" label="Address" error={editFamFieldErrors.address}>
+            <Input
+              id="edit-fam-address"
+              type="text"
+              maxLength={240}
+              invalid={Boolean(editFamFieldErrors.address)}
+              aria-describedby={getFieldDescribedBy("edit-fam-address", editFamFieldErrors.address)}
+              value={editFamAddress}
+              onChange={(e) => {
+                setEditFamAddress(e.target.value);
+                setEditFamFieldErrors((prev) => omitFieldError(prev, "address"));
+              }}
+            />
+          </FormField>
 
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  disabled={editParBusy}
-                  onClick={() => setEditingPar(null)}
-                  className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={editParBusy}
-                  className="inline-flex items-center gap-2 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
-                >
-                  {editParBusy && <Spinner className="h-3.5 w-3.5" />}
-                  {editParBusy ? "Saving..." : "Save Parishioner Profile"}
-                </button>
-              </div>
-            </form>
+          {editFamError && <FormAlert tone="error">{editFamError}</FormAlert>}
+
+          <div className="flex flex-wrap justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={editFamBusy}
+              onClick={() => setEditingFam(null)}
+              className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={editFamBusy}
+              className="inline-flex items-center gap-2 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+            >
+              {editFamBusy && <Spinner className="h-3.5 w-3.5" />}
+              {editFamBusy ? "Saving..." : "Save Family"}
+            </button>
           </div>
-        </div>
-      )}
+        </form>
+      </FormModal>
 
-      {editingMin && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!editMinBusy) setEditingMin(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-min-title"
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
+      <FormModal
+        open={editingPar !== null}
+        title="Edit Parishioner Profile"
+        busy={editParBusy}
+        size="md"
+        onClose={() => setEditingPar(null)}
+      >
+        <form noValidate onSubmit={submitEditParishioner} className="space-y-4 text-sm">
+          <FormField id="edit-par-family" label="Family Household">
+            <Select
+              id="edit-par-family"
+              value={editParFamilyId}
+              onChange={(e) => setEditParFamilyId(e.target.value)}
+            >
+              <option value="">No household assigned</option>
+              {families.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.familyName}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField
+              id="edit-par-first"
+              label="First Name"
+              required
+              error={editParFieldErrors.firstName}
+            >
+              <Input
+                id="edit-par-first"
+                type="text"
+                required
+                maxLength={80}
+                invalid={Boolean(editParFieldErrors.firstName)}
+                aria-describedby={getFieldDescribedBy(
+                  "edit-par-first",
+                  editParFieldErrors.firstName
+                )}
+                value={editParFirst}
+                onChange={(e) => {
+                  setEditParFirst(e.target.value);
+                  setEditParFieldErrors((prev) => omitFieldError(prev, "firstName"));
+                }}
+              />
+            </FormField>
+            <FormField
+              id="edit-par-last"
+              label="Last Name"
+              required
+              error={editParFieldErrors.lastName}
+            >
+              <Input
+                id="edit-par-last"
+                type="text"
+                required
+                maxLength={80}
+                invalid={Boolean(editParFieldErrors.lastName)}
+                aria-describedby={getFieldDescribedBy(
+                  "edit-par-last",
+                  editParFieldErrors.lastName
+                )}
+                value={editParLast}
+                onChange={(e) => {
+                  setEditParLast(e.target.value);
+                  setEditParFieldErrors((prev) => omitFieldError(prev, "lastName"));
+                }}
+              />
+            </FormField>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField id="edit-par-email" label="Email" error={editParFieldErrors.email}>
+              <Input
+                id="edit-par-email"
+                type="email"
+                invalid={Boolean(editParFieldErrors.email)}
+                aria-describedby={getFieldDescribedBy("edit-par-email", editParFieldErrors.email)}
+                value={editParEmail}
+                onChange={(e) => {
+                  setEditParEmail(e.target.value);
+                  setEditParFieldErrors((prev) => omitFieldError(prev, "email"));
+                }}
+              />
+            </FormField>
+            <FormField id="edit-par-phone" label="Phone" error={editParFieldErrors.phone}>
+              <Input
+                id="edit-par-phone"
+                type="tel"
+                maxLength={40}
+                invalid={Boolean(editParFieldErrors.phone)}
+                aria-describedby={getFieldDescribedBy("edit-par-phone", editParFieldErrors.phone)}
+                value={editParPhone}
+                onChange={(e) => {
+                  setEditParPhone(e.target.value);
+                  setEditParFieldErrors((prev) => omitFieldError(prev, "phone"));
+                }}
+              />
+            </FormField>
+          </div>
+          <FormField
+            id="edit-par-role"
+            label="Household Role"
+            error={editParFieldErrors.householdRole}
           >
-            <h2 id="edit-min-title" className="font-serif text-xl font-normal text-ink">
-              Edit Parish Ministry
-            </h2>
-            <form onSubmit={submitEditMinistry} className="mt-5 space-y-4 text-sm">
-              <div>
-                <label htmlFor="edit-min-name" className="mb-1 block text-xs font-medium text-ink">
-                  Ministry Name
-                </label>
-                <input
-                  id="edit-min-name"
-                  type="text"
-                  required
-                  minLength={2}
-                  value={editMinName}
-                  onChange={(e) => setEditMinName(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-min-cat" className="mb-1 block text-xs font-medium text-ink">
-                  Category
-                </label>
-                <select
-                  id="edit-min-cat"
-                  value={editMinCat}
-                  onChange={(e) => setEditMinCat(e.target.value as MinistryRow["category"])}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                >
-                  <option value="LITURGICAL">Liturgical</option>
-                  <option value="SOCIAL_ACTION">Social Action</option>
-                  <option value="YOUTH">Youth</option>
-                  <option value="FORMATION">Formation</option>
-                  <option value="FINANCE_ADMIN">Finance / Admin</option>
-                </select>
-              </div>
-              <div>
-                <label htmlFor="edit-min-desc" className="mb-1 block text-xs font-medium text-ink">
-                  Description
-                </label>
-                <textarea
-                  id="edit-min-desc"
-                  rows={2}
-                  value={editMinDesc}
-                  onChange={(e) => setEditMinDesc(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                />
-              </div>
-
-              {editMinError && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2.5 text-xs text-crimson-deep"
-                >
-                  {editMinError}
-                </p>
+            <Input
+              id="edit-par-role"
+              type="text"
+              maxLength={60}
+              invalid={Boolean(editParFieldErrors.householdRole)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-par-role",
+                editParFieldErrors.householdRole
               )}
+              value={editParRole}
+              onChange={(e) => {
+                setEditParRole(e.target.value);
+                setEditParFieldErrors((prev) => omitFieldError(prev, "householdRole"));
+              }}
+            />
+          </FormField>
 
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  disabled={editMinBusy}
-                  onClick={() => setEditingMin(null)}
-                  className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={editMinBusy}
-                  className="inline-flex items-center gap-2 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
-                >
-                  {editMinBusy && <Spinner className="h-3.5 w-3.5" />}
-                  {editMinBusy ? "Saving..." : "Save Ministry"}
-                </button>
-              </div>
-            </form>
+          {editParError && <FormAlert tone="error">{editParError}</FormAlert>}
+
+          <div className="flex flex-wrap justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={editParBusy}
+              onClick={() => setEditingPar(null)}
+              className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={editParBusy}
+              className="inline-flex items-center gap-2 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+            >
+              {editParBusy && <Spinner className="h-3.5 w-3.5" />}
+              {editParBusy ? "Saving..." : "Save Parishioner Profile"}
+            </button>
           </div>
-        </div>
-      )}
+        </form>
+      </FormModal>
 
-      {editingMem && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!editMemBusy) setEditingMem(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-mem-title"
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
+      <FormModal
+        open={editingMin !== null}
+        title="Edit Parish Ministry"
+        busy={editMinBusy}
+        size="md"
+        onClose={() => setEditingMin(null)}
+      >
+        <form noValidate onSubmit={submitEditMinistry} className="space-y-4 text-sm">
+          <FormField
+            id="edit-min-name"
+            label="Ministry Name"
+            required
+            error={editMinFieldErrors.name}
           >
-            <h2 id="edit-mem-title" className="font-serif text-xl font-normal text-ink">
-              Edit Ministry Membership
-            </h2>
-            <p className="mt-1.5 text-xs text-muted-stone">
-              {editingMem.parishionerLastName ?? ""}, {editingMem.parishionerFirstName ?? ""} ·{" "}
-              {editingMem.ministryName ?? "Ministry"}
-            </p>
-            <form onSubmit={submitEditMembership} className="mt-5 space-y-4 text-sm">
-              <div>
-                <label htmlFor="edit-mem-role" className="mb-1 block text-xs font-medium text-ink">
-                  Role Title
-                </label>
-                <input
-                  id="edit-mem-role"
-                  type="text"
-                  value={editMemRole}
-                  onChange={(e) => setEditMemRole(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="edit-mem-joined" className="mb-1 block text-xs font-medium text-ink">
-                    Joined Date
-                  </label>
-                  <input
-                    id="edit-mem-joined"
-                    type="date"
-                    value={editMemJoined}
-                    onChange={(e) => setEditMemJoined(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="edit-mem-status" className="mb-1 block text-xs font-medium text-ink">
-                    Status
-                  </label>
-                  <select
-                    id="edit-mem-status"
-                    value={editMemStatus}
-                    onChange={(e) => setEditMemStatus(e.target.value as "ACTIVE" | "INACTIVE")}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  >
-                    <option value="ACTIVE">ACTIVE</option>
-                    <option value="INACTIVE">INACTIVE</option>
-                  </select>
-                </div>
-              </div>
-
-              {editMemError && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2.5 text-xs text-crimson-deep"
-                >
-                  {editMemError}
-                </p>
+            <Input
+              id="edit-min-name"
+              type="text"
+              required
+              minLength={2}
+              maxLength={120}
+              invalid={Boolean(editMinFieldErrors.name)}
+              aria-describedby={getFieldDescribedBy("edit-min-name", editMinFieldErrors.name)}
+              value={editMinName}
+              onChange={(e) => {
+                setEditMinName(e.target.value);
+                setEditMinFieldErrors((prev) => omitFieldError(prev, "name"));
+              }}
+            />
+          </FormField>
+          <FormField id="edit-min-cat" label="Category">
+            <Select
+              id="edit-min-cat"
+              value={editMinCat}
+              onChange={(e) => setEditMinCat(e.target.value as MinistryRow["category"])}
+            >
+              <option value="LITURGICAL">Liturgical</option>
+              <option value="SOCIAL_ACTION">Social Action</option>
+              <option value="YOUTH">Youth</option>
+              <option value="FORMATION">Formation</option>
+              <option value="FINANCE_ADMIN">Finance / Admin</option>
+            </Select>
+          </FormField>
+          <FormField
+            id="edit-min-desc"
+            label="Description"
+            error={editMinFieldErrors.description}
+            charCount={{ current: editMinDesc.length, max: 500 }}
+          >
+            <Textarea
+              id="edit-min-desc"
+              rows={2}
+              maxLength={500}
+              invalid={Boolean(editMinFieldErrors.description)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-min-desc",
+                editMinFieldErrors.description
               )}
+              value={editMinDesc}
+              onChange={(e) => {
+                setEditMinDesc(e.target.value);
+                setEditMinFieldErrors((prev) => omitFieldError(prev, "description"));
+              }}
+            />
+          </FormField>
 
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  disabled={editMemBusy}
-                  onClick={() => setEditingMem(null)}
-                  className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={editMemBusy}
-                  className="inline-flex items-center gap-2 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
-                >
-                  {editMemBusy && <Spinner className="h-3.5 w-3.5" />}
-                  {editMemBusy ? "Saving..." : "Save Membership"}
-                </button>
-              </div>
-            </form>
+          {editMinError && <FormAlert tone="error">{editMinError}</FormAlert>}
+
+          <div className="flex flex-wrap justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={editMinBusy}
+              onClick={() => setEditingMin(null)}
+              className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={editMinBusy}
+              className="inline-flex items-center gap-2 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+            >
+              {editMinBusy && <Spinner className="h-3.5 w-3.5" />}
+              {editMinBusy ? "Saving..." : "Save Ministry"}
+            </button>
           </div>
-        </div>
-      )}
+        </form>
+      </FormModal>
+
+      <FormModal
+        open={editingMem !== null}
+        title="Edit Ministry Membership"
+        subtitle={
+          editingMem
+            ? `${editingMem.parishionerLastName ?? ""}, ${editingMem.parishionerFirstName ?? ""} · ${editingMem.ministryName ?? "Ministry"}`
+            : undefined
+        }
+        busy={editMemBusy}
+        size="md"
+        onClose={() => setEditingMem(null)}
+      >
+        <form noValidate onSubmit={submitEditMembership} className="space-y-4 text-sm">
+          <FormField
+            id="edit-mem-role"
+            label="Role Title"
+            error={editMemFieldErrors.roleTitle}
+          >
+            <Input
+              id="edit-mem-role"
+              type="text"
+              maxLength={80}
+              invalid={Boolean(editMemFieldErrors.roleTitle)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-mem-role",
+                editMemFieldErrors.roleTitle
+              )}
+              value={editMemRole}
+              onChange={(e) => {
+                setEditMemRole(e.target.value);
+                setEditMemFieldErrors((prev) => omitFieldError(prev, "roleTitle"));
+              }}
+            />
+          </FormField>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField
+              id="edit-mem-joined"
+              label="Joined Date"
+              error={editMemFieldErrors.joinedDate}
+            >
+              <Input
+                id="edit-mem-joined"
+                type="date"
+                invalid={Boolean(editMemFieldErrors.joinedDate)}
+                aria-describedby={getFieldDescribedBy(
+                  "edit-mem-joined",
+                  editMemFieldErrors.joinedDate
+                )}
+                value={editMemJoined}
+                onChange={(e) => {
+                  setEditMemJoined(e.target.value);
+                  setEditMemFieldErrors((prev) => omitFieldError(prev, "joinedDate"));
+                }}
+              />
+            </FormField>
+            <FormField id="edit-mem-status" label="Status">
+              <Select
+                id="edit-mem-status"
+                value={editMemStatus}
+                onChange={(e) => setEditMemStatus(e.target.value as "ACTIVE" | "INACTIVE")}
+              >
+                <option value="ACTIVE">Active</option>
+                <option value="INACTIVE">Inactive</option>
+              </Select>
+            </FormField>
+          </div>
+
+          {editMemError && <FormAlert tone="error">{editMemError}</FormAlert>}
+
+          <div className="flex flex-wrap justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={editMemBusy}
+              onClick={() => setEditingMem(null)}
+              className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={editMemBusy}
+              className="inline-flex items-center gap-2 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+            >
+              {editMemBusy && <Spinner className="h-3.5 w-3.5" />}
+              {editMemBusy ? "Saving..." : "Save Membership"}
+            </button>
+          </div>
+        </form>
+      </FormModal>
 
       <ConfirmDialog
         open={confirmState !== null}

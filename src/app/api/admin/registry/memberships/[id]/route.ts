@@ -7,14 +7,21 @@ import { writeAuditLog } from "@/lib/audit";
 import { hasCapability, requireStaffUser } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
+import { safeRevalidatePaths } from "@/lib/revalidate";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
-import { isValidUuid } from "@/lib/time-slots";
+import { isValidCalendarDate, isValidUuid } from "@/lib/time-slots";
 import "@/lib/facilities/sync-applier";
 
 const patchMembershipSchema = z
   .object({
     roleTitle: z.string().trim().max(80).nullable().optional(),
-    joinedDate: z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal(""), z.null()]).optional(),
+    joinedDate: z
+      .union([
+        z.string().refine(isValidCalendarDate, "Invalid calendar date (YYYY-MM-DD)"),
+        z.literal(""),
+        z.null(),
+      ])
+      .optional(),
     status: z.enum(["ACTIVE", "INACTIVE"]).optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: "At least one field must be provided" });
@@ -120,6 +127,7 @@ export async function PATCH(
       return rows[0];
     });
 
+    safeRevalidatePaths(["/", "/ministries"]);
     return jsonOk({ membership: updated });
   } catch (err) {
     return jsonError(err);
@@ -160,7 +168,7 @@ export async function DELETE(
         entityId: id,
         operation: "UPSERT",
         originNode,
-        payload: { ...existing, status: "INACTIVE", updatedAt: now.toISOString() },
+        payload: { id, _deleted: true, updatedAt: now.toISOString() },
       });
 
       await writeAuditLog(tx, {
@@ -178,6 +186,7 @@ export async function DELETE(
       });
     });
 
+    safeRevalidatePaths(["/", "/ministries"]);
     return jsonOk({ deleted: true, id });
   } catch (err) {
     return jsonError(err);

@@ -6,36 +6,49 @@ import { staffUsers } from "@/db/schema/auth";
 import { facilities } from "@/db/schema/base-lookup";
 import { toTstzRange } from "@/db/schema/common";
 import { documentAttachments } from "@/db/schema/documents-notifications";
+import { parishPriests } from "@/db/schema/priests";
 import { sacramentalRequests } from "@/db/schema/sacraments";
 import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
+import { MAX_CENTAVOS } from "@/lib/finance/centavos";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { generateTrackingCode, uuidv7 } from "@/lib/ids";
 import { formatStaffDisplayName } from "@/lib/staff-identity";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 import "@/lib/sacraments/service";
 
-const walkInSacramentSchema = z.object({
-  requestKind: z.enum(["BOOKING", "CERTIFICATE_COPY"]).default("BOOKING"),
-  sacramentType: z.enum(["BAPTISM", "MARRIAGE", "CONFIRMATION", "FUNERAL", "ANOINTING"]),
-  applicantName: z.string().trim().min(2).max(160),
-  applicantEmail: z.union([z.string().email(), z.literal(""), z.null()]).optional(),
-  applicantPhone: z.string().trim().min(5).max(40),
-  subjectDetails: z.record(z.unknown()),
-  approveImmediately: z.boolean().optional().default(false),
-  venueId: z.string().uuid().nullable().optional(),
-  celebrantId: z.string().uuid().nullable().optional(),
-  slotStartIso: z.string().datetime().nullable().optional(),
-  slotEndIso: z.string().datetime().nullable().optional(),
-  stipendCentavos: z.number().int().nonnegative().optional().default(0),
-});
+const walkInSacramentSchema = z
+  .object({
+    requestKind: z.enum(["BOOKING", "CERTIFICATE_COPY"]).default("BOOKING"),
+    sacramentType: z.enum(["BAPTISM", "MARRIAGE", "CONFIRMATION", "FUNERAL", "ANOINTING"]),
+    applicantName: z.string().trim().min(2).max(160),
+    applicantEmail: z.union([z.string().trim().email().max(255), z.literal(""), z.null()]).optional(),
+    applicantPhone: z.string().trim().min(5).max(40),
+    subjectDetails: z.record(z.unknown()),
+    approveImmediately: z.boolean().optional().default(false),
+    venueId: z.string().uuid().nullable().optional(),
+    celebrantId: z.string().uuid().nullable().optional(),
+    slotStartIso: z.string().datetime().nullable().optional(),
+    slotEndIso: z.string().datetime().nullable().optional(),
+    stipendCentavos: z.number().int().nonnegative().max(MAX_CENTAVOS).optional().default(0),
+  })
+  .superRefine((data, ctx) => {
+    if (data.requestKind === "CERTIFICATE_COPY" && data.sacramentType === "ANOINTING") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["sacramentType"],
+        message:
+          "Certificates are only issued for Baptism, Confirmation, Marriage, and Funeral registers.",
+      });
+    }
+  });
 
 export async function GET(req: NextRequest) {
   try {
     await requireStaffCapability(req, "sacraments:manage");
     const db = getDb();
-    const [rows, attachments, venues, celebrants] = await Promise.all([
+    const [rows, attachments, venues, celebrantCandidates, linkedPriests] = await Promise.all([
       db
         .select({
           ...getTableColumns(sacramentalRequests),
@@ -84,7 +97,18 @@ export async function GET(req: NextRequest) {
           )
         )
         .orderBy(asc(staffUsers.fullName)),
+      db
+        .select({ staffUserId: parishPriests.staffUserId })
+        .from(parishPriests),
     ]);
+
+    const linkedPriestStaffIds = new Set(
+      linkedPriests.map((p) => p.staffUserId).filter((v): v is string => typeof v === "string")
+    );
+    const clergyCelebrants = celebrantCandidates.filter(
+      (c) => c.role === "PARISH_PRIEST" || linkedPriestStaffIds.has(c.id)
+    );
+    const celebrants = clergyCelebrants.length > 0 ? clergyCelebrants : celebrantCandidates;
 
     const byReq = new Map<string, typeof attachments>();
     for (const a of attachments) {
@@ -134,25 +158,30 @@ export async function POST(req: NextRequest) {
       slotRange = toTstzRange(body.slotStartIso, body.slotEndIso);
     }
 
-    if (body.approveImmediately && body.requestKind === "BOOKING" && !slotRange) {
-      throw new HttpError(400, "Confirmed slot start and end times are required to approve immediately");
+    if (body.approveImmediately && body.requestKind === "BOOKING") {
+      if (!slotRange) {
+        throw new HttpError(400, "Confirmed slot start and end times are required to approve immediately");
+      }
+      if (!body.venueId && !body.celebrantId) {
+        throw new HttpError(400, "Assign at least a venue or a celebrant before approving a booking");
+      }
     }
 
     if (body.venueId) {
       const fac = await db
         .select({ id: facilities.id })
         .from(facilities)
-        .where(eq(facilities.id, body.venueId))
+        .where(and(eq(facilities.id, body.venueId), eq(facilities.isActive, true)))
         .limit(1);
-      if (!fac[0]) throw new HttpError(404, "Selected venue facility not found");
+      if (!fac[0]) throw new HttpError(404, "Selected venue facility not found or inactive");
     }
     if (body.celebrantId) {
       const cel = await db
         .select({ id: staffUsers.id })
         .from(staffUsers)
-        .where(eq(staffUsers.id, body.celebrantId))
+        .where(and(eq(staffUsers.id, body.celebrantId), eq(staffUsers.isActive, true)))
         .limit(1);
-      if (!cel[0]) throw new HttpError(404, "Selected celebrant not found");
+      if (!cel[0]) throw new HttpError(404, "Selected celebrant not found or inactive");
     }
 
     const status = body.approveImmediately ? "APPROVED" : "PENDING_APPROVAL";

@@ -12,7 +12,7 @@ import {
 import { writeAuditLog } from "@/lib/audit";
 import { hasCapability, requireStaffCapability, requireStaffUser } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
-import { HttpError, jsonError, jsonOk } from "@/lib/http";
+import { extractPgCode, HttpError, jsonError, jsonOk } from "@/lib/http";
 import { safeRevalidatePaths } from "@/lib/revalidate";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 import { isValidUuid } from "@/lib/time-slots";
@@ -172,14 +172,24 @@ export async function DELETE(
         );
       }
 
-      await tx.delete(ministries).where(eq(ministries.id, id));
+      try {
+        await tx.delete(ministries).where(eq(ministries.id, id));
+      } catch (err) {
+        if (extractPgCode(err) === "23503") {
+          throw new HttpError(
+            409,
+            "Cannot delete ministry because it is referenced by staff accounts, memberships, events, or reservations. Disable the ministry instead."
+          );
+        }
+        throw err;
+      }
 
       await emitOutboxEvent(tx, {
         entityType: "ministries",
         entityId: id,
         operation: "UPSERT",
         originNode,
-        payload: { ...existing, isActive: false, updatedAt: now.toISOString() },
+        payload: { id, _deleted: true, updatedAt: now.toISOString() },
       });
 
       await writeAuditLog(tx, {

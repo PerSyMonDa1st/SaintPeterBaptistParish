@@ -6,9 +6,9 @@ import { sacramentalCertificates, sacramentalRegisters } from "@/db/schema/sacra
 import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
-import { HttpError, jsonError, jsonOk } from "@/lib/http";
+import { extractPgCode, HttpError, jsonError, jsonOk } from "@/lib/http";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
-import { isValidUuid } from "@/lib/time-slots";
+import { isValidCalendarDate, isValidUuid } from "@/lib/time-slots";
 import "@/lib/sacraments/service";
 
 const patchRegisterSchema = z
@@ -17,7 +17,11 @@ const patchRegisterSchema = z
     bookNumber: z.string().trim().min(1).max(32).optional(),
     pageNumber: z.string().trim().min(1).max(32).optional(),
     lineNumber: z.string().trim().min(1).max(32).optional(),
-    sacramentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    sacramentDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .refine(isValidCalendarDate, "Invalid calendar date")
+      .optional(),
     subjectFullName: z.string().trim().min(2).max(200).optional(),
     secondaryFullName: z.string().trim().max(200).nullable().optional(),
     celebrantName: z.string().trim().min(2).max(160).optional(),
@@ -137,6 +141,11 @@ export async function PATCH(
 
     return jsonOk({ register: updated });
   } catch (err) {
+    if (extractPgCode(err) === "23505") {
+      return jsonError(
+        new HttpError(409, "A register entry for this Sacrament, Book, Page, and Line already exists.")
+      );
+    }
     return jsonError(err);
   }
 }
@@ -152,6 +161,7 @@ export async function DELETE(
       throw new HttpError(400, "Invalid sacramental register ID");
     }
     const originNode = getEnv().NODE_ORIGIN;
+    const now = new Date();
 
     await getDb().transaction(async (tx) => {
       const existingRows = await tx
@@ -174,7 +184,29 @@ export async function DELETE(
         );
       }
 
-      await tx.delete(sacramentalRegisters).where(eq(sacramentalRegisters.id, id));
+      try {
+        await tx.delete(sacramentalRegisters).where(eq(sacramentalRegisters.id, id));
+      } catch (err) {
+        if (extractPgCode(err) === "23503") {
+          throw new HttpError(
+            409,
+            "Cannot delete register entry because sacramental certificates or attachments reference it."
+          );
+        }
+        throw err;
+      }
+
+      await emitOutboxEvent(tx, {
+        entityType: "sacramental_registers",
+        entityId: id,
+        operation: "UPSERT",
+        originNode,
+        payload: {
+          id,
+          _deleted: true,
+          updatedAt: now.toISOString(),
+        },
+      });
 
       await writeAuditLog(tx, {
         actorId: user.id,

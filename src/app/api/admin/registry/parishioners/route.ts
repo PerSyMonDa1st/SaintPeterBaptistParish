@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { asc, eq, ilike, or } from "drizzle-orm";
+import { and, asc, eq, ilike, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { families, ministryMemberships, parishioners } from "@/db/schema/facilities-registry";
@@ -9,51 +9,89 @@ import { getEnv } from "@/lib/env";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { uuidv7 } from "@/lib/ids";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
+import { isValidCalendarDate } from "@/lib/time-slots";
 import "@/lib/facilities/sync-applier";
+
+function escapeLike(input: string): string {
+  return input.replace(/[\\%_]/g, "\\$&");
+}
+
+const optionalCalendarDate = z
+  .union([
+    z.string().refine(isValidCalendarDate, "Invalid calendar date (YYYY-MM-DD)"),
+    z.literal(""),
+    z.null(),
+  ])
+  .optional();
+
+const optionalEmail = z.union([z.string().trim().max(255).email(), z.literal(""), z.null()]).optional();
 
 const parishionerSchema = z.object({
   familyId: z.string().uuid().nullable().optional(),
+  newFamily: z
+    .object({
+      familyName: z.string().trim().min(2).max(160),
+      barangayZone: z.string().trim().max(80).nullable().optional(),
+      primaryPhone: z.string().trim().max(40).nullable().optional(),
+    })
+    .nullable()
+    .optional(),
   firstName: z.string().trim().min(1).max(80),
   middleName: z.string().trim().max(80).nullable().optional(),
   lastName: z.string().trim().min(1).max(80),
-  birthDate: z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal(""), z.null()]).optional(),
-  email: z.union([z.string().email(), z.literal(""), z.null()]).optional(),
+  birthDate: optionalCalendarDate,
+  email: optionalEmail,
   phone: z.string().trim().max(40).nullable().optional(),
   householdRole: z.string().trim().max(40).nullable().optional(),
 });
 
+function buildSearchCondition(q: string) {
+  const pattern = `%${escapeLike(q)}%`;
+  return or(
+    ilike(parishioners.lastName, pattern),
+    ilike(parishioners.firstName, pattern),
+    sql`(${parishioners.firstName} || ' ' || ${parishioners.lastName}) ILIKE ${pattern}`,
+    sql`(${parishioners.lastName} || ', ' || ${parishioners.firstName}) ILIKE ${pattern}`,
+    ilike(parishioners.email, pattern),
+    ilike(parishioners.phone, pattern)
+  );
+}
+
 export async function GET(req: NextRequest) {
   try {
     const user = await requireStaffUser(req);
-    const q = req.nextUrl.searchParams.get("q")?.trim();
+    const q = req.nextUrl.searchParams.get("q")?.trim() ?? "";
     const db = getDb();
     const canManage = hasCapability(user.role, "registry:manage");
 
     if (hasCapability(user.role, "registry:read")) {
-      const rows = q
+      const searchCond = q ? buildSearchCondition(q) : undefined;
+      const rows = searchCond
         ? await db
             .select()
             .from(parishioners)
-            .where(
-              or(
-                ilike(parishioners.lastName, `%${q}%`),
-                ilike(parishioners.firstName, `%${q}%`),
-                ilike(parishioners.email, `%${q}%`),
-                ilike(parishioners.phone, `%${q}%`)
-              )
-            )
-            .orderBy(asc(parishioners.lastName))
+            .where(searchCond)
+            .orderBy(asc(parishioners.lastName), asc(parishioners.firstName))
             .limit(200)
-        : await db.select().from(parishioners).orderBy(asc(parishioners.lastName)).limit(200);
+        : await db
+            .select()
+            .from(parishioners)
+            .orderBy(asc(parishioners.lastName), asc(parishioners.firstName))
+            .limit(200);
       return jsonOk({ parishioners: rows, canManage });
     }
 
     if (hasCapability(user.role, "registry:own_ministry") && user.ministryId) {
+      const searchCond = q ? buildSearchCondition(q) : undefined;
+      const whereClause = searchCond
+        ? and(eq(ministryMemberships.ministryId, user.ministryId), searchCond)
+        : eq(ministryMemberships.ministryId, user.ministryId);
       const rows = await db
         .select({ parishioner: parishioners })
         .from(ministryMemberships)
         .innerJoin(parishioners, eq(ministryMemberships.parishionerId, parishioners.id))
-        .where(eq(ministryMemberships.ministryId, user.ministryId))
+        .where(whereClause)
+        .orderBy(asc(parishioners.lastName), asc(parishioners.firstName))
         .limit(200);
       return jsonOk({ parishioners: rows.map((r) => r.parishioner), canManage });
     }
@@ -85,23 +123,65 @@ export async function POST(req: NextRequest) {
     const id = uuidv7();
     const originNode = getEnv().NODE_ORIGIN;
     const now = new Date();
-    const row = {
-      id,
-      familyId: body.familyId ?? null,
-      firstName: body.firstName,
-      middleName: body.middleName?.trim() ? body.middleName.trim() : null,
-      lastName: body.lastName,
-      birthDate: body.birthDate?.trim() ? body.birthDate.trim() : null,
-      email: body.email?.trim() ? body.email.trim() : null,
-      phone: body.phone?.trim() ? body.phone.trim() : null,
-      householdRole: body.householdRole?.trim() ? body.householdRole.trim() : null,
-      isActive: true,
-      originNode,
-      updatedAt: now,
-      createdAt: now,
-    };
 
-    await db.transaction(async (tx) => {
+    const { parishionerRow, createdFamilyRow } = await db.transaction(async (tx) => {
+      let resolvedFamilyId: string | null = body.familyId ?? null;
+      let createdFamily: typeof families.$inferInsert | null = null;
+
+      if (!resolvedFamilyId && body.newFamily) {
+        const famId = uuidv7();
+        createdFamily = {
+          id: famId,
+          familyName: body.newFamily.familyName,
+          address: null,
+          barangayZone: body.newFamily.barangayZone?.trim()
+            ? body.newFamily.barangayZone.trim()
+            : null,
+          primaryPhone: body.newFamily.primaryPhone?.trim()
+            ? body.newFamily.primaryPhone.trim()
+            : null,
+          primaryEmail: null,
+          notes: null,
+          originNode,
+          updatedAt: now,
+          createdAt: now,
+        };
+        await tx.insert(families).values(createdFamily);
+        await emitOutboxEvent(tx, {
+          entityType: "families",
+          entityId: famId,
+          operation: "UPSERT",
+          originNode,
+          payload: { ...createdFamily, updatedAt: now.toISOString(), createdAt: now.toISOString() },
+        });
+        await writeAuditLog(tx, {
+          actorId: user.id,
+          actorRole: user.role,
+          action: "FAMILY_CREATED",
+          entityType: "families",
+          entityId: famId,
+          afterState: { familyName: createdFamily.familyName },
+          originNode,
+        });
+        resolvedFamilyId = famId;
+      }
+
+      const row = {
+        id,
+        familyId: resolvedFamilyId,
+        firstName: body.firstName,
+        middleName: body.middleName?.trim() ? body.middleName.trim() : null,
+        lastName: body.lastName,
+        birthDate: body.birthDate?.trim() ? body.birthDate.trim() : null,
+        email: body.email?.trim() ? body.email.trim() : null,
+        phone: body.phone?.trim() ? body.phone.trim() : null,
+        householdRole: body.householdRole?.trim() ? body.householdRole.trim() : null,
+        isActive: true,
+        originNode,
+        updatedAt: now,
+        createdAt: now,
+      };
+
       await tx.insert(parishioners).values(row);
       await emitOutboxEvent(tx, {
         entityType: "parishioners",
@@ -116,12 +196,14 @@ export async function POST(req: NextRequest) {
         action: "PARISHIONER_CREATED",
         entityType: "parishioners",
         entityId: id,
-        afterState: { firstName: body.firstName, lastName: body.lastName },
+        afterState: { firstName: body.firstName, lastName: body.lastName, familyId: resolvedFamilyId },
         originNode,
       });
+
+      return { parishionerRow: row, createdFamilyRow: createdFamily };
     });
 
-    return jsonOk({ parishioner: row }, 201);
+    return jsonOk({ parishioner: parishionerRow, family: createdFamilyRow }, 201);
   } catch (err) {
     return jsonError(err);
   }

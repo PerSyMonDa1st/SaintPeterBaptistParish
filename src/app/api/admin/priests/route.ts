@@ -17,10 +17,17 @@ const portraitUrlSchema = z
   .string()
   .trim()
   .max(255)
-  .refine(
-    (v) => v === "" || v.startsWith("/images/") || /^https:\/\//i.test(v),
-    "Portrait URL must start with /images/ or https://"
-  )
+  .refine((v) => {
+    if (v === "") return true;
+    if (v.startsWith("/images/")) {
+      return !v.includes("..") && !v.includes("\\") && !/%2e|%2f|%5c/i.test(v);
+    }
+    try {
+      return new URL(v).protocol === "https:";
+    } catch {
+      return false;
+    }
+  }, "Portrait URL must start with /images/ or a valid https:// URL")
   .nullable()
   .optional();
 

@@ -6,19 +6,24 @@ import { funds, massOffertoryCounts } from "@/db/schema/finance";
 import { writeAuditLog } from "@/lib/audit";
 import { hasCapability, requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
+import { MAX_CENTAVOS } from "@/lib/finance/centavos";
 import { computeDenominationsCentavos } from "@/lib/finance/denominations";
 import { postLedgerEntry } from "@/lib/finance/ledger";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { uuidv7 } from "@/lib/ids";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
+import { isValidCalendarDate } from "@/lib/time-slots";
 
 const offertorySchema = z.object({
   massScheduleId: z.string().uuid().nullable().optional(),
-  massDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  massDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine(isValidCalendarDate, "Invalid calendar date"),
   massTimeLabel: z.string().trim().min(2).max(40),
   fundId: z.string().uuid(),
   denominations: z.record(z.string(), z.number().int().nonnegative()),
-  clientTotalCentavos: z.number().int().nonnegative().optional(),
+  clientTotalCentavos: z.number().int().nonnegative().max(MAX_CENTAVOS).optional(),
   witnessName: z.string().trim().min(2).max(160),
   depositReference: z.string().trim().max(128).nullable().optional(),
 });

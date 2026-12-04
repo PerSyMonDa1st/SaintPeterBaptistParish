@@ -8,9 +8,9 @@ import { sacramentalRegisters } from "@/db/schema/sacraments";
 import { writeAuditLog } from "@/lib/audit";
 import { hasCapability, requireStaffCapability, requireStaffUser } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
-import { HttpError, jsonError, jsonOk } from "@/lib/http";
+import { extractPgCode, HttpError, jsonError, jsonOk } from "@/lib/http";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
-import { isValidUuid } from "@/lib/time-slots";
+import { isValidCalendarDate, isValidUuid } from "@/lib/time-slots";
 import "@/lib/facilities/sync-applier";
 
 const patchParishionerSchema = z
@@ -19,8 +19,14 @@ const patchParishionerSchema = z
     firstName: z.string().trim().min(1).max(80).optional(),
     middleName: z.string().trim().max(80).nullable().optional(),
     lastName: z.string().trim().min(1).max(80).optional(),
-    birthDate: z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal(""), z.null()]).optional(),
-    email: z.union([z.string().email(), z.literal(""), z.null()]).optional(),
+    birthDate: z
+      .union([
+        z.string().refine(isValidCalendarDate, "Invalid calendar date (YYYY-MM-DD)"),
+        z.literal(""),
+        z.null(),
+      ])
+      .optional(),
+    email: z.union([z.string().trim().max(255).email(), z.literal(""), z.null()]).optional(),
     phone: z.string().trim().max(40).nullable().optional(),
     householdRole: z.string().trim().max(40).nullable().optional(),
     isActive: z.boolean().optional(),
@@ -222,7 +228,17 @@ export async function DELETE(
         );
       }
 
-      await tx.delete(parishioners).where(eq(parishioners.id, id));
+      try {
+        await tx.delete(parishioners).where(eq(parishioners.id, id));
+      } catch (err) {
+        if (extractPgCode(err) === "23503") {
+          throw new HttpError(
+            409,
+            "Cannot delete parishioner because they are referenced by ministry memberships, donations, pledges, or sacramental registers. Disable the profile instead."
+          );
+        }
+        throw err;
+      }
 
       await emitOutboxEvent(tx, {
         entityType: "parishioners",
@@ -230,10 +246,9 @@ export async function DELETE(
         operation: "UPSERT",
         originNode,
         payload: {
-          ...existing,
-          isActive: false,
+          id,
+          _deleted: true,
           updatedAt: now.toISOString(),
-          createdAt: existing.createdAt.toISOString(),
         },
       });
 

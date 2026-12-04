@@ -5,9 +5,7 @@ import { financialReportToCsv, generateFinancialReport } from "@/lib/finance/rep
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { generateFinancialReportPdf } from "@/lib/pdf/financial-report";
 import { toPhtDateString } from "@/lib/time";
-import { isValidUuid } from "@/lib/time-slots";
-
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+import { isValidCalendarDate, isValidUuid } from "@/lib/time-slots";
 
 export async function GET(req: NextRequest) {
   try {
@@ -18,8 +16,11 @@ export async function GET(req: NextRequest) {
     const fundId = req.nextUrl.searchParams.get("fundId");
     const format = req.nextUrl.searchParams.get("format") || "json";
 
-    if (!DATE_RE.test(fromDate) || !DATE_RE.test(toDate)) {
-      throw new HttpError(400, "Invalid fromDate or toDate format; expected YYYY-MM-DD");
+    if (!isValidCalendarDate(fromDate) || !isValidCalendarDate(toDate)) {
+      throw new HttpError(400, "Invalid fromDate or toDate calendar date; expected YYYY-MM-DD");
+    }
+    if (fromDate > toDate) {
+      throw new HttpError(400, "fromDate must be on or before toDate");
     }
     if (fundId && !isValidUuid(fundId)) {
       throw new HttpError(400, "Invalid fundId format");

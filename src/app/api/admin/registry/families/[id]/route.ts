@@ -17,7 +17,7 @@ const patchFamilySchema = z
     address: z.string().trim().max(500).nullable().optional(),
     barangayZone: z.string().trim().max(80).nullable().optional(),
     primaryPhone: z.string().trim().max(40).nullable().optional(),
-    primaryEmail: z.union([z.string().email(), z.literal(""), z.null()]).optional(),
+    primaryEmail: z.union([z.string().trim().max(255).email(), z.literal(""), z.null()]).optional(),
     notes: z.string().trim().max(1000).nullable().optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: "At least one field must be provided" });
@@ -141,6 +141,14 @@ export async function DELETE(
       }
 
       await tx.delete(families).where(eq(families.id, id));
+
+      await emitOutboxEvent(tx, {
+        entityType: "families",
+        entityId: id,
+        operation: "UPSERT",
+        originNode,
+        payload: { id, _deleted: true, updatedAt: new Date().toISOString() },
+      });
 
       await writeAuditLog(tx, {
         actorId: user.id,

@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { DbTx } from "@/db";
 import type { NodeOrigin } from "@/db/schema/common";
 import {
@@ -11,7 +11,13 @@ import { allocateDocumentNumber } from "@/lib/finance/receipts";
 import { extractPgCode } from "@/lib/http";
 import { uuidv7 } from "@/lib/ids";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
-import { recordSyncConflict, registerSyncEntityApplier, resolveStatusPrecedence } from "@/lib/sync/applier";
+import {
+  applyTombstoneDelete,
+  recordSyncConflict,
+  registerSyncEntityApplier,
+  resolveMutableLww,
+  resolveStatusPrecedence,
+} from "@/lib/sync/applier";
 import { createVerificationToken } from "@/lib/verify-token";
 
 export async function issueSacramentalCertificate(
@@ -62,6 +68,23 @@ registerSyncEntityApplier(async (tx, event) => {
   switch (event.entityType) {
     case "sacramental_requests": {
       const id = String(p.id ?? event.entityId);
+      const remoteUpdatedAt = p.updatedAt ? new Date(String(p.updatedAt)) : new Date();
+      if (p._deleted === true) {
+        await applyTombstoneDelete(
+          tx,
+          async (sp) => {
+            await sp.delete(sacramentalRequests).where(eq(sacramentalRequests.id, id));
+          },
+          async () => {
+            await tx
+              .update(sacramentalRequests)
+              .set({ status: "CANCELLED", confirmedSlot: null, updatedAt: remoteUpdatedAt })
+              .where(eq(sacramentalRequests.id, id));
+          }
+        );
+        return { conflict: false };
+      }
+
       const existing = await tx
         .select()
         .from(sacramentalRequests)
@@ -94,13 +117,22 @@ registerSyncEntityApplier(async (tx, event) => {
               reviewedAt: p.reviewedAt ? new Date(String(p.reviewedAt)) : null,
               version: Number(p.version ?? 1),
               originNode: event.originNode,
-              updatedAt: p.updatedAt ? new Date(String(p.updatedAt)) : new Date(),
+              updatedAt: remoteUpdatedAt,
               createdAt: p.createdAt ? new Date(String(p.createdAt)) : new Date(),
             });
           });
           return { conflict: false };
         } catch (err) {
           if (extractPgCode(err) === "23P01") {
+            const paramVenueId = (p.venueId as string | null) ?? null;
+            const paramCelebrantId = (p.celebrantId as string | null) ?? null;
+            const collidingRows = p.confirmedSlot
+              ? await tx.execute(
+                  sql`SELECT id, tracking_code, confirmed_slot, venue_id, celebrant_id FROM sacramental_requests WHERE status = 'APPROVED' AND confirmed_slot && ${String(p.confirmedSlot)}::tstzrange AND ((${paramVenueId}::uuid IS NOT NULL AND venue_id = ${paramVenueId}::uuid) OR (${paramCelebrantId}::uuid IS NOT NULL AND celebrant_id = ${paramCelebrantId}::uuid)) LIMIT 1`
+                )
+              : null;
+            const colliding = collidingRows?.rows[0] as Record<string, unknown> | undefined;
+
             // Local slot lock wins: store colliding remote request as PENDING_APPROVAL and alert staff
             await tx.insert(sacramentalRequests).values({
               id,
@@ -125,7 +157,16 @@ registerSyncEntityApplier(async (tx, event) => {
               tx,
               "sacramental_requests",
               id,
-              { note: "Existing confirmed slot kept" },
+              {
+                note: "Existing confirmed slot kept",
+                ...(colliding
+                  ? {
+                      collidingRequestId: colliding.id,
+                      collidingTrackingCode: colliding.tracking_code,
+                      collidingSlot: colliding.confirmed_slot,
+                    }
+                  : {}),
+              },
               p,
               "LOCAL_SLOT_LOCK_WINS"
             );
@@ -137,18 +178,35 @@ registerSyncEntityApplier(async (tx, event) => {
 
       const nextStatus = resolveStatusPrecedence(
         existing[0].status,
-        String(p.status ?? existing[0].status)
+        String(p.status ?? existing[0].status),
+        { localUpdatedAt: existing[0].updatedAt, remoteUpdatedAt }
+      );
+      const lwwWinner = resolveMutableLww(
+        {
+          version: existing[0].version,
+          updatedAt: existing[0].updatedAt,
+          originNode: existing[0].originNode,
+        },
+        {
+          version: Number(p.version ?? 1),
+          updatedAt: remoteUpdatedAt,
+          originNode: event.originNode,
+        }
       );
       const nextVenueId =
-        p.venueId !== undefined ? ((p.venueId as string | null) ?? null) : existing[0].venueId;
+        lwwWinner === "remote" && p.venueId !== undefined
+          ? ((p.venueId as string | null) ?? null)
+          : existing[0].venueId;
       const nextCelebrantId =
-        p.celebrantId !== undefined
+        lwwWinner === "remote" && p.celebrantId !== undefined
           ? ((p.celebrantId as string | null) ?? null)
           : existing[0].celebrantId;
       const nextConfirmedSlot =
         nextStatus === "CANCELLED" || nextStatus === "DECLINED"
           ? null
-          : ((p.confirmedSlot as string | null) ?? existing[0].confirmedSlot);
+          : lwwWinner === "remote" && p.confirmedSlot !== undefined
+            ? ((p.confirmedSlot as string | null) ?? null)
+            : existing[0].confirmedSlot;
 
       try {
         await tx.transaction(async (sp) => {
@@ -159,21 +217,35 @@ registerSyncEntityApplier(async (tx, event) => {
               venueId: nextVenueId,
               celebrantId: nextCelebrantId,
               confirmedSlot: nextConfirmedSlot,
-              publicStatusNote: (p.publicStatusNote as string | null) ?? existing[0].publicStatusNote,
-              staffNotes: (p.staffNotes as string | null) ?? existing[0].staffNotes,
+              publicStatusNote:
+                lwwWinner === "remote" && p.publicStatusNote !== undefined
+                  ? ((p.publicStatusNote as string | null) ?? null)
+                  : existing[0].publicStatusNote,
+              staffNotes:
+                lwwWinner === "remote" && p.staffNotes !== undefined
+                  ? ((p.staffNotes as string | null) ?? null)
+                  : existing[0].staffNotes,
               version: Math.max(existing[0].version, Number(p.version ?? 1)),
-              updatedAt: p.updatedAt ? new Date(String(p.updatedAt)) : new Date(),
+              updatedAt:
+                lwwWinner === "remote" ? remoteUpdatedAt : existing[0].updatedAt,
             })
             .where(eq(sacramentalRequests.id, id));
         });
         return { conflict: false };
       } catch (err) {
         if (extractPgCode(err) === "23P01") {
+          const collidingRows = nextConfirmedSlot
+            ? await tx.execute(
+                sql`SELECT id, tracking_code, confirmed_slot FROM sacramental_requests WHERE id <> ${id}::uuid AND status = 'APPROVED' AND confirmed_slot && ${nextConfirmedSlot}::tstzrange AND ((${nextVenueId}::uuid IS NOT NULL AND venue_id = ${nextVenueId}::uuid) OR (${nextCelebrantId}::uuid IS NOT NULL AND celebrant_id = ${nextCelebrantId}::uuid)) LIMIT 1`
+              )
+            : null;
+          const colliding = collidingRows?.rows[0] as Record<string, unknown> | undefined;
+
           await tx
             .update(sacramentalRequests)
             .set({
               version: Math.max(existing[0].version, Number(p.version ?? 1)),
-              updatedAt: p.updatedAt ? new Date(String(p.updatedAt)) : new Date(),
+              updatedAt: remoteUpdatedAt,
             })
             .where(eq(sacramentalRequests.id, id));
           await recordSyncConflict(
@@ -185,6 +257,13 @@ registerSyncEntityApplier(async (tx, event) => {
               confirmedSlot: existing[0].confirmedSlot,
               venueId: existing[0].venueId,
               celebrantId: existing[0].celebrantId,
+              ...(colliding
+                ? {
+                    collidingRequestId: colliding.id,
+                    collidingTrackingCode: colliding.tracking_code,
+                    collidingSlot: colliding.confirmed_slot,
+                  }
+                : {}),
             },
             p,
             "LOCAL_SLOT_LOCK_WINS"
@@ -196,47 +275,83 @@ registerSyncEntityApplier(async (tx, event) => {
     }
 
     case "sacramental_registers": {
-      await tx
-        .insert(sacramentalRegisters)
-        .values({
-          id: String(p.id ?? event.entityId),
-          sacramentType: String(p.sacramentType),
-          bookNumber: String(p.bookNumber),
-          pageNumber: String(p.pageNumber),
-          lineNumber: String(p.lineNumber),
-          sacramentDate: String(p.sacramentDate),
-          subjectFullName: String(p.subjectFullName),
-          secondaryFullName: (p.secondaryFullName as string | null) ?? null,
-          celebrantName: String(p.celebrantName),
-          canonicalData: (p.canonicalData as Record<string, unknown>) ?? {},
-          requestId: (p.requestId as string | null) ?? null,
-          parishionerId: (p.parishionerId as string | null) ?? null,
-          recordedBy: String(p.recordedBy),
-          originNode: event.originNode,
-          createdAt: p.createdAt ? new Date(String(p.createdAt)) : new Date(),
-        })
-        .onConflictDoUpdate({
-          target: sacramentalRegisters.id,
-          set: {
-            sacramentType: String(p.sacramentType),
-            bookNumber: String(p.bookNumber),
-            pageNumber: String(p.pageNumber),
-            lineNumber: String(p.lineNumber),
-            sacramentDate: String(p.sacramentDate),
-            subjectFullName: String(p.subjectFullName),
-            secondaryFullName: (p.secondaryFullName as string | null) ?? null,
-            celebrantName: String(p.celebrantName),
-            canonicalData: (p.canonicalData as Record<string, unknown>) ?? {},
-          },
+      const id = String(p.id ?? event.entityId);
+      if (p._deleted === true) {
+        await applyTombstoneDelete(tx, async (sp) => {
+          await sp.delete(sacramentalRegisters).where(eq(sacramentalRegisters.id, id));
         });
-      return { conflict: false };
+        return { conflict: false };
+      }
+
+      try {
+        await tx.transaction(async (sp) => {
+          await sp
+            .insert(sacramentalRegisters)
+            .values({
+              id,
+              sacramentType: String(p.sacramentType),
+              bookNumber: String(p.bookNumber),
+              pageNumber: String(p.pageNumber),
+              lineNumber: String(p.lineNumber),
+              sacramentDate: String(p.sacramentDate),
+              subjectFullName: String(p.subjectFullName),
+              secondaryFullName: (p.secondaryFullName as string | null) ?? null,
+              celebrantName: String(p.celebrantName),
+              canonicalData: (p.canonicalData as Record<string, unknown>) ?? {},
+              requestId: (p.requestId as string | null) ?? null,
+              parishionerId: (p.parishionerId as string | null) ?? null,
+              recordedBy: String(p.recordedBy),
+              originNode: event.originNode,
+              createdAt: p.createdAt ? new Date(String(p.createdAt)) : new Date(),
+            })
+            .onConflictDoUpdate({
+              target: sacramentalRegisters.id,
+              set: {
+                sacramentType: String(p.sacramentType),
+                bookNumber: String(p.bookNumber),
+                pageNumber: String(p.pageNumber),
+                lineNumber: String(p.lineNumber),
+                sacramentDate: String(p.sacramentDate),
+                subjectFullName: String(p.subjectFullName),
+                secondaryFullName: (p.secondaryFullName as string | null) ?? null,
+                celebrantName: String(p.celebrantName),
+                canonicalData: (p.canonicalData as Record<string, unknown>) ?? {},
+              },
+            });
+        });
+        return { conflict: false };
+      } catch (err) {
+        if (extractPgCode(err) === "23505") {
+          await recordSyncConflict(
+            tx,
+            "sacramental_registers",
+            id,
+            {
+              sacramentType: String(p.sacramentType),
+              bookNumber: String(p.bookNumber),
+              pageNumber: String(p.pageNumber),
+              lineNumber: String(p.lineNumber),
+              note: "Canonical book/page/line entry already exists locally",
+            },
+            p,
+            "REGISTER_SLOT_COLLISION"
+          );
+          return { conflict: true };
+        }
+        throw err;
+      }
     }
 
     case "sacramental_certificates": {
       const id = String(p.id ?? event.entityId);
-      await tx
-        .insert(sacramentalCertificates)
-        .values({
+      const existing = await tx
+        .select()
+        .from(sacramentalCertificates)
+        .where(eq(sacramentalCertificates.id, id))
+        .limit(1);
+      const remoteStatus = String(p.status ?? "VALID");
+      if (!existing[0]) {
+        await tx.insert(sacramentalCertificates).values({
           id,
           certificateNumber: String(p.certificateNumber),
           verificationToken: String(p.verificationToken),
@@ -244,21 +359,33 @@ registerSyncEntityApplier(async (tx, event) => {
           purpose: String(p.purpose),
           issuedBy: String(p.issuedBy),
           issuedAt: p.issuedAt ? new Date(String(p.issuedAt)) : new Date(),
-          status: String(p.status ?? "VALID"),
+          status: remoteStatus,
           revokedBy: (p.revokedBy as string | null) ?? null,
           revokedReason: (p.revokedReason as string | null) ?? null,
           revokedAt: p.revokedAt ? new Date(String(p.revokedAt)) : null,
           originNode: event.originNode,
-        })
-        .onConflictDoUpdate({
-          target: sacramentalCertificates.id,
-          set: {
-            status: String(p.status ?? "VALID"),
-            revokedBy: (p.revokedBy as string | null) ?? null,
-            revokedReason: (p.revokedReason as string | null) ?? null,
-            revokedAt: p.revokedAt ? new Date(String(p.revokedAt)) : null,
-          },
         });
+      } else {
+        const nextStatus = resolveStatusPrecedence(existing[0].status, remoteStatus);
+        await tx
+          .update(sacramentalCertificates)
+          .set({
+            status: nextStatus,
+            revokedBy:
+              nextStatus === "REVOKED"
+                ? ((p.revokedBy as string | null) ?? existing[0].revokedBy)
+                : existing[0].revokedBy,
+            revokedReason:
+              nextStatus === "REVOKED"
+                ? ((p.revokedReason as string | null) ?? existing[0].revokedReason)
+                : existing[0].revokedReason,
+            revokedAt:
+              nextStatus === "REVOKED"
+                ? (p.revokedAt ? new Date(String(p.revokedAt)) : existing[0].revokedAt)
+                : existing[0].revokedAt,
+          })
+          .where(eq(sacramentalCertificates.id, id));
+      }
       return { conflict: false };
     }
 

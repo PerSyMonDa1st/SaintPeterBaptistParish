@@ -1,13 +1,21 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { DbTx } from "@/db";
 import type { NodeOrigin } from "@/db/schema/common";
-import { donations, officialReceipts, receiptVoids } from "@/db/schema/finance";
+import { donations, ledgerEntries, officialReceipts, receiptVoids } from "@/db/schema/finance";
 import { writeAuditLog } from "@/lib/audit";
 import { getEnv } from "@/lib/env";
 import { postLedgerEntry } from "@/lib/finance/ledger";
 import { HttpError } from "@/lib/http";
 import { uuidv7 } from "@/lib/ids";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
+
+function mapFallbackChannel(paymentMethod: string, sourceType: string): string {
+  if (sourceType === "DONATION") {
+    if (paymentMethod === "CASH") return "WALK_IN_CASH";
+    if (paymentMethod === "BANK_TRANSFER") return "MANUAL_BANK_TRANSFER";
+  }
+  return paymentMethod;
+}
 
 export async function voidOfficialReceipt(
   tx: DbTx,
@@ -29,10 +37,27 @@ export async function voidOfficialReceipt(
     .select()
     .from(officialReceipts)
     .where(eq(officialReceipts.id, input.officialReceiptId))
+    .for("update")
     .limit(1);
   const receipt = rows[0];
   if (!receipt) throw new HttpError(404, "Official Receipt not found");
   if (receipt.status === "VOIDED") throw new HttpError(409, "Official Receipt is already voided");
+
+  const originalIncomeRows = await tx
+    .select({ paymentChannel: ledgerEntries.paymentChannel })
+    .from(ledgerEntries)
+    .where(
+      and(
+        eq(ledgerEntries.referenceType, "OFFICIAL_RECEIPT"),
+        eq(ledgerEntries.referenceId, receipt.id),
+        eq(ledgerEntries.entryType, "INCOME")
+      )
+    )
+    .limit(1);
+
+  const reversalChannel =
+    originalIncomeRows[0]?.paymentChannel ??
+    mapFallbackChannel(receipt.paymentMethod, receipt.sourceType);
 
   const voidId = uuidv7();
   const voidedAt = new Date();
@@ -78,7 +103,7 @@ export async function voidOfficialReceipt(
     entryType: "VOID_REVERSAL",
     category: receipt.sourceType,
     fundId: receipt.fundId,
-    paymentChannel: receipt.paymentMethod,
+    paymentChannel: reversalChannel,
     amountCentavos: -receipt.amountCentavos,
     referenceType: "RECEIPT_VOID",
     referenceId: voidId,

@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { staffUsers } from "@/db/schema/auth";
@@ -9,7 +9,7 @@ import { sacramentalRegisters, sacramentalRequests } from "@/db/schema/sacrament
 import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
-import { HttpError, jsonError, jsonOk } from "@/lib/http";
+import { extractPgCode, HttpError, jsonError, jsonOk } from "@/lib/http";
 import { enqueueNotification } from "@/lib/notifications/enqueue";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 import { isValidUuid } from "@/lib/time-slots";
@@ -77,17 +77,17 @@ export async function PATCH(
       const fac = await db
         .select({ id: facilities.id })
         .from(facilities)
-        .where(eq(facilities.id, body.venueId))
+        .where(and(eq(facilities.id, body.venueId), eq(facilities.isActive, true)))
         .limit(1);
-      if (!fac[0]) throw new HttpError(404, "Selected venue facility not found");
+      if (!fac[0]) throw new HttpError(404, "Selected venue facility not found or inactive");
     }
     if (body.celebrantId) {
       const cel = await db
         .select({ id: staffUsers.id })
         .from(staffUsers)
-        .where(eq(staffUsers.id, body.celebrantId))
+        .where(and(eq(staffUsers.id, body.celebrantId), eq(staffUsers.isActive, true)))
         .limit(1);
-      if (!cel[0]) throw new HttpError(404, "Selected celebrant not found");
+      if (!cel[0]) throw new HttpError(404, "Selected celebrant not found or inactive");
     }
 
     const updated = await db.transaction(async (tx) => {
@@ -106,6 +106,9 @@ export async function PATCH(
         throw new HttpError(409, "Only approved sacramental requests can be marked completed");
       }
 
+      const nextVenueId = body.venueId !== undefined ? body.venueId : existing.venueId;
+      const nextCelebrantId = body.celebrantId !== undefined ? body.celebrantId : existing.celebrantId;
+
       let confirmedSlot = existing.confirmedSlot;
       if (body.status === "APPROVED") {
         if (body.slotStartIso && body.slotEndIso) {
@@ -113,8 +116,13 @@ export async function PATCH(
         } else if (!confirmedSlot && existing.preferredSlot) {
           confirmedSlot = existing.preferredSlot;
         }
-        if (existing.requestKind === "BOOKING" && !confirmedSlot) {
-          throw new HttpError(400, "Confirmed slot start/end time is required to approve a booking");
+        if (existing.requestKind === "BOOKING") {
+          if (!confirmedSlot) {
+            throw new HttpError(400, "Confirmed slot start/end time is required to approve a booking");
+          }
+          if (!nextVenueId && !nextCelebrantId) {
+            throw new HttpError(400, "Assign at least a venue or a celebrant before approving a booking");
+          }
         }
       } else if (body.status === "DECLINED" || body.status === "CANCELLED") {
         confirmedSlot = null;
@@ -125,8 +133,8 @@ export async function PATCH(
         .update(sacramentalRequests)
         .set({
           status: body.status,
-          venueId: body.venueId !== undefined ? body.venueId : existing.venueId,
-          celebrantId: body.celebrantId !== undefined ? body.celebrantId : existing.celebrantId,
+          venueId: nextVenueId,
+          celebrantId: nextCelebrantId,
           confirmedSlot,
           staffNotes: body.staffNotes !== undefined ? body.staffNotes : existing.staffNotes,
           publicStatusNote:
@@ -230,20 +238,27 @@ export async function DELETE(
         throw new HttpError(409, "Cannot delete a sacramental request linked to a canonical register entry");
       }
 
-      await tx.delete(sacramentalRequests).where(eq(sacramentalRequests.id, id));
+      try {
+        await tx.delete(sacramentalRequests).where(eq(sacramentalRequests.id, id));
+      } catch (err) {
+        if (extractPgCode(err) === "23503") {
+          throw new HttpError(
+            409,
+            "Cannot delete sacramental request referenced by receipts or register records."
+          );
+        }
+        throw err;
+      }
 
       await emitOutboxEvent(tx, {
         entityType: "sacramental_requests",
         entityId: id,
-        operation: "STATE_TRANSITION",
+        operation: "UPSERT",
         originNode,
         payload: {
-          ...existing,
-          status: "CANCELLED",
-          confirmedSlot: null,
-          version: existing.version + 1,
+          id,
+          _deleted: true,
           updatedAt: now.toISOString(),
-          createdAt: existing.createdAt.toISOString(),
         },
       });
 

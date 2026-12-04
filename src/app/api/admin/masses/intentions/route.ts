@@ -6,20 +6,28 @@ import { massIntentions, massSchedules } from "@/db/schema/masses";
 import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
+import { MAX_CENTAVOS } from "@/lib/finance/centavos";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { generateTrackingCode, uuidv7 } from "@/lib/ids";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
+import { isValidCalendarDate, isValidClockTime } from "@/lib/time-slots";
 import "@/lib/masses/sync-applier";
 
 const walkInIntentionSchema = z.object({
   massScheduleId: z.string().uuid().nullable().optional(),
-  targetMassDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  targetMassTime: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/),
+  targetMassDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine(isValidCalendarDate, "Invalid calendar date"),
+  targetMassTime: z
+    .string()
+    .regex(/^\d{2}:\d{2}(:\d{2})?$/)
+    .refine(isValidClockTime, "Invalid clock time"),
   intentionType: z.enum(["THANKSGIVING", "SOUL", "PETITION", "HEALING", "BIRTHDAY", "ANNIVERSARY"]),
   offeredFor: z.string().trim().min(2).max(500),
   requestedByName: z.string().trim().min(2).max(160),
-  requestedByEmail: z.union([z.string().email(), z.literal(""), z.null()]).optional(),
-  stipendCentavos: z.number().int().nonnegative().optional().default(0),
+  requestedByEmail: z.union([z.string().trim().email().max(255), z.literal(""), z.null()]).optional(),
+  stipendCentavos: z.number().int().nonnegative().max(MAX_CENTAVOS).optional().default(0),
   confirmImmediately: z.boolean().optional().default(false),
 });
 

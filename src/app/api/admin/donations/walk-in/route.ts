@@ -6,7 +6,7 @@ import { donations, funds } from "@/db/schema/finance";
 import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
-import { formatPhp } from "@/lib/finance/centavos";
+import { formatPhp, MAX_CENTAVOS } from "@/lib/finance/centavos";
 import { listEnrichedDonations } from "@/lib/finance/donations";
 import { postLedgerEntry } from "@/lib/finance/ledger";
 import { issueOfficialReceipt } from "@/lib/finance/receipts";
@@ -21,10 +21,10 @@ const walkInSchema = z.object({
   pledgeId: z.string().uuid().nullable().optional(),
   parishionerId: z.string().uuid().nullable().optional(),
   donorName: z.string().trim().min(1).max(160),
-  donorEmail: z.string().email().nullable().optional(),
+  donorEmail: z.string().trim().email().max(255).nullable().optional(),
   donorPhone: z.string().trim().max(40).nullable().optional(),
   isAnonymous: z.boolean().optional().default(false),
-  amountCentavos: z.coerce.number().int().positive(),
+  amountCentavos: z.coerce.number().int().positive().max(MAX_CENTAVOS),
   notes: z.string().max(500).nullable().optional(),
 });
 
@@ -48,8 +48,13 @@ export async function POST(req: NextRequest) {
     if (contentType.includes("multipart/form-data")) {
       const formData = await req.formData();
       const maybeFile = formData.get("proof");
-      if (maybeFile instanceof File && maybeFile.size > 0) {
-        proofFile = maybeFile;
+      if (maybeFile instanceof File) {
+        if (maybeFile.size === 0 && maybeFile.name) {
+          throw new HttpError(400, "Uploaded proof file is empty");
+        }
+        if (maybeFile.size > 0) {
+          proofFile = maybeFile;
+        }
       }
       body = walkInSchema.parse({
         fundId: formData.get("fundId"),

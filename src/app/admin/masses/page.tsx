@@ -1,13 +1,46 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { AccessRestrictedCard } from "@/components/admin/access-restricted-card";
+import { useAdminSession } from "@/components/admin/admin-session-context";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import {
+  CheckboxCard,
+  FormAlert,
+  FormField,
+  FormModal,
+  Input,
+  Select,
+  getFieldDescribedBy,
+} from "@/components/ui/form";
 import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
-import { getCached, setCached } from "@/lib/client-cache";
+import { redirectToAdminLogin } from "@/lib/admin-auth-client";
+import { hasCapability } from "@/lib/auth/capabilities";
+import { getCached, invalidateCache, setCached } from "@/lib/client-cache";
+import {
+  type FieldErrors,
+  focusFirstInvalidField,
+  isValidEmail,
+  isValidIsoDate,
+  isValidTimeHhMm,
+  omitFieldError,
+  parseApiFormError,
+  parseNonNegativeCentavos,
+} from "@/lib/form-validation";
 import { todayPhtDateString } from "@/lib/time-slots";
+
+type ScheduleField = "title" | "dayOfWeek" | "specialDate" | "startTimePht" | "language";
+type IntentionField =
+  | "massScheduleId"
+  | "targetMassDate"
+  | "targetMassTime"
+  | "intentionType"
+  | "offeredFor"
+  | "requestedByName"
+  | "requestedByEmail"
+  | "stipendCentavos";
 
 interface ScheduleRow {
   id: string;
@@ -56,9 +89,11 @@ interface MassesCacheData {
 const MASSES_CACHE_KEY = "admin:masses";
 
 export default function AdminMassesPage() {
-  const router = useRouter();
+  const sessionUser = useAdminSession();
   const toast = useToast();
-  const initialCached = getCached<MassesCacheData>(MASSES_CACHE_KEY);
+  const canRead = sessionUser ? hasCapability(sessionUser.role, "masses:read") : false;
+  const canManageCap = sessionUser ? hasCapability(sessionUser.role, "masses:manage") : false;
+  const initialCached = canRead ? getCached<MassesCacheData>(MASSES_CACHE_KEY) : undefined;
 
   const [schedules, setSchedules] = useState<ScheduleRow[]>(
     () => initialCached?.schedules ?? []
@@ -66,8 +101,8 @@ export default function AdminMassesPage() {
   const [intentions, setIntentions] = useState<IntentionRow[]>(
     () => initialCached?.intentions ?? []
   );
-  const [canManage, setCanManage] = useState(() => initialCached?.canManage ?? true);
-  const [loading, setLoading] = useState(!initialCached);
+  const [canManage, setCanManage] = useState(() => initialCached?.canManage ?? canManageCap);
+  const [loading, setLoading] = useState(canRead && !initialCached);
   const [refreshing, setRefreshing] = useState(false);
 
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -79,16 +114,19 @@ export default function AdminMassesPage() {
 
   // Schedule create form
   const [schedTitle, setSchedTitle] = useState("");
+  const [schedMode, setSchedMode] = useState<"WEEKLY" | "SPECIAL">("WEEKLY");
   const [schedDay, setSchedDay] = useState<string>("0");
   const [schedSpecialDate, setSchedSpecialDate] = useState("");
   const [schedTime, setSchedTime] = useState("09:00");
   const [schedLanguage, setSchedLanguage] = useState("Tagalog");
   const [schedLivestreamed, setSchedLivestreamed] = useState(false);
   const [schedCreating, setSchedCreating] = useState(false);
+  const [schedFieldErrors, setSchedFieldErrors] = useState<FieldErrors<ScheduleField>>({});
 
   // Edit Schedule modal
   const [editingSched, setEditingSched] = useState<ScheduleRow | null>(null);
   const [editSchedTitle, setEditSchedTitle] = useState("");
+  const [editSchedMode, setEditSchedMode] = useState<"WEEKLY" | "SPECIAL">("WEEKLY");
   const [editSchedDay, setEditSchedDay] = useState<string>("");
   const [editSchedSpecialDate, setEditSchedSpecialDate] = useState("");
   const [editSchedTime, setEditSchedTime] = useState("09:00");
@@ -96,6 +134,7 @@ export default function AdminMassesPage() {
   const [editSchedLive, setEditSchedLive] = useState(false);
   const [editSchedBusy, setEditSchedBusy] = useState(false);
   const [editSchedError, setEditSchedError] = useState<string | null>(null);
+  const [editSchedFieldErrors, setEditSchedFieldErrors] = useState<FieldErrors<ScheduleField>>({});
 
   // Printable sheet filter
   const [sheetDate, setSheetDate] = useState(() => todayPhtDateString());
@@ -112,6 +151,7 @@ export default function AdminMassesPage() {
   const [intStipendPhp, setIntStipendPhp] = useState("0");
   const [intConfirmNow, setIntConfirmNow] = useState(false);
   const [intCreating, setIntCreating] = useState(false);
+  const [intFieldErrors, setIntFieldErrors] = useState<FieldErrors<IntentionField>>({});
 
   // Edit Intention modal
   const [editingInt, setEditingInt] = useState<IntentionRow | null>(null);
@@ -125,6 +165,7 @@ export default function AdminMassesPage() {
   const [editIntStipendPhp, setEditIntStipendPhp] = useState("0");
   const [editIntBusy, setEditIntBusy] = useState(false);
   const [editIntError, setEditIntError] = useState<string | null>(null);
+  const [editIntFieldErrors, setEditIntFieldErrors] = useState<FieldErrors<IntentionField>>({});
 
   // Shared ConfirmDialog state
   const [confirmState, setConfirmState] = useState<
@@ -139,6 +180,11 @@ export default function AdminMassesPage() {
   const [confirmError, setConfirmError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (!canRead) {
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
     setLoadError(null);
     if (getCached<MassesCacheData>(MASSES_CACHE_KEY)) {
       setRefreshing(true);
@@ -148,7 +194,7 @@ export default function AdminMassesPage() {
     try {
       const res = await fetch("/api/admin/masses/schedules");
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       if (!res.ok) {
@@ -164,7 +210,7 @@ export default function AdminMassesPage() {
       const payload: MassesCacheData = {
         schedules: data.schedules ?? [],
         intentions: data.intentions ?? [],
-        canManage: data.canManage ?? true,
+        canManage: data.canManage ?? canManageCap,
       };
       setCached(MASSES_CACHE_KEY, payload);
       setSchedules(payload.schedules);
@@ -176,59 +222,97 @@ export default function AdminMassesPage() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [router]);
+  }, [canRead, canManageCap]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  useEffect(() => {
-    if (!editingSched && !editingInt) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (editingSched && !editSchedBusy) setEditingSched(null);
-        if (editingInt && !editIntBusy) setEditingInt(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editingSched, editSchedBusy, editingInt, editIntBusy]);
-
-  async function handleCreateSchedule(e: React.FormEvent) {
+  async function handleCreateSchedule(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (schedCreating) return;
+    const formEl = e.currentTarget;
     setSchedError(null);
     setSchedNotice(null);
+
+    const trimmedTitle = schedTitle.trim();
+    const trimmedLang = schedLanguage.trim();
+    const trimmedSpecial = schedSpecialDate.trim();
+    const nextErrors: FieldErrors<ScheduleField> = {};
+
+    if (trimmedTitle.length < 2 || trimmedTitle.length > 120) {
+      nextErrors.title = "Schedule title must be 2 to 120 characters.";
+    }
+    if (schedMode === "SPECIAL") {
+      if (!isValidIsoDate(trimmedSpecial)) {
+        nextErrors.specialDate = "Please choose a valid Special Date.";
+      }
+    }
+    if (!isValidTimeHhMm(schedTime)) {
+      nextErrors.startTimePht = "Please enter a valid start time (HH:MM).";
+    }
+    if (trimmedLang.length < 2 || trimmedLang.length > 40) {
+      nextErrors.language = "Language must be 2 to 40 characters.";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setSchedFieldErrors(nextErrors);
+      setSchedError(nextErrors.specialDate ?? "Please review the highlighted fields below.");
+      focusFirstInvalidField(formEl);
+      return;
+    }
+
+    setSchedFieldErrors({});
     setSchedCreating(true);
     try {
       const res = await fetch("/api/admin/masses/schedules", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title: schedTitle,
-          dayOfWeek: schedDay === "" ? null : Number(schedDay),
-          specialDate: schedSpecialDate.trim() || null,
-          startTimePht: schedTime,
-          language: schedLanguage,
+          title: trimmedTitle,
+          dayOfWeek: schedMode === "WEEKLY" ? Number(schedDay || "0") : null,
+          specialDate: schedMode === "SPECIAL" ? trimmedSpecial : null,
+          startTimePht: schedTime.trim(),
+          language: trimmedLang,
           isLivestreamed: schedLivestreamed,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        details?: Record<string, string[]>;
+      };
       if (!res.ok) {
-        const msg = data.error ?? "Failed to create Mass schedule";
-        setSchedError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<ScheduleField>(data, {
+          fallback: "Failed to create Mass schedule",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: {
+            title: "title",
+            dayOfWeek: "dayOfWeek",
+            specialDate: "specialDate",
+            startTimePht: "startTimePht",
+            language: "language",
+          },
+        });
+        setSchedFieldErrors(parsed.fieldErrors);
+        setSchedError(parsed.formError);
+        toast.error(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formEl);
+        }
         return;
       }
+      setSchedFieldErrors({});
       setSchedTitle("");
       setSchedSpecialDate("");
       setSchedLivestreamed(false);
       setSchedNotice("Mass schedule added.");
       toast.success("Mass schedule added.");
+      invalidateCache("admin:livestreams");
+      invalidateCache("admin:audit");
       await load();
     } catch {
       const msg = "Network error while adding Mass schedule";
@@ -241,48 +325,103 @@ export default function AdminMassesPage() {
 
   function openEditSchedule(s: ScheduleRow) {
     setEditSchedTitle(s.title);
-    setEditSchedDay(s.dayOfWeek !== null ? String(s.dayOfWeek) : "");
+    const isSpecial = Boolean(s.specialDate);
+    setEditSchedMode(isSpecial ? "SPECIAL" : "WEEKLY");
+    setEditSchedDay(s.dayOfWeek !== null ? String(s.dayOfWeek) : "0");
     setEditSchedSpecialDate(s.specialDate ?? "");
     setEditSchedTime(s.startTimePht.slice(0, 5));
     setEditSchedLang(s.language);
     setEditSchedLive(s.isLivestreamed);
     setEditSchedError(null);
+    setEditSchedFieldErrors({});
     setEditingSched(s);
   }
 
-  async function submitEditSchedule(e: React.FormEvent) {
+  async function submitEditSchedule(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!editingSched || editSchedBusy) return;
-    setEditSchedBusy(true);
+    const formEl = e.currentTarget;
     setEditSchedError(null);
+
+    const trimmedTitle = editSchedTitle.trim();
+    const trimmedLang = editSchedLang.trim();
+    const trimmedSpecial = editSchedSpecialDate.trim();
+    const nextErrors: FieldErrors<ScheduleField> = {};
+
+    if (trimmedTitle.length < 2 || trimmedTitle.length > 120) {
+      nextErrors.title = "Schedule title must be 2 to 120 characters.";
+    }
+    if (editSchedMode === "SPECIAL") {
+      if (!isValidIsoDate(trimmedSpecial)) {
+        nextErrors.specialDate = "Please choose a valid Special Date.";
+      }
+    }
+    if (!isValidTimeHhMm(editSchedTime)) {
+      nextErrors.startTimePht = "Please enter a valid start time (HH:MM).";
+    }
+    if (trimmedLang.length < 2 || trimmedLang.length > 40) {
+      nextErrors.language = "Language must be 2 to 40 characters.";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setEditSchedFieldErrors(nextErrors);
+      setEditSchedError(
+        nextErrors.specialDate ?? "Please review the highlighted fields below."
+      );
+      focusFirstInvalidField(formEl);
+      return;
+    }
+
+    setEditSchedFieldErrors({});
+    setEditSchedBusy(true);
     try {
       const res = await fetch(`/api/admin/masses/schedules/${editingSched.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title: editSchedTitle,
-          dayOfWeek: editSchedDay === "" ? null : Number(editSchedDay),
-          specialDate: editSchedSpecialDate.trim() || null,
-          startTimePht: editSchedTime,
-          language: editSchedLang,
+          title: trimmedTitle,
+          dayOfWeek: editSchedMode === "WEEKLY" ? Number(editSchedDay || "0") : null,
+          specialDate: editSchedMode === "SPECIAL" ? trimmedSpecial : null,
+          startTimePht: editSchedTime.trim(),
+          language: trimmedLang,
           isLivestreamed: editSchedLive,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        details?: Record<string, string[]>;
+      };
       if (!res.ok) {
-        const msg = data.error ?? "Failed to update Mass schedule";
-        setEditSchedError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<ScheduleField>(data, {
+          fallback: "Failed to update Mass schedule",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: {
+            title: "title",
+            dayOfWeek: "dayOfWeek",
+            specialDate: "specialDate",
+            startTimePht: "startTimePht",
+            language: "language",
+          },
+        });
+        setEditSchedFieldErrors(parsed.fieldErrors);
+        setEditSchedError(parsed.formError);
+        toast.error(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formEl);
+        }
         return;
       }
+      setEditSchedFieldErrors({});
       setEditingSched(null);
       setSchedError(null);
       setSchedNotice("Mass schedule updated.");
       toast.success("Mass schedule updated.");
+      invalidateCache("admin:livestreams");
+      invalidateCache("admin:audit");
       await load();
     } catch {
       const msg = "Network error while updating Mass schedule";
@@ -293,18 +432,52 @@ export default function AdminMassesPage() {
     }
   }
 
-  async function handleCreateIntention(e: React.FormEvent) {
+  async function handleCreateIntention(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (intCreating) return;
+    const formEl = e.currentTarget;
     setIntError(null);
     setIntNotice(null);
 
-    const stipendNum = Number(intStipendPhp || "0");
-    if (Number.isNaN(stipendNum) || stipendNum < 0) {
-      setIntError("Stipend amount must be a valid non-negative number.");
+    const trimmedOffered = intOfferedFor.trim();
+    const trimmedReq = intRequester.trim();
+    const trimmedEmail = intEmail.trim();
+    const nextErrors: FieldErrors<IntentionField> = {};
+
+    if (!isValidIsoDate(intDate)) {
+      nextErrors.targetMassDate = "Please enter a valid Mass date.";
+    }
+    if (!isValidTimeHhMm(intTime)) {
+      nextErrors.targetMassTime = "Please enter a valid Mass time (HH:MM).";
+    }
+    if (trimmedOffered.length < 2 || trimmedOffered.length > 500) {
+      nextErrors.offeredFor = "Offered For must be 2 to 500 characters.";
+    }
+    if (trimmedReq.length < 2 || trimmedReq.length > 160) {
+      nextErrors.requestedByName = "Requester name must be 2 to 160 characters.";
+    }
+    if (trimmedEmail) {
+      if (trimmedEmail.length > 255) {
+        nextErrors.requestedByEmail = "Email must be 255 characters or fewer.";
+      } else if (!isValidEmail(trimmedEmail)) {
+        nextErrors.requestedByEmail = "Please enter a valid email address.";
+      }
+    }
+    const stipendCentavos = parseNonNegativeCentavos(intStipendPhp);
+    if (stipendCentavos === null) {
+      nextErrors.stipendCentavos = "Stipend amount must be a valid non-negative PHP value.";
+    }
+
+    if (Object.keys(nextErrors).length > 0 || stipendCentavos === null) {
+      setIntFieldErrors(nextErrors);
+      setIntError(
+        nextErrors.stipendCentavos ?? "Please review the highlighted fields below."
+      );
+      focusFirstInvalidField(formEl);
       return;
     }
 
+    setIntFieldErrors({});
     setIntCreating(true);
     try {
       const res = await fetch("/api/admin/masses/intentions", {
@@ -312,30 +485,49 @@ export default function AdminMassesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           massScheduleId: intScheduleId || null,
-          targetMassDate: intDate,
-          targetMassTime: intTime,
+          targetMassDate: intDate.trim(),
+          targetMassTime: intTime.trim(),
           intentionType: intType,
-          offeredFor: intOfferedFor,
-          requestedByName: intRequester,
-          requestedByEmail: intEmail.trim() || null,
-          stipendCentavos: Math.round(stipendNum * 100),
+          offeredFor: trimmedOffered,
+          requestedByName: trimmedReq,
+          requestedByEmail: trimmedEmail || null,
+          stipendCentavos,
           confirmImmediately: intConfirmNow,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
+        details?: Record<string, string[]>;
         intention?: { trackingCode: string; status: string };
       };
       if (!res.ok) {
-        const msg = data.error ?? "Failed to record Mass intention";
-        setIntError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<IntentionField>(data, {
+          fallback: "Failed to record Mass intention",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: {
+            massScheduleId: "massScheduleId",
+            targetMassDate: "targetMassDate",
+            targetMassTime: "targetMassTime",
+            intentionType: "intentionType",
+            offeredFor: "offeredFor",
+            requestedByName: "requestedByName",
+            requestedByEmail: "requestedByEmail",
+            stipendCentavos: "stipendCentavos",
+          },
+        });
+        setIntFieldErrors(parsed.fieldErrors);
+        setIntError(parsed.formError);
+        toast.error(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formEl);
+        }
         return;
       }
+      setIntFieldErrors({});
       setIntOfferedFor("");
       setIntRequester("");
       setIntEmail("");
@@ -344,6 +536,7 @@ export default function AdminMassesPage() {
       const msg = `Mass intention ${data.intention?.trackingCode ?? ""} recorded.`;
       setIntNotice(msg);
       toast.success(msg);
+      invalidateCache("admin:audit");
       await load();
     } catch {
       const msg = "Network error while recording Mass intention";
@@ -366,7 +559,7 @@ export default function AdminMassesPage() {
         body: JSON.stringify({ status: "CONFIRMED" }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -378,6 +571,7 @@ export default function AdminMassesPage() {
       }
       setIntNotice("Mass intention confirmed.");
       toast.success("Mass intention confirmed.");
+      invalidateCache("admin:audit");
       await load();
     } catch {
       const msg = "Network error while confirming Mass intention";
@@ -398,20 +592,55 @@ export default function AdminMassesPage() {
     setEditIntEmail(item.requestedByEmail ?? "");
     setEditIntStipendPhp((item.stipendCentavos / 100).toFixed(2));
     setEditIntError(null);
+    setEditIntFieldErrors({});
     setEditingInt(item);
   }
 
-  async function submitEditIntention(e: React.FormEvent) {
+  async function submitEditIntention(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!editingInt || editIntBusy) return;
+    const formEl = e.currentTarget;
     setEditIntError(null);
 
-    const stipendNum = Number(editIntStipendPhp || "0");
-    if (Number.isNaN(stipendNum) || stipendNum < 0) {
-      setEditIntError("Stipend amount must be a valid non-negative number.");
+    const trimmedOffered = editIntOfferedFor.trim();
+    const trimmedReq = editIntRequester.trim();
+    const trimmedEmail = editIntEmail.trim();
+    const nextErrors: FieldErrors<IntentionField> = {};
+
+    if (!isValidIsoDate(editIntDate)) {
+      nextErrors.targetMassDate = "Please enter a valid Mass date.";
+    }
+    if (!isValidTimeHhMm(editIntTime)) {
+      nextErrors.targetMassTime = "Please enter a valid Mass time (HH:MM).";
+    }
+    if (trimmedOffered.length < 2 || trimmedOffered.length > 500) {
+      nextErrors.offeredFor = "Offered For must be 2 to 500 characters.";
+    }
+    if (trimmedReq.length < 2 || trimmedReq.length > 160) {
+      nextErrors.requestedByName = "Requester name must be 2 to 160 characters.";
+    }
+    if (trimmedEmail) {
+      if (trimmedEmail.length > 255) {
+        nextErrors.requestedByEmail = "Email must be 255 characters or fewer.";
+      } else if (!isValidEmail(trimmedEmail)) {
+        nextErrors.requestedByEmail = "Please enter a valid email address.";
+      }
+    }
+    const stipendCentavos = parseNonNegativeCentavos(editIntStipendPhp);
+    if (stipendCentavos === null) {
+      nextErrors.stipendCentavos = "Stipend amount must be a valid non-negative PHP value.";
+    }
+
+    if (Object.keys(nextErrors).length > 0 || stipendCentavos === null) {
+      setEditIntFieldErrors(nextErrors);
+      setEditIntError(
+        nextErrors.stipendCentavos ?? "Please review the highlighted fields below."
+      );
+      focusFirstInvalidField(formEl);
       return;
     }
 
+    setEditIntFieldErrors({});
     setEditIntBusy(true);
     try {
       const res = await fetch(`/api/admin/masses/intentions/${editingInt.id}`, {
@@ -419,30 +648,52 @@ export default function AdminMassesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           massScheduleId: editIntScheduleId || null,
-          targetMassDate: editIntDate,
-          targetMassTime: editIntTime,
+          targetMassDate: editIntDate.trim(),
+          targetMassTime: editIntTime.trim(),
           intentionType: editIntType,
-          offeredFor: editIntOfferedFor,
-          requestedByName: editIntRequester,
-          requestedByEmail: editIntEmail.trim() || null,
-          stipendCentavos: Math.round(stipendNum * 100),
+          offeredFor: trimmedOffered,
+          requestedByName: trimmedReq,
+          requestedByEmail: trimmedEmail || null,
+          stipendCentavos,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        details?: Record<string, string[]>;
+      };
       if (!res.ok) {
-        const msg = data.error ?? "Failed to update Mass intention";
-        setEditIntError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<IntentionField>(data, {
+          fallback: "Failed to update Mass intention",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: {
+            massScheduleId: "massScheduleId",
+            targetMassDate: "targetMassDate",
+            targetMassTime: "targetMassTime",
+            intentionType: "intentionType",
+            offeredFor: "offeredFor",
+            requestedByName: "requestedByName",
+            requestedByEmail: "requestedByEmail",
+            stipendCentavos: "stipendCentavos",
+          },
+        });
+        setEditIntFieldErrors(parsed.fieldErrors);
+        setEditIntError(parsed.formError);
+        toast.error(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formEl);
+        }
         return;
       }
+      setEditIntFieldErrors({});
       setEditingInt(null);
       setIntError(null);
       setIntNotice("Mass intention updated.");
       toast.success("Mass intention updated.");
+      invalidateCache("admin:audit");
       await load();
     } catch {
       const msg = "Network error while updating Mass intention";
@@ -493,7 +744,7 @@ export default function AdminMassesPage() {
       }
 
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -507,10 +758,12 @@ export default function AdminMassesPage() {
       if (targetScope === "sched") {
         setSchedError(null);
         setSchedNotice(msg);
+        invalidateCache("admin:livestreams");
       } else {
         setIntError(null);
         setIntNotice(msg);
       }
+      invalidateCache("admin:audit");
       toast.success(msg);
       await load();
     } catch {
@@ -523,6 +776,7 @@ export default function AdminMassesPage() {
   }
 
   const activeSchedules = schedules.filter((s) => s.isActive);
+  const sheetDateValid = isValidIsoDate(sheetDate);
   const sheetPdfHref = `/api/admin/mass-intentions/sheet?date=${encodeURIComponent(sheetDate)}${
     sheetScheduleId ? `&massScheduleId=${encodeURIComponent(sheetScheduleId)}` : ""
   }&format=pdf`;
@@ -558,13 +812,15 @@ export default function AdminMassesPage() {
     dialogConfirm = "Confirm Deletion";
   }
 
+  if (!canRead) {
+    return (
+      <AccessRestrictedCard message="You do not have permission to view parish Mass schedules or intentions." />
+    );
+  }
+
   return (
     <div className="space-y-8">
-      {loadError && (
-        <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-sm text-crimson-deep">
-          {loadError}
-        </p>
-      )}
+      {loadError && <FormAlert tone="error">{loadError}</FormAlert>}
 
       <Card
         eyebrow="Liturgical Timetable"
@@ -573,92 +829,160 @@ export default function AdminMassesPage() {
         action={<InlineRefreshBadge visible={refreshing} />}
       >
         {canManage && (
-          <form onSubmit={handleCreateSchedule} className="mb-6 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-6">
-            <div className="lg:col-span-2">
-              <label htmlFor="sched-title" className="mb-1 block text-xs font-medium text-ink">
-                Schedule Title
-              </label>
-              <input
+          <form
+            onSubmit={handleCreateSchedule}
+            noValidate
+            className="mb-6 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3"
+          >
+            <FormField
+              id="sched-title"
+              label="Schedule Title"
+              required
+              className="sm:col-span-2"
+              error={schedFieldErrors.title}
+            >
+              <Input
                 id="sched-title"
                 type="text"
                 required
                 minLength={2}
+                maxLength={120}
                 placeholder="Sunday Solemn High Mass"
                 value={schedTitle}
-                onChange={(e) => setSchedTitle(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setSchedTitle(e.target.value);
+                  setSchedFieldErrors((prev) => omitFieldError(prev, "title"));
+                }}
+                invalid={Boolean(schedFieldErrors.title)}
+                aria-describedby={getFieldDescribedBy("sched-title", schedFieldErrors.title)}
               />
-            </div>
-            <div>
-              <label htmlFor="sched-day" className="mb-1 block text-xs font-medium text-ink">
-                Day of Week
-              </label>
-              <select
-                id="sched-day"
-                value={schedDay}
-                onChange={(e) => setSchedDay(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+            </FormField>
+
+            <FormField id="sched-mode" label="Schedule Type">
+              <Select
+                id="sched-mode"
+                value={schedMode}
+                onChange={(e) => {
+                  const next = e.target.value as "WEEKLY" | "SPECIAL";
+                  setSchedMode(next);
+                  setSchedFieldErrors((prev) => omitFieldError(prev, "specialDate"));
+                  if (next === "WEEKLY") {
+                    setSchedSpecialDate("");
+                    if (!schedDay) setSchedDay("0");
+                  } else {
+                    setSchedDay("");
+                  }
+                }}
               >
-                <option value="">Special / Date-Only</option>
-                {WEEKDAYS.map((label, idx) => (
-                  <option key={label} value={String(idx)}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="sched-special-date" className="mb-1 block text-xs font-medium text-ink">
-                Special Date (optional)
-              </label>
-              <input
+                <option value="WEEKLY">Recurring Weekly</option>
+                <option value="SPECIAL">Special Date</option>
+              </Select>
+            </FormField>
+
+            {schedMode === "WEEKLY" ? (
+              <FormField
+                id="sched-day"
+                label="Day of Week"
+                required
+                error={schedFieldErrors.dayOfWeek}
+              >
+                <Select
+                  id="sched-day"
+                  value={schedDay}
+                  onChange={(e) => {
+                    setSchedDay(e.target.value);
+                    setSchedFieldErrors((prev) => omitFieldError(prev, "dayOfWeek"));
+                  }}
+                  required
+                  invalid={Boolean(schedFieldErrors.dayOfWeek)}
+                  aria-describedby={getFieldDescribedBy("sched-day", schedFieldErrors.dayOfWeek)}
+                >
+                  {WEEKDAYS.map((label, idx) => (
+                    <option key={label} value={String(idx)}>
+                      {label}
+                    </option>
+                  ))}
+                </Select>
+              </FormField>
+            ) : (
+              <FormField
                 id="sched-special-date"
-                type="date"
-                value={schedSpecialDate}
-                onChange={(e) => setSchedSpecialDate(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
-              />
-            </div>
-            <div>
-              <label htmlFor="sched-time" className="mb-1 block text-xs font-medium text-ink">
-                Start Time (PHT)
-              </label>
-              <input
+                label="Special Date"
+                required
+                error={schedFieldErrors.specialDate}
+              >
+                <Input
+                  id="sched-special-date"
+                  type="date"
+                  required
+                  value={schedSpecialDate}
+                  onChange={(e) => {
+                    setSchedSpecialDate(e.target.value);
+                    setSchedFieldErrors((prev) => omitFieldError(prev, "specialDate"));
+                  }}
+                  invalid={Boolean(schedFieldErrors.specialDate)}
+                  aria-describedby={getFieldDescribedBy(
+                    "sched-special-date",
+                    schedFieldErrors.specialDate
+                  )}
+                />
+              </FormField>
+            )}
+
+            <FormField
+              id="sched-time"
+              label="Start Time (PHT)"
+              required
+              error={schedFieldErrors.startTimePht}
+            >
+              <Input
                 id="sched-time"
                 type="time"
                 required
                 value={schedTime}
-                onChange={(e) => setSchedTime(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setSchedTime(e.target.value);
+                  setSchedFieldErrors((prev) => omitFieldError(prev, "startTimePht"));
+                }}
+                invalid={Boolean(schedFieldErrors.startTimePht)}
+                aria-describedby={getFieldDescribedBy("sched-time", schedFieldErrors.startTimePht)}
               />
-            </div>
-            <div>
-              <label htmlFor="sched-language" className="mb-1 block text-xs font-medium text-ink">
-                Language
-              </label>
-              <input
+            </FormField>
+
+            <FormField
+              id="sched-language"
+              label="Language"
+              required
+              error={schedFieldErrors.language}
+            >
+              <Input
                 id="sched-language"
                 type="text"
                 required
                 minLength={2}
+                maxLength={40}
                 value={schedLanguage}
-                onChange={(e) => setSchedLanguage(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setSchedLanguage(e.target.value);
+                  setSchedFieldErrors((prev) => omitFieldError(prev, "language"));
+                }}
+                invalid={Boolean(schedFieldErrors.language)}
+                aria-describedby={getFieldDescribedBy(
+                  "sched-language",
+                  schedFieldErrors.language
+                )}
               />
-            </div>
-            <div className="flex items-end pb-2 lg:col-span-2">
-              <label htmlFor="sched-live" className="flex items-center gap-2 text-xs font-medium text-ink">
-                <input
-                  id="sched-live"
-                  type="checkbox"
-                  checked={schedLivestreamed}
-                  onChange={(e) => setSchedLivestreamed(e.target.checked)}
-                  className="h-4 w-4 rounded border-chiseled"
-                />
-                Typically Livestreamed
-              </label>
-            </div>
-            <div className="flex items-end lg:col-span-4">
+            </FormField>
+
+            <CheckboxCard
+              id="sched-live"
+              label="Typically Livestreamed"
+              wrapperClassName="sm:col-span-2"
+              checked={schedLivestreamed}
+              onChange={(e) => setSchedLivestreamed(e.target.checked)}
+            />
+
+            <div className="flex items-end justify-end sm:col-span-2 lg:col-span-1">
               <button
                 type="submit"
                 disabled={schedCreating}
@@ -679,16 +1003,8 @@ export default function AdminMassesPage() {
 
         {(schedError || schedNotice) && (
           <div className="mb-4 space-y-2">
-            {schedError && (
-              <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
-                {schedError}
-              </p>
-            )}
-            {schedNotice && (
-              <p role="status" className="rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
-                {schedNotice}
-              </p>
-            )}
+            {schedError && <FormAlert tone="error">{schedError}</FormAlert>}
+            {schedNotice && <FormAlert tone="success">{schedNotice}</FormAlert>}
           </div>
         )}
 
@@ -756,28 +1072,32 @@ export default function AdminMassesPage() {
         title="Printable Celebrant Mass Intention Sheet"
         subtitle="Export a clean PDF sheet grouped by Mass time for the altar celebrant."
       >
-        <div className="flex flex-wrap items-end gap-3 text-sm">
-          <div>
-            <label htmlFor="sheet-date" className="mb-1 block text-xs font-medium text-ink">
-              Mass Date (PHT)
-            </label>
-            <input
+        <div className="flex flex-wrap items-start gap-3 text-sm">
+          <FormField
+            id="sheet-date"
+            label="Mass Date (PHT)"
+            error={!sheetDateValid ? "Select a valid date to print." : undefined}
+          >
+            <Input
               id="sheet-date"
               type="date"
+              uiSize="sm"
               value={sheetDate}
               onChange={(e) => setSheetDate(e.target.value)}
-              className="rounded-xl border px-3.5 py-2.5"
+              invalid={!sheetDateValid}
+              aria-describedby={getFieldDescribedBy(
+                "sheet-date",
+                !sheetDateValid ? "Select a valid date to print." : undefined
+              )}
             />
-          </div>
-          <div>
-            <label htmlFor="sheet-schedule" className="mb-1 block text-xs font-medium text-ink">
-              Mass Schedule Filter
-            </label>
-            <select
+          </FormField>
+
+          <FormField id="sheet-schedule" label="Mass Schedule Filter">
+            <Select
               id="sheet-schedule"
+              uiSize="sm"
               value={sheetScheduleId}
               onChange={(e) => setSheetScheduleId(e.target.value)}
-              className="rounded-xl border px-3.5 py-2.5"
             >
               <option value="">All Mass Times</option>
               {activeSchedules.map((s) => (
@@ -785,16 +1105,25 @@ export default function AdminMassesPage() {
                   {s.title} ({s.startTimePht.slice(0, 5)})
                 </option>
               ))}
-            </select>
+            </Select>
+          </FormField>
+
+          <div className="pt-6">
+            <a
+              href={sheetPdfHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-disabled={!sheetDateValid || undefined}
+              onClick={(e) => {
+                if (!sheetDateValid) e.preventDefault();
+              }}
+              className={`inline-flex min-h-10 items-center whitespace-nowrap rounded-full bg-umber px-5 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover ${
+                !sheetDateValid ? "cursor-not-allowed opacity-50" : ""
+              }`}
+            >
+              Print Celebrant Sheet PDF
+            </a>
           </div>
-          <a
-            href={sheetPdfHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full bg-umber px-5 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
-          >
-            Print Celebrant Sheet PDF
-          </a>
         </div>
       </Card>
 
@@ -804,21 +1133,35 @@ export default function AdminMassesPage() {
         action={<InlineRefreshBadge visible={refreshing} />}
       >
         {canManage && (
-          <form onSubmit={handleCreateIntention} className="mb-6 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-              <label htmlFor="int-schedule" className="mb-1 block text-xs font-medium text-ink">
-                Mass Schedule (optional)
-              </label>
-              <select
+          <form
+            onSubmit={handleCreateIntention}
+            noValidate
+            className="mb-6 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4"
+          >
+            <FormField
+              id="int-schedule"
+              label="Mass Schedule"
+              optionalLabel="optional"
+              error={intFieldErrors.massScheduleId}
+            >
+              <Select
                 id="int-schedule"
                 value={intScheduleId}
                 onChange={(e) => {
                   const sid = e.target.value;
                   setIntScheduleId(sid);
+                  setIntFieldErrors((prev) => omitFieldError(prev, "massScheduleId"));
                   const found = schedules.find((s) => s.id === sid);
-                  if (found) setIntTime(found.startTimePht.slice(0, 5));
+                  if (found) {
+                    setIntTime(found.startTimePht.slice(0, 5));
+                    setIntFieldErrors((prev) => omitFieldError(prev, "targetMassTime"));
+                  }
                 }}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                invalid={Boolean(intFieldErrors.massScheduleId)}
+                aria-describedby={getFieldDescribedBy(
+                  "int-schedule",
+                  intFieldErrors.massScheduleId
+                )}
               >
                 <option value="">Custom Mass time</option>
                 {activeSchedules.map((s) => (
@@ -826,122 +1169,186 @@ export default function AdminMassesPage() {
                     {s.title} ({s.startTimePht.slice(0, 5)})
                   </option>
                 ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="int-date" className="mb-1 block text-xs font-medium text-ink">
-                Mass Date (PHT)
-              </label>
-              <input
+              </Select>
+            </FormField>
+
+            <FormField
+              id="int-date"
+              label="Mass Date (PHT)"
+              required
+              error={intFieldErrors.targetMassDate}
+            >
+              <Input
                 id="int-date"
                 type="date"
                 required
                 value={intDate}
-                onChange={(e) => setIntDate(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setIntDate(e.target.value);
+                  setIntFieldErrors((prev) => omitFieldError(prev, "targetMassDate"));
+                }}
+                invalid={Boolean(intFieldErrors.targetMassDate)}
+                aria-describedby={getFieldDescribedBy("int-date", intFieldErrors.targetMassDate)}
               />
-            </div>
-            <div>
-              <label htmlFor="int-time" className="mb-1 block text-xs font-medium text-ink">
-                Mass Time (PHT)
-              </label>
-              <input
+            </FormField>
+
+            <FormField
+              id="int-time"
+              label="Mass Time (PHT)"
+              required
+              error={intFieldErrors.targetMassTime}
+            >
+              <Input
                 id="int-time"
                 type="time"
                 required
                 value={intTime}
-                onChange={(e) => setIntTime(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setIntTime(e.target.value);
+                  setIntFieldErrors((prev) => omitFieldError(prev, "targetMassTime"));
+                }}
+                invalid={Boolean(intFieldErrors.targetMassTime)}
+                aria-describedby={getFieldDescribedBy("int-time", intFieldErrors.targetMassTime)}
               />
-            </div>
-            <div>
-              <label htmlFor="int-type" className="mb-1 block text-xs font-medium text-ink">
-                Intention Type
-              </label>
-              <select
+            </FormField>
+
+            <FormField
+              id="int-type"
+              label="Intention Type"
+              error={intFieldErrors.intentionType}
+            >
+              <Select
                 id="int-type"
                 value={intType}
-                onChange={(e) => setIntType(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setIntType(e.target.value);
+                  setIntFieldErrors((prev) => omitFieldError(prev, "intentionType"));
+                }}
+                invalid={Boolean(intFieldErrors.intentionType)}
+                aria-describedby={getFieldDescribedBy("int-type", intFieldErrors.intentionType)}
               >
-                <option value="THANKSGIVING">THANKSGIVING</option>
-                <option value="SOUL">SOUL</option>
-                <option value="PETITION">PETITION</option>
-                <option value="HEALING">HEALING</option>
-                <option value="BIRTHDAY">BIRTHDAY</option>
-                <option value="ANNIVERSARY">ANNIVERSARY</option>
-              </select>
-            </div>
-            <div className="sm:col-span-2">
-              <label htmlFor="int-offered-for" className="mb-1 block text-xs font-medium text-ink">
-                Offered For
-              </label>
-              <input
+                <option value="THANKSGIVING">Thanksgiving</option>
+                <option value="SOUL">Soul (Deceased)</option>
+                <option value="PETITION">Petition</option>
+                <option value="HEALING">Healing</option>
+                <option value="BIRTHDAY">Birthday</option>
+                <option value="ANNIVERSARY">Anniversary</option>
+              </Select>
+            </FormField>
+
+            <FormField
+              id="int-offered-for"
+              label="Offered For"
+              required
+              className="sm:col-span-2"
+              error={intFieldErrors.offeredFor}
+            >
+              <Input
                 id="int-offered-for"
                 type="text"
                 required
                 minLength={2}
+                maxLength={500}
                 placeholder="Names / Intention Offered For"
                 value={intOfferedFor}
-                onChange={(e) => setIntOfferedFor(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setIntOfferedFor(e.target.value);
+                  setIntFieldErrors((prev) => omitFieldError(prev, "offeredFor"));
+                }}
+                invalid={Boolean(intFieldErrors.offeredFor)}
+                aria-describedby={getFieldDescribedBy(
+                  "int-offered-for",
+                  intFieldErrors.offeredFor
+                )}
               />
-            </div>
-            <div>
-              <label htmlFor="int-requester" className="mb-1 block text-xs font-medium text-ink">
-                Requested By
-              </label>
-              <input
+            </FormField>
+
+            <FormField
+              id="int-requester"
+              label="Requested By"
+              required
+              error={intFieldErrors.requestedByName}
+            >
+              <Input
                 id="int-requester"
                 type="text"
                 required
                 minLength={2}
+                maxLength={160}
                 placeholder="Requester Full Name"
                 value={intRequester}
-                onChange={(e) => setIntRequester(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setIntRequester(e.target.value);
+                  setIntFieldErrors((prev) => omitFieldError(prev, "requestedByName"));
+                }}
+                invalid={Boolean(intFieldErrors.requestedByName)}
+                aria-describedby={getFieldDescribedBy(
+                  "int-requester",
+                  intFieldErrors.requestedByName
+                )}
               />
-            </div>
-            <div>
-              <label htmlFor="int-email" className="mb-1 block text-xs font-medium text-ink">
-                Requester Email (optional)
-              </label>
-              <input
+            </FormField>
+
+            <FormField
+              id="int-email"
+              label="Requester Email"
+              optionalLabel="optional"
+              error={intFieldErrors.requestedByEmail}
+            >
+              <Input
                 id="int-email"
                 type="email"
+                maxLength={255}
                 placeholder="requester@example.com"
                 value={intEmail}
-                onChange={(e) => setIntEmail(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setIntEmail(e.target.value);
+                  setIntFieldErrors((prev) => omitFieldError(prev, "requestedByEmail"));
+                }}
+                invalid={Boolean(intFieldErrors.requestedByEmail)}
+                aria-describedby={getFieldDescribedBy(
+                  "int-email",
+                  intFieldErrors.requestedByEmail
+                )}
               />
-            </div>
-            <div>
-              <label htmlFor="int-stipend" className="mb-1 block text-xs font-medium text-ink">
-                Stipend (PHP)
-              </label>
-              <input
+            </FormField>
+
+            <FormField
+              id="int-stipend"
+              label="Stipend (PHP)"
+              error={intFieldErrors.stipendCentavos}
+            >
+              <Input
                 id="int-stipend"
                 type="number"
                 min="0"
+                max={1_000_000_000}
                 step="0.01"
+                leftAdornment="₱"
+                hideNumberSpinners
                 value={intStipendPhp}
-                onChange={(e) => setIntStipendPhp(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setIntStipendPhp(e.target.value);
+                  setIntFieldErrors((prev) => omitFieldError(prev, "stipendCentavos"));
+                }}
+                invalid={Boolean(intFieldErrors.stipendCentavos)}
+                aria-describedby={getFieldDescribedBy(
+                  "int-stipend",
+                  intFieldErrors.stipendCentavos
+                )}
+                className="tabular-nums"
               />
-            </div>
-            <div className="flex items-end pb-2 sm:col-span-2">
-              <label htmlFor="int-confirm-now" className="flex items-center gap-2 text-xs font-medium text-ink">
-                <input
-                  id="int-confirm-now"
-                  type="checkbox"
-                  checked={intConfirmNow}
-                  onChange={(e) => setIntConfirmNow(e.target.checked)}
-                  className="h-4 w-4 rounded border-chiseled"
-                />
-                Confirm intention immediately
-              </label>
-            </div>
-            <div className="flex items-end">
+            </FormField>
+
+            <CheckboxCard
+              id="int-confirm-now"
+              label="Confirm intention immediately"
+              wrapperClassName="sm:col-span-2"
+              checked={intConfirmNow}
+              onChange={(e) => setIntConfirmNow(e.target.checked)}
+            />
+
+            <div className="flex items-end justify-end sm:col-span-2 lg:col-span-1">
               <button
                 type="submit"
                 disabled={intCreating}
@@ -962,16 +1369,8 @@ export default function AdminMassesPage() {
 
         {(intError || intNotice) && (
           <div className="mb-4 space-y-2">
-            {intError && (
-              <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
-                {intError}
-              </p>
-            )}
-            {intNotice && (
-              <p role="status" className="rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
-                {intNotice}
-              </p>
-            )}
+            {intError && <FormAlert tone="error">{intError}</FormAlert>}
+            {intNotice && <FormAlert tone="success">{intNotice}</FormAlert>}
           </div>
         )}
 
@@ -1025,7 +1424,7 @@ export default function AdminMassesPage() {
                               {(i.status === "PENDING_APPROVAL" || i.status === "CANCELLED") && (
                                 <button
                                   type="button"
-                                  disabled={rowBusy}
+                                  disabled={Boolean(busyRowId)}
                                   onClick={() => void confirmIntentionDirect(i.id)}
                                   className="inline-flex min-h-6 items-center gap-1.5 whitespace-nowrap rounded-full bg-olive px-3 py-1 text-xs font-semibold text-walnut-ink transition-opacity hover:opacity-90 disabled:opacity-60"
                                 >
@@ -1042,30 +1441,33 @@ export default function AdminMassesPage() {
                               {i.status === "CONFIRMED" && (
                                 <button
                                   type="button"
+                                  disabled={Boolean(busyRowId)}
                                   onClick={() => {
                                     setConfirmError(null);
                                     setConfirmState({ kind: "OFFER_INTENTION", item: i });
                                   }}
-                                  className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full bg-olive px-3 py-1 text-xs font-semibold text-walnut-ink transition-opacity hover:opacity-90"
+                                  className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full bg-olive px-3 py-1 text-xs font-semibold text-walnut-ink transition-opacity hover:opacity-90 disabled:opacity-60"
                                 >
                                   Mark Offered
                                 </button>
                               )}
                               <button
                                 type="button"
+                                disabled={Boolean(busyRowId)}
                                 onClick={() => openEditIntention(i)}
-                                className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full border border-chiseled bg-paper px-3 py-1 text-xs font-semibold text-ink hover:bg-travertine"
+                                className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full border border-chiseled bg-paper px-3 py-1 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
                               >
                                 Edit
                               </button>
                               {i.status !== "CANCELLED" && (
                                 <button
                                   type="button"
+                                  disabled={Boolean(busyRowId)}
                                   onClick={() => {
                                     setConfirmError(null);
                                     setConfirmState({ kind: "CANCEL_INTENTION", item: i });
                                   }}
-                                  className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full bg-crimson px-3 py-1 text-xs font-semibold text-walnut-ink transition-opacity hover:opacity-90"
+                                  className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full bg-crimson px-3 py-1 text-xs font-semibold text-walnut-ink transition-opacity hover:opacity-90 disabled:opacity-60"
                                 >
                                   Cancel
                                 </button>
@@ -1073,11 +1475,12 @@ export default function AdminMassesPage() {
                               {i.donationId === null && (
                                 <button
                                   type="button"
+                                  disabled={Boolean(busyRowId)}
                                   onClick={() => {
                                     setConfirmError(null);
                                     setConfirmState({ kind: "DELETE_INTENTION", item: i });
                                   }}
-                                  className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full border border-crimson/35 bg-paper px-3 py-1 text-xs font-semibold text-crimson-deep hover:bg-crimson-wash"
+                                  className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full border border-crimson/35 bg-paper px-3 py-1 text-xs font-semibold text-crimson-deep hover:bg-crimson-wash disabled:opacity-60"
                                 >
                                   Delete
                                 </button>
@@ -1096,322 +1499,481 @@ export default function AdminMassesPage() {
         )}
       </Card>
 
-      {editingSched && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!editSchedBusy) setEditingSched(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-sched-title"
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2 id="edit-sched-title" className="font-serif text-xl font-normal text-ink">
-              Edit Mass Schedule
-            </h2>
-            <form onSubmit={submitEditSchedule} className="mt-5 space-y-4 text-sm">
-              <div>
-                <label htmlFor="edit-sched-title-input" className="mb-1 block text-xs font-medium text-ink">
-                  Schedule Title
-                </label>
-                <input
-                  id="edit-sched-title-input"
-                  type="text"
-                  required
-                  minLength={2}
-                  value={editSchedTitle}
-                  onChange={(e) => setEditSchedTitle(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="edit-sched-day" className="mb-1 block text-xs font-medium text-ink">
-                    Day of Week
-                  </label>
-                  <select
-                    id="edit-sched-day"
-                    value={editSchedDay}
-                    onChange={(e) => setEditSchedDay(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  >
-                    <option value="">Special / Date-Only</option>
-                    {WEEKDAYS.map((label, idx) => (
-                      <option key={label} value={String(idx)}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="edit-sched-date" className="mb-1 block text-xs font-medium text-ink">
-                    Special Date (optional)
-                  </label>
-                  <input
-                    id="edit-sched-date"
-                    type="date"
-                    value={editSchedSpecialDate}
-                    onChange={(e) => setEditSchedSpecialDate(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="edit-sched-time" className="mb-1 block text-xs font-medium text-ink">
-                    Start Time (PHT)
-                  </label>
-                  <input
-                    id="edit-sched-time"
-                    type="time"
-                    required
-                    value={editSchedTime}
-                    onChange={(e) => setEditSchedTime(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="edit-sched-lang" className="mb-1 block text-xs font-medium text-ink">
-                    Language
-                  </label>
-                  <input
-                    id="edit-sched-lang"
-                    type="text"
-                    required
-                    minLength={2}
-                    value={editSchedLang}
-                    onChange={(e) => setEditSchedLang(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  />
-                </div>
-              </div>
-              <label htmlFor="edit-sched-live" className="flex items-center gap-2 text-xs font-medium text-ink">
-                <input
-                  id="edit-sched-live"
-                  type="checkbox"
-                  checked={editSchedLive}
-                  onChange={(e) => setEditSchedLive(e.target.checked)}
-                  className="h-4 w-4 rounded border-chiseled"
-                />
-                Typically Livestreamed
-              </label>
-
-              {editSchedError && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2.5 text-xs text-crimson-deep"
-                >
-                  {editSchedError}
-                </p>
+      <FormModal
+        open={editingSched !== null}
+        title="Edit Mass Schedule"
+        onClose={() => {
+          setEditSchedFieldErrors({});
+          setEditSchedError(null);
+          setEditingSched(null);
+        }}
+        busy={editSchedBusy}
+        size="md"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={editSchedBusy}
+              onClick={() => {
+                setEditSchedFieldErrors({});
+                setEditSchedError(null);
+                setEditingSched(null);
+              }}
+              className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="edit-sched-form"
+              disabled={editSchedBusy}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+            >
+              {editSchedBusy ? (
+                <>
+                  <Spinner className="h-3.5 w-3.5" />
+                  <span>Saving...</span>
+                </>
+              ) : (
+                "Save Schedule"
               )}
-
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  disabled={editSchedBusy}
-                  onClick={() => setEditingSched(null)}
-                  className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={editSchedBusy}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
-                >
-                  {editSchedBusy ? (
-                    <>
-                      <Spinner className="h-3.5 w-3.5" />
-                      <span>Saving...</span>
-                    </>
-                  ) : (
-                    "Save Schedule"
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {editingInt && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!editIntBusy) setEditingInt(null);
-          }}
+            </button>
+          </>
+        }
+      >
+        <form
+          id="edit-sched-form"
+          onSubmit={submitEditSchedule}
+          noValidate
+          className="space-y-4 text-sm"
         >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-int-title"
-            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
+          <FormField
+            id="edit-sched-title-input"
+            label="Schedule Title"
+            required
+            error={editSchedFieldErrors.title}
           >
-            <h2 id="edit-int-title" className="font-serif text-xl font-normal text-ink">
-              Edit Mass Intention ({editingInt.trackingCode})
-            </h2>
-            <form onSubmit={submitEditIntention} className="mt-5 grid gap-3 text-sm sm:grid-cols-2">
-              <div>
-                <label htmlFor="edit-int-date" className="mb-1 block text-xs font-medium text-ink">
-                  Mass Date (PHT)
-                </label>
-                <input
-                  id="edit-int-date"
-                  type="date"
+            <Input
+              id="edit-sched-title-input"
+              type="text"
+              required
+              minLength={2}
+              maxLength={120}
+              value={editSchedTitle}
+              onChange={(e) => {
+                setEditSchedTitle(e.target.value);
+                setEditSchedFieldErrors((prev) => omitFieldError(prev, "title"));
+              }}
+              invalid={Boolean(editSchedFieldErrors.title)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-sched-title-input",
+                editSchedFieldErrors.title
+              )}
+            />
+          </FormField>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField id="edit-sched-mode" label="Schedule Type">
+              <Select
+                id="edit-sched-mode"
+                value={editSchedMode}
+                onChange={(e) => {
+                  const next = e.target.value as "WEEKLY" | "SPECIAL";
+                  setEditSchedMode(next);
+                  setEditSchedFieldErrors((prev) => omitFieldError(prev, "specialDate"));
+                  if (next === "WEEKLY") {
+                    setEditSchedSpecialDate("");
+                    if (!editSchedDay) setEditSchedDay("0");
+                  } else {
+                    setEditSchedDay("");
+                  }
+                }}
+              >
+                <option value="WEEKLY">Recurring Weekly</option>
+                <option value="SPECIAL">Special Date</option>
+              </Select>
+            </FormField>
+
+            {editSchedMode === "WEEKLY" ? (
+              <FormField
+                id="edit-sched-day"
+                label="Day of Week"
+                required
+                error={editSchedFieldErrors.dayOfWeek}
+              >
+                <Select
+                  id="edit-sched-day"
+                  value={editSchedDay}
+                  onChange={(e) => {
+                    setEditSchedDay(e.target.value);
+                    setEditSchedFieldErrors((prev) => omitFieldError(prev, "dayOfWeek"));
+                  }}
                   required
-                  value={editIntDate}
-                  onChange={(e) => setEditIntDate(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-int-time" className="mb-1 block text-xs font-medium text-ink">
-                  Mass Time (PHT)
-                </label>
-                <input
-                  id="edit-int-time"
-                  type="time"
-                  required
-                  value={editIntTime}
-                  onChange={(e) => setEditIntTime(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-int-type" className="mb-1 block text-xs font-medium text-ink">
-                  Intention Type
-                </label>
-                <select
-                  id="edit-int-type"
-                  value={editIntType}
-                  onChange={(e) => setEditIntType(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
+                  invalid={Boolean(editSchedFieldErrors.dayOfWeek)}
+                  aria-describedby={getFieldDescribedBy(
+                    "edit-sched-day",
+                    editSchedFieldErrors.dayOfWeek
+                  )}
                 >
-                  <option value="THANKSGIVING">THANKSGIVING</option>
-                  <option value="SOUL">SOUL</option>
-                  <option value="PETITION">PETITION</option>
-                  <option value="HEALING">HEALING</option>
-                  <option value="BIRTHDAY">BIRTHDAY</option>
-                  <option value="ANNIVERSARY">ANNIVERSARY</option>
-                </select>
-              </div>
-              <div>
-                <label htmlFor="edit-int-sched" className="mb-1 block text-xs font-medium text-ink">
-                  Mass Schedule (optional)
-                </label>
-                <select
-                  id="edit-int-sched"
-                  value={editIntScheduleId}
-                  onChange={(e) => setEditIntScheduleId(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                >
-                  <option value="">Custom Mass time</option>
-                  {activeSchedules.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.title} ({s.startTimePht.slice(0, 5)})
+                  {WEEKDAYS.map((label, idx) => (
+                    <option key={label} value={String(idx)}>
+                      {label}
                     </option>
                   ))}
-                </select>
-              </div>
-              <div className="sm:col-span-2">
-                <label htmlFor="edit-int-offered" className="mb-1 block text-xs font-medium text-ink">
-                  Offered For
-                </label>
-                <input
-                  id="edit-int-offered"
-                  type="text"
+                </Select>
+              </FormField>
+            ) : (
+              <FormField
+                id="edit-sched-date"
+                label="Special Date"
+                required
+                error={editSchedFieldErrors.specialDate}
+              >
+                <Input
+                  id="edit-sched-date"
+                  type="date"
                   required
-                  minLength={2}
-                  value={editIntOfferedFor}
-                  onChange={(e) => setEditIntOfferedFor(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-int-requester" className="mb-1 block text-xs font-medium text-ink">
-                  Requested By
-                </label>
-                <input
-                  id="edit-int-requester"
-                  type="text"
-                  required
-                  minLength={2}
-                  value={editIntRequester}
-                  onChange={(e) => setEditIntRequester(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-int-email" className="mb-1 block text-xs font-medium text-ink">
-                  Requester Email (optional)
-                </label>
-                <input
-                  id="edit-int-email"
-                  type="email"
-                  value={editIntEmail}
-                  onChange={(e) => setEditIntEmail(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label htmlFor="edit-int-stipend" className="mb-1 block text-xs font-medium text-ink">
-                  Stipend (PHP)
-                </label>
-                <input
-                  id="edit-int-stipend"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={editIntStipendPhp}
-                  onChange={(e) => setEditIntStipendPhp(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-
-              {editIntError && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2.5 text-xs text-crimson-deep sm:col-span-2"
-                >
-                  {editIntError}
-                </p>
-              )}
-
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2 sm:col-span-2">
-                <button
-                  type="button"
-                  disabled={editIntBusy}
-                  onClick={() => setEditingInt(null)}
-                  className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={editIntBusy}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
-                >
-                  {editIntBusy ? (
-                    <>
-                      <Spinner className="h-3.5 w-3.5" />
-                      <span>Saving...</span>
-                    </>
-                  ) : (
-                    "Save Intention"
+                  value={editSchedSpecialDate}
+                  onChange={(e) => {
+                    setEditSchedSpecialDate(e.target.value);
+                    setEditSchedFieldErrors((prev) => omitFieldError(prev, "specialDate"));
+                  }}
+                  invalid={Boolean(editSchedFieldErrors.specialDate)}
+                  aria-describedby={getFieldDescribedBy(
+                    "edit-sched-date",
+                    editSchedFieldErrors.specialDate
                   )}
-                </button>
-              </div>
-            </form>
+                />
+              </FormField>
+            )}
           </div>
-        </div>
-      )}
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField
+              id="edit-sched-time"
+              label="Start Time (PHT)"
+              required
+              error={editSchedFieldErrors.startTimePht}
+            >
+              <Input
+                id="edit-sched-time"
+                type="time"
+                required
+                value={editSchedTime}
+                onChange={(e) => {
+                  setEditSchedTime(e.target.value);
+                  setEditSchedFieldErrors((prev) => omitFieldError(prev, "startTimePht"));
+                }}
+                invalid={Boolean(editSchedFieldErrors.startTimePht)}
+                aria-describedby={getFieldDescribedBy(
+                  "edit-sched-time",
+                  editSchedFieldErrors.startTimePht
+                )}
+              />
+            </FormField>
+
+            <FormField
+              id="edit-sched-lang"
+              label="Language"
+              required
+              error={editSchedFieldErrors.language}
+            >
+              <Input
+                id="edit-sched-lang"
+                type="text"
+                required
+                minLength={2}
+                maxLength={40}
+                value={editSchedLang}
+                onChange={(e) => {
+                  setEditSchedLang(e.target.value);
+                  setEditSchedFieldErrors((prev) => omitFieldError(prev, "language"));
+                }}
+                invalid={Boolean(editSchedFieldErrors.language)}
+                aria-describedby={getFieldDescribedBy(
+                  "edit-sched-lang",
+                  editSchedFieldErrors.language
+                )}
+              />
+            </FormField>
+          </div>
+
+          <CheckboxCard
+            id="edit-sched-live"
+            label="Typically Livestreamed"
+            checked={editSchedLive}
+            onChange={(e) => setEditSchedLive(e.target.checked)}
+          />
+
+          {editSchedError && <FormAlert tone="error">{editSchedError}</FormAlert>}
+        </form>
+      </FormModal>
+
+      <FormModal
+        open={editingInt !== null}
+        title={
+          editingInt
+            ? `Edit Mass Intention (${editingInt.trackingCode})`
+            : "Edit Mass Intention"
+        }
+        onClose={() => {
+          setEditIntFieldErrors({});
+          setEditIntError(null);
+          setEditingInt(null);
+        }}
+        busy={editIntBusy}
+        size="lg"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={editIntBusy}
+              onClick={() => {
+                setEditIntFieldErrors({});
+                setEditIntError(null);
+                setEditingInt(null);
+              }}
+              className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="edit-int-form"
+              disabled={editIntBusy}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+            >
+              {editIntBusy ? (
+                <>
+                  <Spinner className="h-3.5 w-3.5" />
+                  <span>Saving...</span>
+                </>
+              ) : (
+                "Save Intention"
+              )}
+            </button>
+          </>
+        }
+      >
+        <form
+          id="edit-int-form"
+          onSubmit={submitEditIntention}
+          noValidate
+          className="grid gap-4 text-sm sm:grid-cols-2"
+        >
+          <FormField
+            id="edit-int-date"
+            label="Mass Date (PHT)"
+            required
+            error={editIntFieldErrors.targetMassDate}
+          >
+            <Input
+              id="edit-int-date"
+              type="date"
+              required
+              value={editIntDate}
+              onChange={(e) => {
+                setEditIntDate(e.target.value);
+                setEditIntFieldErrors((prev) => omitFieldError(prev, "targetMassDate"));
+              }}
+              invalid={Boolean(editIntFieldErrors.targetMassDate)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-int-date",
+                editIntFieldErrors.targetMassDate
+              )}
+            />
+          </FormField>
+
+          <FormField
+            id="edit-int-time"
+            label="Mass Time (PHT)"
+            required
+            error={editIntFieldErrors.targetMassTime}
+          >
+            <Input
+              id="edit-int-time"
+              type="time"
+              required
+              value={editIntTime}
+              onChange={(e) => {
+                setEditIntTime(e.target.value);
+                setEditIntFieldErrors((prev) => omitFieldError(prev, "targetMassTime"));
+              }}
+              invalid={Boolean(editIntFieldErrors.targetMassTime)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-int-time",
+                editIntFieldErrors.targetMassTime
+              )}
+            />
+          </FormField>
+
+          <FormField
+            id="edit-int-type"
+            label="Intention Type"
+            error={editIntFieldErrors.intentionType}
+          >
+            <Select
+              id="edit-int-type"
+              value={editIntType}
+              onChange={(e) => {
+                setEditIntType(e.target.value);
+                setEditIntFieldErrors((prev) => omitFieldError(prev, "intentionType"));
+              }}
+              invalid={Boolean(editIntFieldErrors.intentionType)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-int-type",
+                editIntFieldErrors.intentionType
+              )}
+            >
+              <option value="THANKSGIVING">Thanksgiving</option>
+              <option value="SOUL">Soul (Deceased)</option>
+              <option value="PETITION">Petition</option>
+              <option value="HEALING">Healing</option>
+              <option value="BIRTHDAY">Birthday</option>
+              <option value="ANNIVERSARY">Anniversary</option>
+            </Select>
+          </FormField>
+
+          <FormField
+            id="edit-int-sched"
+            label="Mass Schedule"
+            optionalLabel="optional"
+            error={editIntFieldErrors.massScheduleId}
+          >
+            <Select
+              id="edit-int-sched"
+              value={editIntScheduleId}
+              onChange={(e) => {
+                setEditIntScheduleId(e.target.value);
+                setEditIntFieldErrors((prev) => omitFieldError(prev, "massScheduleId"));
+              }}
+              invalid={Boolean(editIntFieldErrors.massScheduleId)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-int-sched",
+                editIntFieldErrors.massScheduleId
+              )}
+            >
+              <option value="">Custom Mass time</option>
+              {editingInt &&
+                schedules
+                  .filter((s) => s.isActive || s.id === editingInt.massScheduleId)
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.title} ({s.startTimePht.slice(0, 5)}){s.isActive ? "" : " — Inactive"}
+                    </option>
+                  ))}
+            </Select>
+          </FormField>
+
+          <FormField
+            id="edit-int-offered"
+            label="Offered For"
+            required
+            className="sm:col-span-2"
+            error={editIntFieldErrors.offeredFor}
+          >
+            <Input
+              id="edit-int-offered"
+              type="text"
+              required
+              minLength={2}
+              maxLength={500}
+              value={editIntOfferedFor}
+              onChange={(e) => {
+                setEditIntOfferedFor(e.target.value);
+                setEditIntFieldErrors((prev) => omitFieldError(prev, "offeredFor"));
+              }}
+              invalid={Boolean(editIntFieldErrors.offeredFor)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-int-offered",
+                editIntFieldErrors.offeredFor
+              )}
+            />
+          </FormField>
+
+          <FormField
+            id="edit-int-requester"
+            label="Requested By"
+            required
+            error={editIntFieldErrors.requestedByName}
+          >
+            <Input
+              id="edit-int-requester"
+              type="text"
+              required
+              minLength={2}
+              maxLength={160}
+              value={editIntRequester}
+              onChange={(e) => {
+                setEditIntRequester(e.target.value);
+                setEditIntFieldErrors((prev) => omitFieldError(prev, "requestedByName"));
+              }}
+              invalid={Boolean(editIntFieldErrors.requestedByName)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-int-requester",
+                editIntFieldErrors.requestedByName
+              )}
+            />
+          </FormField>
+
+          <FormField
+            id="edit-int-email"
+            label="Requester Email"
+            optionalLabel="optional"
+            error={editIntFieldErrors.requestedByEmail}
+          >
+            <Input
+              id="edit-int-email"
+              type="email"
+              maxLength={255}
+              value={editIntEmail}
+              onChange={(e) => {
+                setEditIntEmail(e.target.value);
+                setEditIntFieldErrors((prev) => omitFieldError(prev, "requestedByEmail"));
+              }}
+              invalid={Boolean(editIntFieldErrors.requestedByEmail)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-int-email",
+                editIntFieldErrors.requestedByEmail
+              )}
+            />
+          </FormField>
+
+          <FormField
+            id="edit-int-stipend"
+            label="Stipend (PHP)"
+            className="sm:col-span-2"
+            error={editIntFieldErrors.stipendCentavos}
+          >
+            <Input
+              id="edit-int-stipend"
+              type="number"
+              min="0"
+              max={1_000_000_000}
+              step="0.01"
+              leftAdornment="₱"
+              hideNumberSpinners
+              value={editIntStipendPhp}
+              onChange={(e) => {
+                setEditIntStipendPhp(e.target.value);
+                setEditIntFieldErrors((prev) => omitFieldError(prev, "stipendCentavos"));
+              }}
+              invalid={Boolean(editIntFieldErrors.stipendCentavos)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-int-stipend",
+                editIntFieldErrors.stipendCentavos
+              )}
+              className="tabular-nums"
+            />
+          </FormField>
+
+          {editIntError && (
+            <div className="sm:col-span-2">
+              <FormAlert tone="error">{editIntError}</FormAlert>
+            </div>
+          )}
+        </form>
+      </FormModal>
 
       <ConfirmDialog
         open={confirmState !== null}

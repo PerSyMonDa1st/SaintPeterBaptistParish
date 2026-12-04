@@ -33,30 +33,48 @@ export function formatTimePht(date: Date): string {
   return PHT_TIME_FORMATTER.format(date);
 }
 
+/** Returns true if YYYY-MM-DD is a valid calendar date in PHT. */
+export function isValidCalendarDate(dateStr: string): boolean {
+  return phtDateTimeToIso(dateStr, "12:00") !== null;
+}
+
+/** Returns true if HH:mm or HH:mm:ss is a valid 24-hour clock time. */
+export function isValidClockTime(timeStr: string): boolean {
+  const m = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(timeStr.trim());
+  if (!m) return false;
+  const hour = Number(m[1]);
+  const minute = Number(m[2]);
+  const second = m[3] !== undefined ? Number(m[3]) : 0;
+  return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59 && second >= 0 && second <= 59;
+}
+
 /**
- * Converts a PHT calendar date (YYYY-MM-DD) and time (HH:mm) to UTC ISO string.
+ * Converts a PHT calendar date (YYYY-MM-DD) and time (HH:mm or HH:mm:ss) to UTC ISO string.
  * Rejects impossible calendar dates (e.g. 2027-02-30) and never throws RangeError.
  */
 export function phtDateTimeToIso(dateStr: string, timeStr: string): string | null {
   const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
-  const timeMatch = /^(\d{2}):(\d{2})$/.exec(timeStr.trim());
+  const timeMatch = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(timeStr.trim());
   if (!dateMatch || !timeMatch) return null;
 
   const month = Number(dateMatch[2]);
   const day = Number(dateMatch[3]);
   const hour = Number(timeMatch[1]);
   const minute = Number(timeMatch[2]);
-  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59) {
+  const second = timeMatch[3] !== undefined ? Number(timeMatch[3]) : 0;
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
     return null;
   }
 
-  const parsed = new Date(`${dateMatch[0]}T${timeMatch[0]}:00+08:00`);
+  const hhMm = `${timeMatch[1]}:${timeMatch[2]}`;
+  const ss = String(second).padStart(2, "0");
+  const parsed = new Date(`${dateMatch[0]}T${hhMm}:${ss}+08:00`);
   if (Number.isNaN(parsed.getTime())) return null;
 
   // Verify calendar did not roll over (e.g. Feb 30 -> Mar 2)
   const checkDate = formatDatePht(parsed);
   if (checkDate !== dateMatch[0]) return null;
-  if (formatTimePht(parsed) !== timeMatch[0]) return null;
+  if (formatTimePht(parsed) !== hhMm) return null;
 
   return parsed.toISOString();
 }
@@ -118,13 +136,14 @@ export function formatTstzRangePht(range: string | null | undefined): string {
 export function tstzRangeToPhtInputs(
   range: string | null | undefined,
   fallbackDate: string = todayPhtDateString()
-): { date: string; startTime: string; endTime: string } {
+): { date: string; endDate: string; startTime: string; endTime: string } {
   const parsed = parseTstzRange(range);
   if (!parsed) {
-    return { date: fallbackDate, startTime: "10:00", endTime: "11:00" };
+    return { date: fallbackDate, endDate: fallbackDate, startTime: "10:00", endTime: "11:00" };
   }
   return {
     date: formatDatePht(parsed.start),
+    endDate: formatDatePht(parsed.end),
     startTime: formatTimePht(parsed.start),
     endTime: formatTimePht(parsed.end),
   };
@@ -135,14 +154,15 @@ export function isoToPhtInputs(
   startsAtIso: string,
   endsAtIso: string,
   fallbackDate: string = todayPhtDateString()
-): { date: string; startTime: string; endTime: string } {
+): { date: string; endDate: string; startTime: string; endTime: string } {
   const start = new Date(startsAtIso);
   const end = new Date(endsAtIso);
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
-    return { date: fallbackDate, startTime: "09:00", endTime: "11:00" };
+    return { date: fallbackDate, endDate: fallbackDate, startTime: "09:00", endTime: "11:00" };
   }
   return {
     date: formatDatePht(start),
+    endDate: formatDatePht(end),
     startTime: formatTimePht(start),
     endTime: formatTimePht(end),
   };

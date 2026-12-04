@@ -6,9 +6,11 @@ import { funds, ledgerEntries } from "@/db/schema/finance";
 import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
+import { MAX_CENTAVOS } from "@/lib/finance/centavos";
 import { postLedgerEntry } from "@/lib/finance/ledger";
-import { HttpError, jsonError, jsonOk } from "@/lib/http";
+import { extractPgCode, HttpError, jsonError, jsonOk } from "@/lib/http";
 import { toPhtDateString } from "@/lib/time";
+import { isValidCalendarDate } from "@/lib/time-slots";
 
 const adjustmentSchema = z.union([
   z.object({
@@ -16,13 +18,18 @@ const adjustmentSchema = z.union([
     reason: z.string().trim().min(5).max(500),
   }),
   z.object({
-    entryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    entryDate: z
+      .string()
+      .refine(isValidCalendarDate, "Invalid calendar date (YYYY-MM-DD)")
+      .optional(),
     fundId: z.string().uuid(),
     category: z.string().trim().min(2).max(48),
     paymentChannel: z.enum(["CASH", "CASH_DISBURSEMENT", "BANK_DISBURSEMENT", "BANK_TRANSFER"]),
     amountCentavos: z
       .number()
       .int()
+      .min(-MAX_CENTAVOS)
+      .max(MAX_CENTAVOS)
       .refine((v) => v !== 0, "Adjustment amount must be non-zero"),
     description: z.string().trim().min(5).max(500),
   }),
@@ -36,60 +43,69 @@ export async function POST(req: NextRequest) {
     const originNode = getEnv().NODE_ORIGIN;
 
     if ("reverseEntryId" in body) {
-      const entry = await db.transaction(async (tx) => {
-        const targetRows = await tx
-          .select()
-          .from(ledgerEntries)
-          .where(eq(ledgerEntries.id, body.reverseEntryId))
-          .limit(1);
-        const target = targetRows[0];
-        if (!target) throw new HttpError(404, "Target ledger entry not found");
-        if (target.entryType !== "EXPENSE") {
-          throw new HttpError(400, "Only EXPENSE ledger entries can be reversed here");
-        }
+      let entry;
+      try {
+        entry = await db.transaction(async (tx) => {
+          const targetRows = await tx
+            .select()
+            .from(ledgerEntries)
+            .where(eq(ledgerEntries.id, body.reverseEntryId))
+            .for("update")
+            .limit(1);
+          const target = targetRows[0];
+          if (!target) throw new HttpError(404, "Target ledger entry not found");
+          if (target.entryType !== "EXPENSE") {
+            throw new HttpError(400, "Only EXPENSE ledger entries can be reversed here");
+          }
 
-        const existingReversal = await tx
-          .select({ id: ledgerEntries.id })
-          .from(ledgerEntries)
-          .where(
-            and(
-              eq(ledgerEntries.referenceType, "LEDGER_REVERSAL"),
-              eq(ledgerEntries.referenceId, target.id)
+          const existingReversal = await tx
+            .select({ id: ledgerEntries.id })
+            .from(ledgerEntries)
+            .where(
+              and(
+                eq(ledgerEntries.referenceType, "LEDGER_REVERSAL"),
+                eq(ledgerEntries.referenceId, target.id)
+              )
             )
-          )
-          .limit(1);
-        if (existingReversal[0]) {
+            .limit(1);
+          if (existingReversal[0]) {
+            throw new HttpError(409, "This expense entry has already been reversed");
+          }
+
+          const reversalRow = await postLedgerEntry(tx, {
+            entryDate: toPhtDateString(),
+            entryType: "ADJUSTMENT",
+            category: target.category,
+            fundId: target.fundId,
+            paymentChannel: target.paymentChannel,
+            amountCentavos: Math.abs(target.amountCentavos),
+            referenceType: "LEDGER_REVERSAL",
+            referenceId: target.id,
+            description: `Reversal of expense (${target.category}): ${body.reason}`,
+            recordedBy: user.id,
+            originNode,
+          });
+
+          await writeAuditLog(tx, {
+            actorId: user.id,
+            actorRole: user.role,
+            action: "LEDGER_EXPENSE_REVERSED",
+            entityType: "ledger_entries",
+            entityId: reversalRow.id,
+            beforeState: { reversedEntryId: target.id, originalAmountCentavos: target.amountCentavos },
+            afterState: { reversalEntryId: reversalRow.id, amountCentavos: reversalRow.amountCentavos },
+            reason: body.reason,
+            originNode,
+          });
+
+          return reversalRow;
+        });
+      } catch (err) {
+        if (extractPgCode(err) === "23505") {
           throw new HttpError(409, "This expense entry has already been reversed");
         }
-
-        const reversalRow = await postLedgerEntry(tx, {
-          entryDate: toPhtDateString(),
-          entryType: "ADJUSTMENT",
-          category: target.category,
-          fundId: target.fundId,
-          paymentChannel: target.paymentChannel,
-          amountCentavos: Math.abs(target.amountCentavos),
-          referenceType: "LEDGER_REVERSAL",
-          referenceId: target.id,
-          description: `Reversal of expense (${target.category}): ${body.reason}`,
-          recordedBy: user.id,
-          originNode,
-        });
-
-        await writeAuditLog(tx, {
-          actorId: user.id,
-          actorRole: user.role,
-          action: "LEDGER_EXPENSE_REVERSED",
-          entityType: "ledger_entries",
-          entityId: reversalRow.id,
-          beforeState: { reversedEntryId: target.id, originalAmountCentavos: target.amountCentavos },
-          afterState: { reversalEntryId: reversalRow.id, amountCentavos: reversalRow.amountCentavos },
-          reason: body.reason,
-          originNode,
-        });
-
-        return reversalRow;
-      });
+        throw err;
+      }
 
       return jsonOk({ entry }, 201);
     }

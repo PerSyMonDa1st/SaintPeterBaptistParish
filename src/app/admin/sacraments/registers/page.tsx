@@ -1,12 +1,31 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { AccessRestrictedCard } from "@/components/admin/access-restricted-card";
+import { useAdminSession } from "@/components/admin/admin-session-context";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import {
+  FormAlert,
+  FormField,
+  FormModal,
+  getFieldDescribedBy,
+  Input,
+  Select,
+  Textarea,
+} from "@/components/ui/form";
 import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
-import { getCached, setCached } from "@/lib/client-cache";
+import { redirectToAdminLogin } from "@/lib/admin-auth-client";
+import { hasCapability } from "@/lib/auth/capabilities";
+import { getCached, invalidateCache, setCached } from "@/lib/client-cache";
+import {
+  FieldErrors,
+  focusFirstInvalidField,
+  isValidIsoDate,
+  omitFieldError,
+  parseApiFormError,
+} from "@/lib/form-validation";
 import { todayPhtDateString } from "@/lib/time-slots";
 
 interface RegisterRow {
@@ -42,18 +61,24 @@ interface RegistersCacheData {
 const REGISTERS_CACHE_KEY = "admin:registers";
 
 export default function AdminRegistersPage() {
-  const router = useRouter();
+  const sessionUser = useAdminSession();
   const toast = useToast();
-  const initialCached = getCached<RegistersCacheData>(REGISTERS_CACHE_KEY);
+  const canRead = sessionUser
+    ? hasCapability(sessionUser.role, "sacraments:register_cert")
+    : false;
+  const canRevokeCap = sessionUser
+    ? hasCapability(sessionUser.role, "sacraments:revoke_cert")
+    : false;
+  const initialCached = canRead ? getCached<RegistersCacheData>(REGISTERS_CACHE_KEY) : undefined;
 
   const [registers, setRegisters] = useState<RegisterRow[]>(
     () => initialCached?.registers ?? []
   );
   const [certs, setCerts] = useState<CertRow[]>(() => initialCached?.certs ?? []);
   const [canRevokeCert, setCanRevokeCert] = useState(
-    () => initialCached?.canRevokeCert ?? false
+    () => initialCached?.canRevokeCert ?? canRevokeCap
   );
-  const [loading, setLoading] = useState(!initialCached);
+  const [loading, setLoading] = useState(canRead && !initialCached);
   const [refreshing, setRefreshing] = useState(false);
   const [searching, setSearching] = useState(false);
 
@@ -67,6 +92,17 @@ export default function AdminRegistersPage() {
   const [secondaryFullName, setSecondaryFullName] = useState("");
   const [celebrantName, setCelebrantName] = useState("");
   const [creating, setCreating] = useState(false);
+  const [createFieldErrors, setCreateFieldErrors] = useState<
+    FieldErrors<
+      | "bookNumber"
+      | "pageNumber"
+      | "lineNumber"
+      | "sacramentDate"
+      | "subjectFullName"
+      | "secondaryFullName"
+      | "celebrantName"
+    >
+  >({});
 
   const [createError, setCreateError] = useState<string | null>(null);
   const [createNotice, setCreateNotice] = useState<string | null>(null);
@@ -74,6 +110,7 @@ export default function AdminRegistersPage() {
   const [registerNotice, setRegisterNotice] = useState<string | null>(null);
   const [certError, setCertError] = useState<string | null>(null);
   const [certNotice, setCertNotice] = useState<string | null>(null);
+  const [certPdfUrl, setCertPdfUrl] = useState<string | null>(null);
 
   // Search state
   const [searchQuery, setSearchQuery] = useState("");
@@ -91,6 +128,17 @@ export default function AdminRegistersPage() {
   const [editCelebrant, setEditCelebrant] = useState("");
   const [editBusy, setEditBusy] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const [editFieldErrors, setEditFieldErrors] = useState<
+    FieldErrors<
+      | "bookNumber"
+      | "pageNumber"
+      | "lineNumber"
+      | "sacramentDate"
+      | "subjectFullName"
+      | "secondaryFullName"
+      | "celebrantName"
+    >
+  >({});
 
   // Delete Register ConfirmDialog state
   const [deletingReg, setDeletingReg] = useState<RegisterRow | null>(null);
@@ -102,15 +150,22 @@ export default function AdminRegistersPage() {
   const [issuePurpose, setIssuePurpose] = useState("For Reference Purposes");
   const [issueBusy, setIssueBusy] = useState(false);
   const [issueError, setIssueError] = useState<string | null>(null);
+  const [issueFieldErrors, setIssueFieldErrors] = useState<FieldErrors<"purpose">>({});
 
   // Revoke Certificate modal state
   const [revokingCert, setRevokingCert] = useState<CertRow | null>(null);
   const [revokeReason, setRevokeReason] = useState("");
   const [revokeBusy, setRevokeBusy] = useState(false);
   const [revokeError, setRevokeError] = useState<string | null>(null);
+  const [revokeFieldErrors, setRevokeFieldErrors] = useState<FieldErrors<"reason">>({});
 
   const load = useCallback(
     async (query: string = activeQuery) => {
+      if (!canRead) {
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
       const trimmed = query.trim();
       if (trimmed) {
         setSearching(true);
@@ -128,7 +183,7 @@ export default function AdminRegistersPage() {
           fetch("/api/admin/sacraments/certificates"),
         ]);
         if (rRes.status === 401 || cRes.status === 401) {
-          router.push("/admin/login");
+          redirectToAdminLogin();
           return;
         }
         if (!rRes.ok) {
@@ -149,7 +204,7 @@ export default function AdminRegistersPage() {
         const payload: RegistersCacheData = {
           registers: rJson.registers,
           certs: cJson.certificates,
-          canRevokeCert: Boolean(cJson.canRevokeCert),
+          canRevokeCert: Boolean(cJson.canRevokeCert ?? canRevokeCap),
         };
         if (!trimmed) {
           setCached(REGISTERS_CACHE_KEY, payload);
@@ -165,31 +220,67 @@ export default function AdminRegistersPage() {
         setSearching(false);
       }
     },
-    [activeQuery, router]
+    [activeQuery, canRead, canRevokeCap]
   );
 
   useEffect(() => {
     void load(activeQuery);
   }, [load, activeQuery]);
 
-  useEffect(() => {
-    if (!editingReg && !issuingReg && !revokingCert) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (editingReg && !editBusy) setEditingReg(null);
-        if (issuingReg && !issueBusy) setIssuingReg(null);
-        if (revokingCert && !revokeBusy) setRevokingCert(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editingReg, editBusy, issuingReg, issueBusy, revokingCert, revokeBusy]);
-
-  async function addRegister(e: React.FormEvent) {
+  async function addRegister(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (creating) return;
     setCreateError(null);
     setCreateNotice(null);
+
+    const formEl = e.currentTarget;
+    const errors: FieldErrors<
+      | "bookNumber"
+      | "pageNumber"
+      | "lineNumber"
+      | "sacramentDate"
+      | "subjectFullName"
+      | "secondaryFullName"
+      | "celebrantName"
+    > = {};
+
+    const trimmedBook = bookNumber.trim();
+    const trimmedPage = pageNumber.trim();
+    const trimmedLine = lineNumber.trim();
+    const trimmedSubject = subjectFullName.trim();
+    const trimmedSecondary = secondaryFullName.trim();
+    const trimmedCelebrant = celebrantName.trim();
+
+    if (trimmedBook.length < 1 || trimmedBook.length > 24) {
+      errors.bookNumber = "Book number must be 1 to 24 characters.";
+    }
+    if (trimmedPage.length < 1 || trimmedPage.length > 24) {
+      errors.pageNumber = "Page number must be 1 to 24 characters.";
+    }
+    if (trimmedLine.length < 1 || trimmedLine.length > 24) {
+      errors.lineNumber = "Line number must be 1 to 24 characters.";
+    }
+    if (!isValidIsoDate(sacramentDate)) {
+      errors.sacramentDate = "Enter a valid sacrament date.";
+    }
+    if (trimmedSubject.length < 2 || trimmedSubject.length > 120) {
+      errors.subjectFullName = "Subject full name must be 2 to 120 characters.";
+    }
+    if (trimmedSecondary.length > 120) {
+      errors.secondaryFullName = "Spouse or co-subject name cannot exceed 120 characters.";
+    }
+    if (trimmedCelebrant.length < 2 || trimmedCelebrant.length > 120) {
+      errors.celebrantName = "Celebrant name must be 2 to 120 characters.";
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setCreateFieldErrors(errors);
+      setCreateError("Please review the highlighted sacramental register fields.");
+      focusFirstInvalidField(formEl);
+      return;
+    }
+
+    setCreateFieldErrors({});
     setCreating(true);
     try {
       const res = await fetch("/api/admin/sacraments/registers", {
@@ -197,32 +288,55 @@ export default function AdminRegistersPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sacramentType,
-          bookNumber,
-          pageNumber,
-          lineNumber,
+          bookNumber: trimmedBook,
+          pageNumber: trimmedPage,
+          lineNumber: trimmedLine,
           sacramentDate,
-          subjectFullName,
-          secondaryFullName: secondaryFullName.trim() || null,
-          celebrantName,
+          subjectFullName: trimmedSubject,
+          secondaryFullName: trimmedSecondary || null,
+          celebrantName: trimmedCelebrant,
           canonicalData: {},
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = data.error ?? "Failed to add register entry";
-        setCreateError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<
+          | "bookNumber"
+          | "pageNumber"
+          | "lineNumber"
+          | "sacramentDate"
+          | "subjectFullName"
+          | "secondaryFullName"
+          | "celebrantName"
+        >(data, {
+          fallback: "Failed to add register entry",
+          fieldMap: {
+            bookNumber: "bookNumber",
+            pageNumber: "pageNumber",
+            lineNumber: "lineNumber",
+            sacramentDate: "sacramentDate",
+            subjectFullName: "subjectFullName",
+            secondaryFullName: "secondaryFullName",
+            celebrantName: "celebrantName",
+          },
+        });
+        setCreateFieldErrors(parsed.fieldErrors);
+        setCreateError(parsed.formError);
+        toast.error(parsed.formError);
+        focusFirstInvalidField(formEl);
         return;
       }
       setSubjectFullName("");
       setSecondaryFullName("");
+      setCreateFieldErrors({});
       const msg = "Canonical sacramental register entry recorded.";
       setCreateNotice(msg);
       toast.success(msg);
+      invalidateCache("admin:audit");
       await load();
     } catch {
       const msg = "Network error while saving register entry";
@@ -243,36 +357,109 @@ export default function AdminRegistersPage() {
     setEditSecondary(reg.secondaryFullName ?? "");
     setEditCelebrant(reg.celebrantName);
     setEditError(null);
+    setEditFieldErrors({});
     setEditingReg(reg);
   }
 
-  async function submitEditRegister(e: React.FormEvent) {
+  async function submitEditRegister(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!editingReg || editBusy) return;
-    setEditBusy(true);
     setEditError(null);
+
+    const formEl = e.currentTarget;
+    const errors: FieldErrors<
+      | "bookNumber"
+      | "pageNumber"
+      | "lineNumber"
+      | "sacramentDate"
+      | "subjectFullName"
+      | "secondaryFullName"
+      | "celebrantName"
+    > = {};
+
+    const trimmedBook = editBook.trim();
+    const trimmedPage = editPage.trim();
+    const trimmedLine = editLine.trim();
+    const trimmedSubject = editSubject.trim();
+    const trimmedSecondary = editSecondary.trim();
+    const trimmedCelebrant = editCelebrant.trim();
+
+    if (trimmedBook.length < 1 || trimmedBook.length > 24) {
+      errors.bookNumber = "Book number must be 1 to 24 characters.";
+    }
+    if (trimmedPage.length < 1 || trimmedPage.length > 24) {
+      errors.pageNumber = "Page number must be 1 to 24 characters.";
+    }
+    if (trimmedLine.length < 1 || trimmedLine.length > 24) {
+      errors.lineNumber = "Line number must be 1 to 24 characters.";
+    }
+    if (!isValidIsoDate(editDate)) {
+      errors.sacramentDate = "Enter a valid sacrament date.";
+    }
+    if (trimmedSubject.length < 2 || trimmedSubject.length > 120) {
+      errors.subjectFullName = "Subject full name must be 2 to 120 characters.";
+    }
+    if (trimmedSecondary.length > 120) {
+      errors.secondaryFullName = "Spouse or co-subject name cannot exceed 120 characters.";
+    }
+    if (trimmedCelebrant.length < 2 || trimmedCelebrant.length > 120) {
+      errors.celebrantName = "Celebrant name must be 2 to 120 characters.";
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setEditFieldErrors(errors);
+      setEditError("Please review the highlighted sacramental register fields.");
+      focusFirstInvalidField(formEl);
+      return;
+    }
+
+    setEditFieldErrors({});
+    setEditBusy(true);
     try {
       const res = await fetch(`/api/admin/sacraments/registers/${editingReg.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sacramentType: editType,
-          bookNumber: editBook,
-          pageNumber: editPage,
-          lineNumber: editLine,
+          bookNumber: trimmedBook,
+          pageNumber: trimmedPage,
+          lineNumber: trimmedLine,
           sacramentDate: editDate,
-          subjectFullName: editSubject,
-          secondaryFullName: editSecondary.trim() || null,
-          celebrantName: editCelebrant,
+          subjectFullName: trimmedSubject,
+          secondaryFullName: trimmedSecondary || null,
+          celebrantName: trimmedCelebrant,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setEditError(data.error ?? "Failed to update register entry");
+        const parsed = parseApiFormError<
+          | "bookNumber"
+          | "pageNumber"
+          | "lineNumber"
+          | "sacramentDate"
+          | "subjectFullName"
+          | "secondaryFullName"
+          | "celebrantName"
+        >(data, {
+          fallback: "Failed to update register entry",
+          fieldMap: {
+            bookNumber: "bookNumber",
+            pageNumber: "pageNumber",
+            lineNumber: "lineNumber",
+            sacramentDate: "sacramentDate",
+            subjectFullName: "subjectFullName",
+            secondaryFullName: "secondaryFullName",
+            celebrantName: "celebrantName",
+          },
+        });
+        setEditFieldErrors(parsed.fieldErrors);
+        setEditError(parsed.formError);
+        toast.error(parsed.formError);
+        focusFirstInvalidField(formEl);
         return;
       }
       setEditingReg(null);
@@ -280,7 +467,12 @@ export default function AdminRegistersPage() {
       const msg = "Sacramental register entry updated.";
       setRegisterNotice(msg);
       toast.success(msg);
+      invalidateCache("admin:audit");
       await load();
+    } catch {
+      const msg = "Network error while updating register entry";
+      setEditError(msg);
+      toast.error(msg);
     } finally {
       setEditBusy(false);
     }
@@ -295,7 +487,7 @@ export default function AdminRegistersPage() {
         method: "DELETE",
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -310,7 +502,12 @@ export default function AdminRegistersPage() {
       const msg = "Sacramental register entry deleted.";
       setRegisterNotice(msg);
       toast.success(msg);
+      invalidateCache("admin:audit");
       await load();
+    } catch {
+      const msg = "Network error while deleting register entry";
+      setDeleteError(msg);
+      toast.error(msg);
     } finally {
       setDeleteBusy(false);
     }
@@ -319,17 +516,25 @@ export default function AdminRegistersPage() {
   function openIssueModal(reg: RegisterRow) {
     setIssuePurpose("For Reference Purposes");
     setIssueError(null);
+    setIssueFieldErrors({});
     setIssuingReg(reg);
   }
 
-  async function submitIssueCert(e: React.FormEvent) {
+  async function submitIssueCert(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!issuingReg || issueBusy) return;
     setIssueError(null);
-    if (issuePurpose.trim().length < 3) {
-      setIssueError("Purpose must be at least 3 characters.");
+
+    const formEl = e.currentTarget;
+    const trimmedPurpose = issuePurpose.trim();
+    if (trimmedPurpose.length < 3 || trimmedPurpose.length > 160) {
+      setIssueFieldErrors({ purpose: "Purpose must be 3 to 160 characters." });
+      setIssueError("Purpose must be 3 to 160 characters.");
+      focusFirstInvalidField(formEl);
       return;
     }
+
+    setIssueFieldErrors({});
     setIssueBusy(true);
     try {
       const res = await fetch("/api/admin/sacraments/certificates", {
@@ -337,29 +542,42 @@ export default function AdminRegistersPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           registerId: issuingReg.id,
-          purpose: issuePurpose.trim(),
+          purpose: trimmedPurpose,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
+        details?: Record<string, string[]>;
         certificate?: { certificateNumber: string };
+        certificatePdfUrl?: string;
       };
       if (!res.ok) {
-        const msg = data.error ?? "Failed to issue certificate";
-        setIssueError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<"purpose">(data, {
+          fallback: "Failed to issue certificate",
+          fieldMap: { purpose: "purpose" },
+        });
+        setIssueFieldErrors(parsed.fieldErrors);
+        setIssueError(parsed.formError);
+        toast.error(parsed.formError);
+        focusFirstInvalidField(formEl);
         return;
       }
       setIssuingReg(null);
       setCertError(null);
       const msg = `Issued certificate ${data.certificate?.certificateNumber ?? ""}.`;
       setCertNotice(msg);
+      setCertPdfUrl(data.certificatePdfUrl ?? null);
       toast.success(msg);
+      invalidateCache("admin:audit");
       await load();
+    } catch {
+      const msg = "Network error while issuing certificate";
+      setIssueError(msg);
+      toast.error(msg);
     } finally {
       setIssueBusy(false);
     }
@@ -368,33 +586,48 @@ export default function AdminRegistersPage() {
   function openRevokeModal(cert: CertRow) {
     setRevokeReason("");
     setRevokeError(null);
+    setRevokeFieldErrors({});
     setRevokingCert(cert);
   }
 
-  async function submitRevokeCert(e: React.FormEvent) {
+  async function submitRevokeCert(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!revokingCert || revokeBusy) return;
     setRevokeError(null);
-    if (revokeReason.trim().length < 5) {
-      setRevokeError("Revocation reason must be at least 5 characters.");
+
+    const formEl = e.currentTarget;
+    const trimmedReason = revokeReason.trim();
+    if (trimmedReason.length < 5 || trimmedReason.length > 500) {
+      setRevokeFieldErrors({
+        reason: "Revocation reason must be 5 to 500 characters.",
+      });
+      setRevokeError("Revocation reason must be 5 to 500 characters.");
+      focusFirstInvalidField(formEl);
       return;
     }
+
+    setRevokeFieldErrors({});
     setRevokeBusy(true);
     try {
       const res = await fetch(`/api/admin/sacraments/certificates/${revokingCert.cert.id}/revoke`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason: revokeReason.trim() }),
+        body: JSON.stringify({ reason: trimmedReason }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = data.error ?? "Failed to revoke certificate";
-        setRevokeError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<"reason">(data, {
+          fallback: "Failed to revoke certificate",
+          fieldMap: { reason: "reason" },
+        });
+        setRevokeFieldErrors(parsed.fieldErrors);
+        setRevokeError(parsed.formError);
+        toast.error(parsed.formError);
+        focusFirstInvalidField(formEl);
         return;
       }
       const num = revokingCert.cert.certificateNumber;
@@ -402,131 +635,198 @@ export default function AdminRegistersPage() {
       setCertError(null);
       const msg = `Certificate ${num} revoked.`;
       setCertNotice(msg);
+      setCertPdfUrl(null);
       toast.success(msg);
+      invalidateCache("admin:audit");
       await load();
+    } catch {
+      const msg = "Network error while revoking certificate";
+      setRevokeError(msg);
+      toast.error(msg);
     } finally {
       setRevokeBusy(false);
     }
   }
 
+  if (!canRead) {
+    return (
+      <AccessRestrictedCard message="You do not have permission to access canonical sacramental registers or certificates." />
+    );
+  }
+
   return (
     <div className="space-y-8">
       <Card eyebrow="Canonical Ledger" title="Record Canonical Sacramental Register Entry">
-        <form onSubmit={addRegister} className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
-          <div>
-            <label htmlFor="reg-type" className="mb-1 block text-xs font-medium text-ink">
-              Sacrament Type
-            </label>
-            <select
+        <form noValidate onSubmit={addRegister} className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+          <FormField id="reg-type" label="Sacrament Type">
+            <Select
               id="reg-type"
               value={sacramentType}
               onChange={(e) => setSacramentType(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
             >
-              <option value="BAPTISM">BAPTISM</option>
-              <option value="MARRIAGE">MARRIAGE</option>
-              <option value="CONFIRMATION">CONFIRMATION</option>
-              <option value="FUNERAL">FUNERAL</option>
-              <option value="ANOINTING">ANOINTING</option>
-            </select>
-          </div>
-          <div>
-            <label htmlFor="reg-book" className="mb-1 block text-xs font-medium text-ink">
-              Book Number
-            </label>
-            <input
+              <option value="BAPTISM">Baptism</option>
+              <option value="MARRIAGE">Marriage</option>
+              <option value="CONFIRMATION">Confirmation</option>
+              <option value="FUNERAL">Funeral</option>
+              <option value="ANOINTING">Anointing of the Sick</option>
+            </Select>
+          </FormField>
+          <FormField
+            id="reg-book"
+            label="Book Number"
+            required
+            error={createFieldErrors.bookNumber}
+          >
+            <Input
               id="reg-book"
               type="text"
               required
+              maxLength={24}
               placeholder="Book #"
+              invalid={Boolean(createFieldErrors.bookNumber)}
+              aria-describedby={getFieldDescribedBy("reg-book", createFieldErrors.bookNumber)}
               value={bookNumber}
-              onChange={(e) => setBookNumber(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setBookNumber(e.target.value);
+                setCreateFieldErrors((prev) => omitFieldError(prev, "bookNumber"));
+              }}
             />
-          </div>
-          <div>
-            <label htmlFor="reg-page" className="mb-1 block text-xs font-medium text-ink">
-              Page Number
-            </label>
-            <input
+          </FormField>
+          <FormField
+            id="reg-page"
+            label="Page Number"
+            required
+            error={createFieldErrors.pageNumber}
+          >
+            <Input
               id="reg-page"
               type="text"
               required
+              maxLength={24}
               placeholder="Page #"
+              invalid={Boolean(createFieldErrors.pageNumber)}
+              aria-describedby={getFieldDescribedBy("reg-page", createFieldErrors.pageNumber)}
               value={pageNumber}
-              onChange={(e) => setPageNumber(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setPageNumber(e.target.value);
+                setCreateFieldErrors((prev) => omitFieldError(prev, "pageNumber"));
+              }}
             />
-          </div>
-          <div>
-            <label htmlFor="reg-line" className="mb-1 block text-xs font-medium text-ink">
-              Line Number
-            </label>
-            <input
+          </FormField>
+          <FormField
+            id="reg-line"
+            label="Line Number"
+            required
+            error={createFieldErrors.lineNumber}
+          >
+            <Input
               id="reg-line"
               type="text"
               required
+              maxLength={24}
               placeholder="Line #"
+              invalid={Boolean(createFieldErrors.lineNumber)}
+              aria-describedby={getFieldDescribedBy("reg-line", createFieldErrors.lineNumber)}
               value={lineNumber}
-              onChange={(e) => setLineNumber(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setLineNumber(e.target.value);
+                setCreateFieldErrors((prev) => omitFieldError(prev, "lineNumber"));
+              }}
             />
-          </div>
-          <div>
-            <label htmlFor="reg-date" className="mb-1 block text-xs font-medium text-ink">
-              Sacrament Date
-            </label>
-            <input
+          </FormField>
+          <FormField
+            id="reg-date"
+            label="Sacrament Date"
+            required
+            error={createFieldErrors.sacramentDate}
+          >
+            <Input
               id="reg-date"
               type="date"
               required
+              invalid={Boolean(createFieldErrors.sacramentDate)}
+              aria-describedby={getFieldDescribedBy("reg-date", createFieldErrors.sacramentDate)}
               value={sacramentDate}
-              onChange={(e) => setSacramentDate(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setSacramentDate(e.target.value);
+                setCreateFieldErrors((prev) => omitFieldError(prev, "sacramentDate"));
+              }}
             />
-          </div>
-          <div>
-            <label htmlFor="reg-subject" className="mb-1 block text-xs font-medium text-ink">
-              Subject Full Name
-            </label>
-            <input
+          </FormField>
+          <FormField
+            id="reg-subject"
+            label="Subject Full Name"
+            required
+            error={createFieldErrors.subjectFullName}
+          >
+            <Input
               id="reg-subject"
               type="text"
               required
+              minLength={2}
+              maxLength={120}
               placeholder="Subject Full Name"
+              invalid={Boolean(createFieldErrors.subjectFullName)}
+              aria-describedby={getFieldDescribedBy(
+                "reg-subject",
+                createFieldErrors.subjectFullName
+              )}
               value={subjectFullName}
-              onChange={(e) => setSubjectFullName(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setSubjectFullName(e.target.value);
+                setCreateFieldErrors((prev) => omitFieldError(prev, "subjectFullName"));
+              }}
             />
-          </div>
-          <div>
-            <label htmlFor="reg-secondary" className="mb-1 block text-xs font-medium text-ink">
-              Spouse / Co-Subject (optional)
-            </label>
-            <input
+          </FormField>
+          <FormField
+            id="reg-secondary"
+            label="Spouse / Co-Subject"
+            optionalLabel="Optional"
+            error={createFieldErrors.secondaryFullName}
+          >
+            <Input
               id="reg-secondary"
               type="text"
+              maxLength={120}
               placeholder="Spouse / Co-Subject Name"
+              invalid={Boolean(createFieldErrors.secondaryFullName)}
+              aria-describedby={getFieldDescribedBy(
+                "reg-secondary",
+                createFieldErrors.secondaryFullName
+              )}
               value={secondaryFullName}
-              onChange={(e) => setSecondaryFullName(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setSecondaryFullName(e.target.value);
+                setCreateFieldErrors((prev) => omitFieldError(prev, "secondaryFullName"));
+              }}
             />
-          </div>
-          <div>
-            <label htmlFor="reg-celebrant" className="mb-1 block text-xs font-medium text-ink">
-              Celebrant Name
-            </label>
-            <input
+          </FormField>
+          <FormField
+            id="reg-celebrant"
+            label="Celebrant Name"
+            required
+            error={createFieldErrors.celebrantName}
+          >
+            <Input
               id="reg-celebrant"
               type="text"
               required
+              minLength={2}
+              maxLength={120}
               placeholder="Celebrant Name"
+              invalid={Boolean(createFieldErrors.celebrantName)}
+              aria-describedby={getFieldDescribedBy(
+                "reg-celebrant",
+                createFieldErrors.celebrantName
+              )}
               value={celebrantName}
-              onChange={(e) => setCelebrantName(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setCelebrantName(e.target.value);
+                setCreateFieldErrors((prev) => omitFieldError(prev, "celebrantName"));
+              }}
             />
-          </div>
-          <div className="sm:col-span-2 lg:col-span-4">
+          </FormField>
+          <div className="flex justify-end sm:col-span-2 lg:col-span-4">
             <button
               type="submit"
               disabled={creating}
@@ -544,14 +844,14 @@ export default function AdminRegistersPage() {
           </div>
         </form>
         {createError && (
-          <p role="alert" className="mt-3 rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
-            {createError}
-          </p>
+          <div className="mt-3">
+            <FormAlert tone="error">{createError}</FormAlert>
+          </div>
         )}
         {createNotice && (
-          <p role="status" className="mt-3 rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
-            {createNotice}
-          </p>
+          <div className="mt-3">
+            <FormAlert tone="success">{createNotice}</FormAlert>
+          </div>
         )}
       </Card>
 
@@ -561,14 +861,14 @@ export default function AdminRegistersPage() {
         action={<InlineRefreshBadge visible={refreshing} />}
       >
         {registerError && (
-          <p role="alert" className="mb-4 rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
-            {registerError}
-          </p>
+          <div className="mb-4">
+            <FormAlert tone="error">{registerError}</FormAlert>
+          </div>
         )}
         {registerNotice && (
-          <p role="status" className="mb-4 rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
-            {registerNotice}
-          </p>
+          <div className="mb-4">
+            <FormAlert tone="success">{registerNotice}</FormAlert>
+          </div>
         )}
         <form
           onSubmit={(e) => {
@@ -578,17 +878,16 @@ export default function AdminRegistersPage() {
           className="mb-5 flex flex-wrap items-end gap-3 text-sm"
         >
           <div className="min-w-0 flex-1">
-            <label htmlFor="reg-search" className="mb-1 block text-xs font-medium text-ink">
-              Search Registers
-            </label>
-            <input
-              id="reg-search"
-              type="search"
-              placeholder="Search registers by name, volume, or priest..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2"
-            />
+            <FormField id="reg-search" label="Search Registers">
+              <Input
+                id="reg-search"
+                type="search"
+                uiSize="sm"
+                placeholder="Search registers by name, volume, or priest..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </FormField>
           </div>
           <button
             type="submit"
@@ -678,14 +977,28 @@ export default function AdminRegistersPage() {
         action={<InlineRefreshBadge visible={refreshing} />}
       >
         {certError && (
-          <p role="alert" className="mb-4 rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
-            {certError}
-          </p>
+          <div className="mb-4">
+            <FormAlert tone="error">{certError}</FormAlert>
+          </div>
         )}
         {certNotice && (
-          <p role="status" className="mb-4 rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
-            {certNotice}
-          </p>
+          <div className="mb-4">
+            <FormAlert tone="success">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>{certNotice}</span>
+                {certPdfUrl && (
+                  <a
+                    href={certPdfUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="whitespace-nowrap rounded-lg bg-olive px-3 py-1 font-semibold text-walnut-ink hover:opacity-90"
+                  >
+                    Print PDF
+                  </a>
+                )}
+              </div>
+            </FormAlert>
+          </div>
         )}
         {loading ? (
           <SectionLoader label="Loading issued certificates..." rows={3} />
@@ -732,323 +1045,352 @@ export default function AdminRegistersPage() {
         )}
       </Card>
 
-      {editingReg && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!editBusy) setEditingReg(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-register-title"
-            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
+      <FormModal
+        open={editingReg !== null}
+        title="Edit Sacramental Register Entry"
+        busy={editBusy}
+        size="lg"
+        onClose={() => setEditingReg(null)}
+      >
+        <form noValidate onSubmit={submitEditRegister} className="grid gap-4 text-sm sm:grid-cols-2">
+          <FormField id="edit-reg-type" label="Sacrament Type">
+            <Select
+              id="edit-reg-type"
+              value={editType}
+              onChange={(e) => setEditType(e.target.value)}
+            >
+              <option value="BAPTISM">Baptism</option>
+              <option value="MARRIAGE">Marriage</option>
+              <option value="CONFIRMATION">Confirmation</option>
+              <option value="FUNERAL">Funeral</option>
+              <option value="ANOINTING">Anointing of the Sick</option>
+            </Select>
+          </FormField>
+          <FormField
+            id="edit-reg-date"
+            label="Sacrament Date"
+            required
+            error={editFieldErrors.sacramentDate}
           >
-            <h2 id="edit-register-title" className="font-serif text-xl font-normal text-ink">
-              Edit Sacramental Register Entry
-            </h2>
-            <form onSubmit={submitEditRegister} className="mt-5 grid gap-3 text-sm sm:grid-cols-2">
-              <div>
-                <label htmlFor="edit-reg-type" className="mb-1 block text-xs font-medium text-ink">
-                  Sacrament Type
-                </label>
-                <select
-                  id="edit-reg-type"
-                  value={editType}
-                  onChange={(e) => setEditType(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                >
-                  <option value="BAPTISM">BAPTISM</option>
-                  <option value="MARRIAGE">MARRIAGE</option>
-                  <option value="CONFIRMATION">CONFIRMATION</option>
-                  <option value="FUNERAL">FUNERAL</option>
-                  <option value="ANOINTING">ANOINTING</option>
-                </select>
-              </div>
-              <div>
-                <label htmlFor="edit-reg-date" className="mb-1 block text-xs font-medium text-ink">
-                  Sacrament Date
-                </label>
-                <input
-                  id="edit-reg-date"
-                  type="date"
-                  required
-                  value={editDate}
-                  onChange={(e) => setEditDate(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-reg-book" className="mb-1 block text-xs font-medium text-ink">
-                  Book Number
-                </label>
-                <input
-                  id="edit-reg-book"
-                  type="text"
-                  required
-                  value={editBook}
-                  onChange={(e) => setEditBook(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-reg-page" className="mb-1 block text-xs font-medium text-ink">
-                  Page Number
-                </label>
-                <input
-                  id="edit-reg-page"
-                  type="text"
-                  required
-                  value={editPage}
-                  onChange={(e) => setEditPage(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-reg-line" className="mb-1 block text-xs font-medium text-ink">
-                  Line Number
-                </label>
-                <input
-                  id="edit-reg-line"
-                  type="text"
-                  required
-                  value={editLine}
-                  onChange={(e) => setEditLine(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-reg-celebrant" className="mb-1 block text-xs font-medium text-ink">
-                  Celebrant Name
-                </label>
-                <input
-                  id="edit-reg-celebrant"
-                  type="text"
-                  required
-                  value={editCelebrant}
-                  onChange={(e) => setEditCelebrant(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label htmlFor="edit-reg-subject" className="mb-1 block text-xs font-medium text-ink">
-                  Subject Full Name
-                </label>
-                <input
-                  id="edit-reg-subject"
-                  type="text"
-                  required
-                  value={editSubject}
-                  onChange={(e) => setEditSubject(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label htmlFor="edit-reg-secondary" className="mb-1 block text-xs font-medium text-ink">
-                  Spouse / Co-Subject (optional)
-                </label>
-                <input
-                  id="edit-reg-secondary"
-                  type="text"
-                  value={editSecondary}
-                  onChange={(e) => setEditSecondary(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-
-              {editError && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2.5 text-xs text-crimson-deep sm:col-span-2"
-                >
-                  {editError}
-                </p>
+            <Input
+              id="edit-reg-date"
+              type="date"
+              required
+              invalid={Boolean(editFieldErrors.sacramentDate)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-reg-date",
+                editFieldErrors.sacramentDate
               )}
-
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2 sm:col-span-2">
-                <button
-                  type="button"
-                  disabled={editBusy}
-                  onClick={() => setEditingReg(null)}
-                  className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={editBusy}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
-                >
-                  {editBusy ? (
-                    <>
-                      <Spinner className="h-3.5 w-3.5" />
-                      <span>Saving...</span>
-                    </>
-                  ) : (
-                    "Save Register Changes"
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {issuingReg && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!issueBusy) setIssuingReg(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="issue-cert-title"
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
+              value={editDate}
+              onChange={(e) => {
+                setEditDate(e.target.value);
+                setEditFieldErrors((prev) => omitFieldError(prev, "sacramentDate"));
+              }}
+            />
+          </FormField>
+          <FormField
+            id="edit-reg-book"
+            label="Book Number"
+            required
+            error={editFieldErrors.bookNumber}
           >
-            <h2 id="issue-cert-title" className="font-serif text-xl font-normal text-ink">
-              Issue Sacramental Certificate
-            </h2>
-            <p className="mt-1.5 text-xs text-muted-stone">
-              {issuingReg.subjectFullName} ({issuingReg.sacramentType} · Bk {issuingReg.bookNumber}/Pg{" "}
-              {issuingReg.pageNumber}/Ln {issuingReg.lineNumber})
-            </p>
-            <form onSubmit={submitIssueCert} className="mt-5 space-y-4 text-sm">
-              <div>
-                <label htmlFor="issue-cert-purpose" className="mb-1 block text-xs font-medium text-ink">
-                  Purpose of Certificate
-                </label>
-                <input
-                  id="issue-cert-purpose"
-                  type="text"
-                  required
-                  minLength={3}
-                  maxLength={160}
-                  value={issuePurpose}
-                  onChange={(e) => setIssuePurpose(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                />
-              </div>
-
-              {issueError && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2.5 text-xs text-crimson-deep"
-                >
-                  {issueError}
-                </p>
-              )}
-
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  disabled={issueBusy}
-                  onClick={() => setIssuingReg(null)}
-                  className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={issueBusy}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
-                >
-                  {issueBusy ? (
-                    <>
-                      <Spinner className="h-3.5 w-3.5" />
-                      <span>Issuing...</span>
-                    </>
-                  ) : (
-                    "Issue Certificate"
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {revokingCert && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!revokeBusy) setRevokingCert(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="revoke-cert-title"
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
+            <Input
+              id="edit-reg-book"
+              type="text"
+              required
+              maxLength={24}
+              invalid={Boolean(editFieldErrors.bookNumber)}
+              aria-describedby={getFieldDescribedBy("edit-reg-book", editFieldErrors.bookNumber)}
+              value={editBook}
+              onChange={(e) => {
+                setEditBook(e.target.value);
+                setEditFieldErrors((prev) => omitFieldError(prev, "bookNumber"));
+              }}
+            />
+          </FormField>
+          <FormField
+            id="edit-reg-page"
+            label="Page Number"
+            required
+            error={editFieldErrors.pageNumber}
           >
-            <h2 id="revoke-cert-title" className="font-serif text-xl font-normal text-ink">
-              Revoke Sacramental Certificate ({revokingCert.cert.certificateNumber})
-            </h2>
-            <p className="mt-1.5 text-xs text-muted-stone">
-              Revoked certificates remain in the canonical ledger with their QR verification status updated to REVOKED.
-            </p>
-            <form onSubmit={submitRevokeCert} className="mt-5 space-y-4 text-sm">
-              <div>
-                <label htmlFor="revoke-cert-reason" className="mb-1 block text-xs font-medium text-ink">
-                  Mandatory Revocation Reason
-                </label>
-                <textarea
-                  id="revoke-cert-reason"
-                  rows={3}
-                  required
-                  minLength={5}
-                  maxLength={500}
-                  value={revokeReason}
-                  onChange={(e) => setRevokeReason(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                />
-              </div>
-
-              {revokeError && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2.5 text-xs text-crimson-deep"
-                >
-                  {revokeError}
-                </p>
+            <Input
+              id="edit-reg-page"
+              type="text"
+              required
+              maxLength={24}
+              invalid={Boolean(editFieldErrors.pageNumber)}
+              aria-describedby={getFieldDescribedBy("edit-reg-page", editFieldErrors.pageNumber)}
+              value={editPage}
+              onChange={(e) => {
+                setEditPage(e.target.value);
+                setEditFieldErrors((prev) => omitFieldError(prev, "pageNumber"));
+              }}
+            />
+          </FormField>
+          <FormField
+            id="edit-reg-line"
+            label="Line Number"
+            required
+            error={editFieldErrors.lineNumber}
+          >
+            <Input
+              id="edit-reg-line"
+              type="text"
+              required
+              maxLength={24}
+              invalid={Boolean(editFieldErrors.lineNumber)}
+              aria-describedby={getFieldDescribedBy("edit-reg-line", editFieldErrors.lineNumber)}
+              value={editLine}
+              onChange={(e) => {
+                setEditLine(e.target.value);
+                setEditFieldErrors((prev) => omitFieldError(prev, "lineNumber"));
+              }}
+            />
+          </FormField>
+          <FormField
+            id="edit-reg-celebrant"
+            label="Celebrant Name"
+            required
+            error={editFieldErrors.celebrantName}
+          >
+            <Input
+              id="edit-reg-celebrant"
+              type="text"
+              required
+              minLength={2}
+              maxLength={120}
+              invalid={Boolean(editFieldErrors.celebrantName)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-reg-celebrant",
+                editFieldErrors.celebrantName
               )}
-
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  disabled={revokeBusy}
-                  onClick={() => setRevokingCert(null)}
-                  className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={revokeBusy}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-crimson px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-crimson-deep disabled:opacity-60"
-                >
-                  {revokeBusy ? (
-                    <>
-                      <Spinner className="h-3.5 w-3.5" />
-                      <span>Revoking...</span>
-                    </>
-                  ) : (
-                    "Confirm Revocation"
-                  )}
-                </button>
-              </div>
-            </form>
+              value={editCelebrant}
+              onChange={(e) => {
+                setEditCelebrant(e.target.value);
+                setEditFieldErrors((prev) => omitFieldError(prev, "celebrantName"));
+              }}
+            />
+          </FormField>
+          <div className="sm:col-span-2">
+            <FormField
+              id="edit-reg-subject"
+              label="Subject Full Name"
+              required
+              error={editFieldErrors.subjectFullName}
+            >
+              <Input
+                id="edit-reg-subject"
+                type="text"
+                required
+                minLength={2}
+                maxLength={120}
+                invalid={Boolean(editFieldErrors.subjectFullName)}
+                aria-describedby={getFieldDescribedBy(
+                  "edit-reg-subject",
+                  editFieldErrors.subjectFullName
+                )}
+                value={editSubject}
+                onChange={(e) => {
+                  setEditSubject(e.target.value);
+                  setEditFieldErrors((prev) => omitFieldError(prev, "subjectFullName"));
+                }}
+              />
+            </FormField>
           </div>
-        </div>
-      )}
+          <div className="sm:col-span-2">
+            <FormField
+              id="edit-reg-secondary"
+              label="Spouse / Co-Subject"
+              optionalLabel="Optional"
+              error={editFieldErrors.secondaryFullName}
+            >
+              <Input
+                id="edit-reg-secondary"
+                type="text"
+                maxLength={120}
+                invalid={Boolean(editFieldErrors.secondaryFullName)}
+                aria-describedby={getFieldDescribedBy(
+                  "edit-reg-secondary",
+                  editFieldErrors.secondaryFullName
+                )}
+                value={editSecondary}
+                onChange={(e) => {
+                  setEditSecondary(e.target.value);
+                  setEditFieldErrors((prev) => omitFieldError(prev, "secondaryFullName"));
+                }}
+              />
+            </FormField>
+          </div>
+
+          {editError && (
+            <div className="sm:col-span-2">
+              <FormAlert tone="error">{editError}</FormAlert>
+            </div>
+          )}
+
+          <div className="flex flex-wrap justify-end gap-2.5 pt-2 sm:col-span-2">
+            <button
+              type="button"
+              disabled={editBusy}
+              onClick={() => setEditingReg(null)}
+              className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={editBusy}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+            >
+              {editBusy ? (
+                <>
+                  <Spinner className="h-3.5 w-3.5" />
+                  <span>Saving...</span>
+                </>
+              ) : (
+                "Save Register Changes"
+              )}
+            </button>
+          </div>
+        </form>
+      </FormModal>
+
+      <FormModal
+        open={issuingReg !== null}
+        title="Issue Sacramental Certificate"
+        subtitle={
+          issuingReg
+            ? `${issuingReg.subjectFullName} (${issuingReg.sacramentType} · Bk ${issuingReg.bookNumber}/Pg ${issuingReg.pageNumber}/Ln ${issuingReg.lineNumber})`
+            : undefined
+        }
+        busy={issueBusy}
+        size="md"
+        onClose={() => setIssuingReg(null)}
+      >
+        <form noValidate onSubmit={submitIssueCert} className="space-y-4 text-sm">
+          <FormField
+            id="issue-cert-purpose"
+            label="Purpose of Certificate"
+            required
+            error={issueFieldErrors.purpose}
+            charCount={{ current: issuePurpose.length, max: 160 }}
+          >
+            <Input
+              id="issue-cert-purpose"
+              type="text"
+              required
+              minLength={3}
+              maxLength={160}
+              invalid={Boolean(issueFieldErrors.purpose)}
+              aria-describedby={getFieldDescribedBy(
+                "issue-cert-purpose",
+                issueFieldErrors.purpose
+              )}
+              value={issuePurpose}
+              onChange={(e) => {
+                setIssuePurpose(e.target.value);
+                setIssueFieldErrors((prev) => omitFieldError(prev, "purpose"));
+              }}
+            />
+          </FormField>
+
+          {issueError && <FormAlert tone="error">{issueError}</FormAlert>}
+
+          <div className="flex flex-wrap justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={issueBusy}
+              onClick={() => setIssuingReg(null)}
+              className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={issueBusy}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+            >
+              {issueBusy ? (
+                <>
+                  <Spinner className="h-3.5 w-3.5" />
+                  <span>Issuing...</span>
+                </>
+              ) : (
+                "Issue Certificate"
+              )}
+            </button>
+          </div>
+        </form>
+      </FormModal>
+
+      <FormModal
+        open={revokingCert !== null}
+        title={
+          revokingCert
+            ? `Revoke Sacramental Certificate (${revokingCert.cert.certificateNumber})`
+            : "Revoke Sacramental Certificate"
+        }
+        subtitle="Revoked certificates remain in the canonical ledger with their QR verification status updated to REVOKED."
+        busy={revokeBusy}
+        size="md"
+        onClose={() => setRevokingCert(null)}
+      >
+        <form noValidate onSubmit={submitRevokeCert} className="space-y-4 text-sm">
+          <FormField
+            id="revoke-cert-reason"
+            label="Mandatory Revocation Reason"
+            required
+            error={revokeFieldErrors.reason}
+            charCount={{ current: revokeReason.length, max: 500 }}
+          >
+            <Textarea
+              id="revoke-cert-reason"
+              rows={3}
+              required
+              minLength={5}
+              maxLength={500}
+              invalid={Boolean(revokeFieldErrors.reason)}
+              aria-describedby={getFieldDescribedBy(
+                "revoke-cert-reason",
+                revokeFieldErrors.reason
+              )}
+              value={revokeReason}
+              onChange={(e) => {
+                setRevokeReason(e.target.value);
+                setRevokeFieldErrors((prev) => omitFieldError(prev, "reason"));
+              }}
+            />
+          </FormField>
+
+          {revokeError && <FormAlert tone="error">{revokeError}</FormAlert>}
+
+          <div className="flex flex-wrap justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={revokeBusy}
+              onClick={() => setRevokingCert(null)}
+              className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={revokeBusy}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-crimson px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-crimson-deep disabled:opacity-60"
+            >
+              {revokeBusy ? (
+                <>
+                  <Spinner className="h-3.5 w-3.5" />
+                  <span>Revoking...</span>
+                </>
+              ) : (
+                "Confirm Revocation"
+              )}
+            </button>
+          </div>
+        </form>
+      </FormModal>
 
       <ConfirmDialog
         open={deletingReg !== null}

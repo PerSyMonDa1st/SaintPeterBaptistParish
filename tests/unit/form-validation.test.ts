@@ -5,11 +5,14 @@ import {
   isValidApproxYear,
   isValidBankRef,
   isValidEmail,
+  isValidFlexiblePhone,
   isValidIsoDate,
   isValidPersonName,
   isValidPhone,
+  isValidPortraitUrl,
   isValidTimeHhMm,
   isValidTrackingCode,
+  omitFieldError,
   parseApiFormError,
   parseNonNegativeCentavos,
   parsePositiveCentavos,
@@ -185,5 +188,27 @@ describe("form-validation helpers", () => {
     );
     expect(nonValidation.formError).toBe("Selected fund not found or inactive");
     expect(nonValidation.fieldErrors).toEqual({});
+  });
+
+  it("supports omitFieldError, flexible admin phones, and priest portrait URLs", () => {
+    const initial = { email: "Required", amount: "Invalid" };
+    expect(omitFieldError(initial, "notes" as keyof typeof initial)).toBe(initial);
+    expect(omitFieldError(initial, "email")).toEqual({ amount: "Invalid" });
+
+    expect(isValidFlexiblePhone("09171234567")).toBe(true);
+    expect(isValidFlexiblePhone("+63 917 888 0909")).toBe(true);
+    expect(isValidFlexiblePhone("(054) 123-4567")).toBe(true);
+    expect(isValidFlexiblePhone("1234")).toBe(false);
+    expect(isValidFlexiblePhone("call me 09171")).toBe(false);
+    expect(isValidFlexiblePhone("+63 " + "9".repeat(40))).toBe(false);
+
+    expect(isValidPortraitUrl("/images/fr-danilo.jpg")).toBe(true);
+    expect(isValidPortraitUrl("https://cdn.example.com/priest.webp")).toBe(true);
+    expect(isValidPortraitUrl("http://cdn.example.com/priest.webp")).toBe(false);
+    expect(isValidPortraitUrl("/images/../secret.png")).toBe(false);
+    expect(isValidPortraitUrl("/images/%2e%2e/secret.png")).toBe(false);
+    expect(isValidPortraitUrl("javascript:alert(1)")).toBe(false);
+    expect(isValidPortraitUrl("")).toBe(false);
+    expect(isValidPortraitUrl("https://example.com/" + "a".repeat(250))).toBe(false);
   });
 });

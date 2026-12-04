@@ -1,12 +1,37 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { AccessRestrictedCard } from "@/components/admin/access-restricted-card";
+import { useAdminSession } from "@/components/admin/admin-session-context";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import {
+  CheckboxCard,
+  FormAlert,
+  FormField,
+  FormModal,
+  getFieldDescribedBy,
+  Input,
+  Select,
+  Textarea,
+} from "@/components/ui/form";
 import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
-import { getCached, setCached } from "@/lib/client-cache";
+import { redirectToAdminLogin } from "@/lib/admin-auth-client";
+import { hasCapability } from "@/lib/auth/capabilities";
+import { getCached, invalidateCache, setCached } from "@/lib/client-cache";
+import { formatPhp } from "@/lib/finance/centavos";
+import {
+  FieldErrors,
+  focusFirstInvalidField,
+  isValidEmail,
+  isValidFlexiblePhone,
+  isValidIsoDate,
+  isValidTimeHhMm,
+  omitFieldError,
+  parseApiFormError,
+  parseNonNegativeCentavos,
+} from "@/lib/form-validation";
 import {
   formatDatePht,
   formatTimePht,
@@ -62,13 +87,6 @@ interface ParishEventRow {
   isPublic: boolean;
 }
 
-function formatPhp(centavos: number): string {
-  return `PHP ${(centavos / 100).toLocaleString("en-PH", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
-}
-
 interface FacilitiesCacheData {
   facilities: FacilityRow[];
   reservations: ReservationRow[];
@@ -82,9 +100,14 @@ interface FacilitiesCacheData {
 const FACILITIES_CACHE_KEY = "admin:facilities";
 
 export default function AdminFacilitiesPage() {
-  const router = useRouter();
+  const sessionUser = useAdminSession();
   const toast = useToast();
-  const initialCached = getCached<FacilitiesCacheData>(FACILITIES_CACHE_KEY);
+  const canRead = sessionUser ? hasCapability(sessionUser.role, "facilities:read") : false;
+  const canManageCap = sessionUser ? hasCapability(sessionUser.role, "facilities:manage") : false;
+  const canRequestOwnCap = sessionUser
+    ? hasCapability(sessionUser.role, "facilities:request_own")
+    : false;
+  const initialCached = canRead ? getCached<FacilitiesCacheData>(FACILITIES_CACHE_KEY) : undefined;
 
   const [facilities, setFacilities] = useState<FacilityRow[]>(
     () => initialCached?.facilities ?? []
@@ -96,14 +119,14 @@ export default function AdminFacilitiesPage() {
     () => initialCached?.ministries ?? []
   );
   const [events, setEvents] = useState<ParishEventRow[]>(() => initialCached?.events ?? []);
-  const [canManage, setCanManage] = useState(() => initialCached?.canManage ?? true);
+  const [canManage, setCanManage] = useState(() => initialCached?.canManage ?? canManageCap);
   const [canRequestOwn, setCanRequestOwn] = useState(
-    () => initialCached?.canRequestOwn ?? false
+    () => initialCached?.canRequestOwn ?? canRequestOwnCap
   );
   const [userMinistryId, setUserMinistryId] = useState<string | null>(
-    () => initialCached?.userMinistryId ?? null
+    () => initialCached?.userMinistryId ?? sessionUser?.ministryId ?? null
   );
-  const [loading, setLoading] = useState(!initialCached);
+  const [loading, setLoading] = useState(canRead && !initialCached);
   const [refreshing, setRefreshing] = useState(false);
 
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -120,6 +143,7 @@ export default function AdminFacilitiesPage() {
   const [facFeePhp, setFacFeePhp] = useState("0");
   const [facPublic, setFacPublic] = useState(true);
   const [facCreating, setFacCreating] = useState(false);
+  const [facFieldErrors, setFacFieldErrors] = useState<FieldErrors<"name" | "capacity" | "fee">>({});
 
   // Edit Facility modal
   const [editingFac, setEditingFac] = useState<FacilityRow | null>(null);
@@ -129,23 +153,30 @@ export default function AdminFacilitiesPage() {
   const [editFacPublic, setEditFacPublic] = useState(true);
   const [editFacBusy, setEditFacBusy] = useState(false);
   const [editFacError, setEditFacError] = useState<string | null>(null);
+  const [editFacFieldErrors, setEditFacFieldErrors] = useState<FieldErrors<"name" | "capacity" | "fee">>({});
 
   // Create Event form
   const [eventTitle, setEventTitle] = useState("");
   const [eventDesc, setEventDesc] = useState("");
   const [eventDate, setEventDate] = useState(() => todayPhtDateString());
+  const [eventEndDate, setEventEndDate] = useState(() => todayPhtDateString());
+  const [eventEndDateCustom, setEventEndDateCustom] = useState(false);
   const [eventStart, setEventStart] = useState("09:00");
   const [eventEnd, setEventEnd] = useState("11:00");
   const [eventFacilityId, setEventFacilityId] = useState("");
   const [eventMinistryId, setEventMinistryId] = useState("");
   const [eventPublic, setEventPublic] = useState(true);
   const [eventCreating, setEventCreating] = useState(false);
+  const [eventFieldErrors, setEventFieldErrors] = useState<
+    FieldErrors<"title" | "startDate" | "endDate" | "startTime" | "endTime" | "description">
+  >({});
 
   // Edit Event modal
   const [editingEvent, setEditingEvent] = useState<ParishEventRow | null>(null);
   const [editEventTitle, setEditEventTitle] = useState("");
   const [editEventDesc, setEditEventDesc] = useState("");
   const [editEventDate, setEditEventDate] = useState(() => todayPhtDateString());
+  const [editEventEndDate, setEditEventEndDate] = useState(() => todayPhtDateString());
   const [editEventStart, setEditEventStart] = useState("09:00");
   const [editEventEnd, setEditEventEnd] = useState("11:00");
   const [editEventFacilityId, setEditEventFacilityId] = useState("");
@@ -153,6 +184,9 @@ export default function AdminFacilitiesPage() {
   const [editEventPublic, setEditEventPublic] = useState(true);
   const [editEventBusy, setEditEventBusy] = useState(false);
   const [editEventError, setEditEventError] = useState<string | null>(null);
+  const [editEventFieldErrors, setEditEventFieldErrors] = useState<
+    FieldErrors<"title" | "startDate" | "endDate" | "startTime" | "endTime" | "description">
+  >({});
 
   // Walk-in / Ministry Reservation form
   const [resFacilityId, setResFacilityId] = useState(
@@ -168,18 +202,38 @@ export default function AdminFacilitiesPage() {
   const [resRequesterEmail, setResRequesterEmail] = useState("");
   const [resPurpose, setResPurpose] = useState("");
   const [resDate, setResDate] = useState(() => todayPhtDateString());
+  const [resEndDate, setResEndDate] = useState(() => todayPhtDateString());
+  const [resEndDateCustom, setResEndDateCustom] = useState(false);
   const [resStart, setResStart] = useState("09:00");
   const [resEnd, setResEnd] = useState("11:00");
   const [resApproveNow, setResApproveNow] = useState(false);
   const [resCreating, setResCreating] = useState(false);
+  const [resFieldErrors, setResFieldErrors] = useState<
+    FieldErrors<
+      | "facilityId"
+      | "ministryId"
+      | "requesterName"
+      | "requesterPhone"
+      | "requesterEmail"
+      | "startDate"
+      | "endDate"
+      | "startTime"
+      | "endTime"
+      | "purpose"
+    >
+  >({});
 
   // Approve Reservation modal
   const [approvingRes, setApprovingRes] = useState<ReservationRow | null>(null);
   const [approveDate, setApproveDate] = useState(() => todayPhtDateString());
+  const [approveEndDate, setApproveEndDate] = useState(() => todayPhtDateString());
   const [approveStart, setApproveStart] = useState("09:00");
   const [approveEnd, setApproveEnd] = useState("11:00");
   const [approveBusy, setApproveBusy] = useState(false);
   const [approveError, setApproveError] = useState<string | null>(null);
+  const [approveFieldErrors, setApproveFieldErrors] = useState<
+    FieldErrors<"startDate" | "endDate" | "startTime" | "endTime">
+  >({});
 
   // Shared ConfirmDialog for Facility Toggle/Delete, Event Delete, Reservation Complete/Decline/Cancel/Delete
   const [confirmState, setConfirmState] = useState<
@@ -196,6 +250,11 @@ export default function AdminFacilitiesPage() {
   const [confirmError, setConfirmError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (!canRead) {
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
     setLoadError(null);
     if (getCached<FacilitiesCacheData>(FACILITIES_CACHE_KEY)) {
       setRefreshing(true);
@@ -208,7 +267,7 @@ export default function AdminFacilitiesPage() {
         fetch("/api/admin/events"),
       ]);
       if (fRes.status === 401 || eRes.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       if (!fRes.ok) {
@@ -266,71 +325,77 @@ export default function AdminFacilitiesPage() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [router]);
+  }, [canRead]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  useEffect(() => {
-    if (!editingFac && !editingEvent && !approvingRes) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (editingFac && !editFacBusy) setEditingFac(null);
-        if (editingEvent && !editEventBusy) setEditingEvent(null);
-        if (approvingRes && !approveBusy) setApprovingRes(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editingFac, editFacBusy, editingEvent, editEventBusy, approvingRes, approveBusy]);
-
-  async function handleCreateFacility(e: React.FormEvent) {
+  async function handleCreateFacility(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (facCreating) return;
     setFacError(null);
     setFacNotice(null);
 
-    const feePhp = Number(facFeePhp || "0");
-    if (Number.isNaN(feePhp) || feePhp < 0) {
-      setFacError("Suggested fee must be a valid non-negative number.");
-      return;
+    const formEl = e.currentTarget;
+    const errors: FieldErrors<"name" | "capacity" | "fee"> = {};
+    const trimmedName = facName.trim();
+    if (trimmedName.length < 2 || trimmedName.length > 120) {
+      errors.name = "Facility name must be 2 to 120 characters.";
     }
     const capacityVal = facCapacity.trim() ? Number(facCapacity.trim()) : null;
-    if (capacityVal !== null && (!Number.isInteger(capacityVal) || capacityVal <= 0)) {
-      setFacError("Capacity must be a positive whole number.");
+    if (capacityVal !== null && (!Number.isInteger(capacityVal) || capacityVal < 1 || capacityVal > 100000)) {
+      errors.capacity = "Capacity must be a whole number between 1 and 100,000.";
+    }
+    const feeCentavos = parseNonNegativeCentavos(facFeePhp);
+    if (feeCentavos === null) {
+      errors.fee = "Suggested fee must be a valid amount (0 or higher).";
+    }
+
+    if (Object.keys(errors).length > 0 || feeCentavos === null) {
+      setFacFieldErrors(errors);
+      setFacError("Please review the highlighted facility fields.");
+      focusFirstInvalidField(formEl);
       return;
     }
 
+    setFacFieldErrors({});
     setFacCreating(true);
     try {
       const res = await fetch("/api/admin/facilities", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: facName,
+          name: trimmedName,
           capacity: capacityVal,
-          suggestedFeeCentavos: Math.round(feePhp * 100),
+          suggestedFeeCentavos: feeCentavos,
           isPublicBookable: facPublic,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = data.error ?? "Failed to create facility";
-        setFacError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<"name" | "capacity" | "fee">(data, {
+          fallback: "Failed to create facility",
+          fieldMap: { name: "name", capacity: "capacity", suggestedFeeCentavos: "fee" },
+        });
+        setFacFieldErrors(parsed.fieldErrors);
+        setFacError(parsed.formError);
+        toast.error(parsed.formError);
+        focusFirstInvalidField(formEl);
         return;
       }
       setFacName("");
       setFacCapacity("");
       setFacFeePhp("0");
       setFacPublic(true);
+      setFacFieldErrors({});
       setFacNotice("Parish facility added.");
       toast.success("Parish facility added.");
+      invalidateCache(FACILITIES_CACHE_KEY);
       await load();
     } catch {
       const msg = "Network error while creating facility";
@@ -347,83 +412,140 @@ export default function AdminFacilitiesPage() {
     setEditFacFeePhp((f.suggestedFeeCentavos / 100).toFixed(2));
     setEditFacPublic(f.isPublicBookable);
     setEditFacError(null);
+    setEditFacFieldErrors({});
     setEditingFac(f);
   }
 
-  async function submitEditFacility(e: React.FormEvent) {
+  async function submitEditFacility(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!editingFac || editFacBusy) return;
     setEditFacError(null);
 
-    const feePhp = Number(editFacFeePhp || "0");
-    if (Number.isNaN(feePhp) || feePhp < 0) {
-      setEditFacError("Suggested fee must be a non-negative number.");
-      return;
+    const formEl = e.currentTarget;
+    const errors: FieldErrors<"name" | "capacity" | "fee"> = {};
+    const trimmedName = editFacName.trim();
+    if (trimmedName.length < 2 || trimmedName.length > 120) {
+      errors.name = "Facility name must be 2 to 120 characters.";
     }
     const cap = editFacCapacity.trim() ? Number(editFacCapacity.trim()) : null;
-    if (cap !== null && (!Number.isInteger(cap) || cap <= 0)) {
-      setEditFacError("Capacity must be a positive whole number.");
+    if (cap !== null && (!Number.isInteger(cap) || cap < 1 || cap > 100000)) {
+      errors.capacity = "Capacity must be a whole number between 1 and 100,000.";
+    }
+    const feeCentavos = parseNonNegativeCentavos(editFacFeePhp);
+    if (feeCentavos === null) {
+      errors.fee = "Suggested fee must be a valid amount (0 or higher).";
+    }
+
+    if (Object.keys(errors).length > 0 || feeCentavos === null) {
+      setEditFacFieldErrors(errors);
+      setEditFacError("Please review the highlighted facility fields.");
+      focusFirstInvalidField(formEl);
       return;
     }
 
+    setEditFacFieldErrors({});
     setEditFacBusy(true);
     try {
       const res = await fetch(`/api/admin/facilities/${editingFac.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: editFacName,
+          name: trimmedName,
           capacity: cap,
-          suggestedFeeCentavos: Math.round(feePhp * 100),
+          suggestedFeeCentavos: feeCentavos,
           isPublicBookable: editFacPublic,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = data.error ?? "Failed to update facility";
-        setEditFacError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<"name" | "capacity" | "fee">(data, {
+          fallback: "Failed to update facility",
+          fieldMap: { name: "name", capacity: "capacity", suggestedFeeCentavos: "fee" },
+        });
+        setEditFacFieldErrors(parsed.fieldErrors);
+        setEditFacError(parsed.formError);
+        toast.error(parsed.formError);
+        focusFirstInvalidField(formEl);
         return;
       }
       setEditingFac(null);
       setFacError(null);
       setFacNotice("Facility updated.");
       toast.success("Facility updated.");
+      invalidateCache(FACILITIES_CACHE_KEY);
       await load();
+    } catch {
+      const msg = "Network error while updating facility";
+      setEditFacError(msg);
+      toast.error(msg);
     } finally {
       setEditFacBusy(false);
     }
   }
 
-  async function publishEvent(e: React.FormEvent) {
+  async function publishEvent(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (eventCreating) return;
     setEventError(null);
     setEventNotice(null);
 
-    const startsAt = phtDateTimeToIso(eventDate, eventStart);
-    const endsAt = phtDateTimeToIso(eventDate, eventEnd);
-    if (!startsAt || !endsAt) {
-      setEventError("Enter a valid PHT date and start/end time for the parish event.");
-      return;
+    const formEl = e.currentTarget;
+    const errors: FieldErrors<"title" | "startDate" | "endDate" | "startTime" | "endTime" | "description"> = {};
+    const trimmedTitle = eventTitle.trim();
+    const trimmedDesc = eventDesc.trim();
+    const effectiveEndDate = eventEndDate || eventDate;
+
+    if (trimmedTitle.length < 2 || trimmedTitle.length > 140) {
+      errors.title = "Event title must be 2 to 140 characters.";
     }
-    if (new Date(endsAt) <= new Date(startsAt)) {
-      setEventError("Event end time must be strictly after start time.");
+    if (!isValidIsoDate(eventDate)) {
+      errors.startDate = "Enter a valid start date.";
+    }
+    if (!isValidIsoDate(effectiveEndDate)) {
+      errors.endDate = "Enter a valid end date.";
+    } else if (isValidIsoDate(eventDate) && effectiveEndDate < eventDate) {
+      errors.endDate = "End date cannot be before start date.";
+    }
+    if (!isValidTimeHhMm(eventStart)) {
+      errors.startTime = "Enter a valid start time.";
+    }
+    if (!isValidTimeHhMm(eventEnd)) {
+      errors.endTime = "Enter a valid end time.";
+    }
+    if (trimmedDesc.length < 2 || trimmedDesc.length > 2000) {
+      errors.description = "Event description must be 2 to 2,000 characters.";
+    }
+
+    const startsAt = phtDateTimeToIso(eventDate, eventStart);
+    const endsAt = phtDateTimeToIso(effectiveEndDate, eventEnd);
+    if (startsAt && endsAt && new Date(endsAt) <= new Date(startsAt)) {
+      if (!errors.endTime) {
+        errors.endTime = "Event end time must be strictly after start time.";
+      }
+    } else if ((!startsAt || !endsAt) && Object.keys(errors).length === 0) {
+      errors.startDate = "Enter a valid PHT date and start/end time for the parish event.";
+    }
+
+    if (Object.keys(errors).length > 0 || !startsAt || !endsAt) {
+      setEventFieldErrors(errors);
+      setEventError(errors.endTime ?? errors.endDate ?? "Please review the highlighted event fields.");
+      focusFirstInvalidField(formEl);
       return;
     }
 
+    setEventFieldErrors({});
     setEventCreating(true);
     try {
       const res = await fetch("/api/admin/events", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title: eventTitle,
-          description: eventDesc,
+          title: trimmedTitle,
+          description: trimmedDesc,
           startsAt,
           endsAt,
           facilityId: eventFacilityId || null,
@@ -432,20 +554,31 @@ export default function AdminFacilitiesPage() {
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = data.error ?? "Failed to publish parish event";
-        setEventError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<
+          "title" | "startDate" | "endDate" | "startTime" | "endTime" | "description"
+        >(data, {
+          fallback: "Failed to publish parish event",
+          fieldMap: { title: "title", description: "description", startsAt: "startDate", endsAt: "endDate" },
+        });
+        setEventFieldErrors(parsed.fieldErrors);
+        setEventError(parsed.formError);
+        toast.error(parsed.formError);
+        focusFirstInvalidField(formEl);
         return;
       }
       setEventTitle("");
       setEventDesc("");
+      setEventEndDate(eventDate);
+      setEventEndDateCustom(false);
+      setEventFieldErrors({});
       setEventNotice("Parish event published.");
       toast.success("Parish event published.");
+      invalidateCache(FACILITIES_CACHE_KEY);
       await load();
     } catch {
       const msg = "Network error while publishing parish event";
@@ -461,39 +594,75 @@ export default function AdminFacilitiesPage() {
     setEditEventTitle(ev.title);
     setEditEventDesc(ev.description);
     setEditEventDate(inputs.date);
+    setEditEventEndDate(inputs.endDate);
     setEditEventStart(inputs.startTime);
     setEditEventEnd(inputs.endTime);
     setEditEventFacilityId(ev.facilityId ?? "");
     setEditEventMinistryId(ev.ministryId ?? "");
     setEditEventPublic(ev.isPublic);
     setEditEventError(null);
+    setEditEventFieldErrors({});
     setEditingEvent(ev);
   }
 
-  async function submitEditEvent(e: React.FormEvent) {
+  async function submitEditEvent(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!editingEvent || editEventBusy) return;
     setEditEventError(null);
 
-    const startsAt = phtDateTimeToIso(editEventDate, editEventStart);
-    const endsAt = phtDateTimeToIso(editEventDate, editEventEnd);
-    if (!startsAt || !endsAt) {
-      setEditEventError("Enter a valid PHT date and start/end time.");
-      return;
+    const formEl = e.currentTarget;
+    const errors: FieldErrors<"title" | "startDate" | "endDate" | "startTime" | "endTime" | "description"> = {};
+    const trimmedTitle = editEventTitle.trim();
+    const trimmedDesc = editEventDesc.trim();
+    const effectiveEndDate = editEventEndDate || editEventDate;
+
+    if (trimmedTitle.length < 2 || trimmedTitle.length > 140) {
+      errors.title = "Event title must be 2 to 140 characters.";
     }
-    if (new Date(endsAt) <= new Date(startsAt)) {
-      setEditEventError("Event end time must be strictly after start time.");
+    if (!isValidIsoDate(editEventDate)) {
+      errors.startDate = "Enter a valid start date.";
+    }
+    if (!isValidIsoDate(effectiveEndDate)) {
+      errors.endDate = "Enter a valid end date.";
+    } else if (isValidIsoDate(editEventDate) && effectiveEndDate < editEventDate) {
+      errors.endDate = "End date cannot be before start date.";
+    }
+    if (!isValidTimeHhMm(editEventStart)) {
+      errors.startTime = "Enter a valid start time.";
+    }
+    if (!isValidTimeHhMm(editEventEnd)) {
+      errors.endTime = "Enter a valid end time.";
+    }
+    if (trimmedDesc.length < 2 || trimmedDesc.length > 2000) {
+      errors.description = "Event description must be 2 to 2,000 characters.";
+    }
+
+    const startsAt = phtDateTimeToIso(editEventDate, editEventStart);
+    const endsAt = phtDateTimeToIso(effectiveEndDate, editEventEnd);
+    if (startsAt && endsAt && new Date(endsAt) <= new Date(startsAt)) {
+      if (!errors.endTime) {
+        errors.endTime = "Event end time must be strictly after start time.";
+      }
+    } else if ((!startsAt || !endsAt) && Object.keys(errors).length === 0) {
+      errors.startDate = "Enter a valid PHT date and start/end time.";
+    }
+
+    if (Object.keys(errors).length > 0 || !startsAt || !endsAt) {
+      setEditEventFieldErrors(errors);
+      setEditEventError(errors.endTime ?? errors.endDate ?? "Please review the highlighted event fields.");
+      focusFirstInvalidField(formEl);
       return;
     }
 
+    setEditEventFieldErrors({});
     setEditEventBusy(true);
     try {
       const res = await fetch(`/api/admin/events/${editingEvent.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title: editEventTitle,
-          description: editEventDesc,
+          title: trimmedTitle,
+          description: trimmedDesc,
           startsAt,
           endsAt,
           facilityId: editEventFacilityId || null,
@@ -502,43 +671,115 @@ export default function AdminFacilitiesPage() {
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = data.error ?? "Failed to update parish event";
-        setEditEventError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<
+          "title" | "startDate" | "endDate" | "startTime" | "endTime" | "description"
+        >(data, {
+          fallback: "Failed to update parish event",
+          fieldMap: { title: "title", description: "description", startsAt: "startDate", endsAt: "endDate" },
+        });
+        setEditEventFieldErrors(parsed.fieldErrors);
+        setEditEventError(parsed.formError);
+        toast.error(parsed.formError);
+        focusFirstInvalidField(formEl);
         return;
       }
       setEditingEvent(null);
       setEventError(null);
       setEventNotice("Parish event updated.");
       toast.success("Parish event updated.");
+      invalidateCache(FACILITIES_CACHE_KEY);
       await load();
+    } catch {
+      const msg = "Network error while updating parish event";
+      setEditEventError(msg);
+      toast.error(msg);
     } finally {
       setEditEventBusy(false);
     }
   }
 
-  async function handleCreateReservation(e: React.FormEvent) {
+  async function handleCreateReservation(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (resCreating) return;
     setResError(null);
     setResNotice(null);
 
-    const startIso = phtDateTimeToIso(resDate, resStart);
-    const endIso = phtDateTimeToIso(resDate, resEnd);
-    if (!startIso || !endIso) {
-      setResError("Enter a valid PHT date and start/end time for the reservation.");
-      return;
+    const formEl = e.currentTarget;
+    const errors: FieldErrors<
+      | "facilityId"
+      | "ministryId"
+      | "requesterName"
+      | "requesterPhone"
+      | "requesterEmail"
+      | "startDate"
+      | "endDate"
+      | "startTime"
+      | "endTime"
+      | "purpose"
+    > = {};
+
+    const effectiveEndDate = resEndDate || resDate;
+    const trimmedRequester = resRequesterName.trim();
+    const trimmedPhone = resRequesterPhone.trim();
+    const trimmedEmail = resRequesterEmail.trim();
+    const trimmedPurpose = resPurpose.trim();
+
+    if (!resFacilityId) {
+      errors.facilityId = "Select an active facility venue.";
     }
-    if (new Date(endIso) <= new Date(startIso)) {
-      setResError("Reservation end time must be strictly after start time.");
+    if (!canManage && !userMinistryId) {
+      errors.ministryId = "Your account needs an assigned ministry before creating requests.";
+    }
+    if (trimmedRequester.length < 2 || trimmedRequester.length > 120) {
+      errors.requesterName = "Requester name must be 2 to 120 characters.";
+    }
+    if (!isValidFlexiblePhone(trimmedPhone)) {
+      errors.requesterPhone = "Enter a valid phone number (at least 5 digits).";
+    }
+    if (trimmedEmail && !isValidEmail(trimmedEmail)) {
+      errors.requesterEmail = "Enter a valid email address.";
+    }
+    if (!isValidIsoDate(resDate)) {
+      errors.startDate = "Enter a valid start date.";
+    }
+    if (!isValidIsoDate(effectiveEndDate)) {
+      errors.endDate = "Enter a valid end date.";
+    } else if (isValidIsoDate(resDate) && effectiveEndDate < resDate) {
+      errors.endDate = "End date cannot be before start date.";
+    }
+    if (!isValidTimeHhMm(resStart)) {
+      errors.startTime = "Enter a valid start time.";
+    }
+    if (!isValidTimeHhMm(resEnd)) {
+      errors.endTime = "Enter a valid end time.";
+    }
+    if (trimmedPurpose.length < 3 || trimmedPurpose.length > 500) {
+      errors.purpose = "Purpose must be 3 to 500 characters.";
+    }
+
+    const startIso = phtDateTimeToIso(resDate, resStart);
+    const endIso = phtDateTimeToIso(effectiveEndDate, resEnd);
+    if (startIso && endIso && new Date(endIso) <= new Date(startIso)) {
+      if (!errors.endTime) {
+        errors.endTime = "Reservation end time must be strictly after start time.";
+      }
+    } else if ((!startIso || !endIso) && Object.keys(errors).length === 0) {
+      errors.startDate = "Enter a valid PHT date and start/end time for the reservation.";
+    }
+
+    if (Object.keys(errors).length > 0 || !startIso || !endIso) {
+      setResFieldErrors(errors);
+      setResError(errors.endTime ?? errors.endDate ?? "Please review the highlighted reservation fields.");
+      focusFirstInvalidField(formEl);
       return;
     }
 
+    setResFieldErrors({});
     setResCreating(true);
     try {
       const res = await fetch("/api/admin/facilities/reservations", {
@@ -546,28 +787,54 @@ export default function AdminFacilitiesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           facilityId: resFacilityId,
-          ministryId: resMinistryId || null,
-          requesterName: resRequesterName,
-          requesterPhone: resRequesterPhone,
-          requesterEmail: resRequesterEmail.trim() || null,
-          purpose: resPurpose,
+          ministryId: canManage ? (resMinistryId || null) : userMinistryId,
+          requesterName: trimmedRequester,
+          requesterPhone: trimmedPhone,
+          requesterEmail: trimmedEmail || null,
+          purpose: trimmedPurpose,
           startIso,
           endIso,
           approveImmediately: canManage ? resApproveNow : false,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
+        details?: Record<string, string[]>;
         reservation?: { trackingCode: string; status: string };
       };
       if (!res.ok) {
-        const msg = data.error ?? "Failed to create facility reservation";
-        setResError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<
+          | "facilityId"
+          | "ministryId"
+          | "requesterName"
+          | "requesterPhone"
+          | "requesterEmail"
+          | "startDate"
+          | "endDate"
+          | "startTime"
+          | "endTime"
+          | "purpose"
+        >(data, {
+          fallback: "Failed to create facility reservation",
+          fieldMap: {
+            facilityId: "facilityId",
+            ministryId: "ministryId",
+            requesterName: "requesterName",
+            requesterPhone: "requesterPhone",
+            requesterEmail: "requesterEmail",
+            startIso: "startDate",
+            endIso: "endDate",
+            purpose: "purpose",
+          },
+        });
+        setResFieldErrors(parsed.fieldErrors);
+        setResError(parsed.formError);
+        toast.error(parsed.formError);
+        focusFirstInvalidField(formEl);
         return;
       }
       setResRequesterName("");
@@ -575,9 +842,13 @@ export default function AdminFacilitiesPage() {
       setResRequesterEmail("");
       setResPurpose("");
       setResApproveNow(false);
+      setResEndDate(resDate);
+      setResEndDateCustom(false);
+      setResFieldErrors({});
       const msg = `Reservation ${data.reservation?.trackingCode ?? ""} created (${data.reservation?.status ?? "PENDING_APPROVAL"}).`;
       setResNotice(msg);
       toast.success(msg);
+      invalidateCache(FACILITIES_CACHE_KEY);
       await load();
     } catch {
       const msg = "Network error while creating facility reservation";
@@ -591,28 +862,56 @@ export default function AdminFacilitiesPage() {
   function openApproveReservationModal(r: ReservationRow) {
     const inputs = tstzRangeToPhtInputs(r.confirmedSlot ?? r.requestedSlot, todayPhtDateString());
     setApproveDate(inputs.date);
+    setApproveEndDate(inputs.endDate);
     setApproveStart(inputs.startTime);
     setApproveEnd(inputs.endTime);
     setApproveError(null);
+    setApproveFieldErrors({});
     setApprovingRes(r);
   }
 
-  async function submitApproveReservation(e: React.FormEvent) {
+  async function submitApproveReservation(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!approvingRes || approveBusy) return;
     setApproveError(null);
 
-    const startIso = phtDateTimeToIso(approveDate, approveStart);
-    const endIso = phtDateTimeToIso(approveDate, approveEnd);
-    if (!startIso || !endIso) {
-      setApproveError("Enter a valid PHT date and start/end time.");
-      return;
+    const formEl = e.currentTarget;
+    const errors: FieldErrors<"startDate" | "endDate" | "startTime" | "endTime"> = {};
+    const effectiveEndDate = approveEndDate || approveDate;
+
+    if (!isValidIsoDate(approveDate)) {
+      errors.startDate = "Enter a valid start date.";
     }
-    if (new Date(endIso) <= new Date(startIso)) {
-      setApproveError("End time must be strictly after start time.");
+    if (!isValidIsoDate(effectiveEndDate)) {
+      errors.endDate = "Enter a valid end date.";
+    } else if (isValidIsoDate(approveDate) && effectiveEndDate < approveDate) {
+      errors.endDate = "End date cannot be before start date.";
+    }
+    if (!isValidTimeHhMm(approveStart)) {
+      errors.startTime = "Enter a valid start time.";
+    }
+    if (!isValidTimeHhMm(approveEnd)) {
+      errors.endTime = "Enter a valid end time.";
+    }
+
+    const startIso = phtDateTimeToIso(approveDate, approveStart);
+    const endIso = phtDateTimeToIso(effectiveEndDate, approveEnd);
+    if (startIso && endIso && new Date(endIso) <= new Date(startIso)) {
+      if (!errors.endTime) {
+        errors.endTime = "End time must be strictly after start time.";
+      }
+    } else if ((!startIso || !endIso) && Object.keys(errors).length === 0) {
+      errors.startDate = "Enter a valid PHT date and start/end time.";
+    }
+
+    if (Object.keys(errors).length > 0 || !startIso || !endIso) {
+      setApproveFieldErrors(errors);
+      setApproveError(errors.endTime ?? errors.endDate ?? "Please review the highlighted schedule fields.");
+      focusFirstInvalidField(formEl);
       return;
     }
 
+    setApproveFieldErrors({});
     setApproveBusy(true);
     try {
       const res = await fetch(`/api/admin/facilities/reservations/${approvingRes.id}`, {
@@ -625,14 +924,19 @@ export default function AdminFacilitiesPage() {
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = data.error ?? "Failed to approve facility reservation";
-        setApproveError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<"startDate" | "endDate" | "startTime" | "endTime">(data, {
+          fallback: "Failed to approve facility reservation",
+          fieldMap: { startIso: "startDate", endIso: "endDate" },
+        });
+        setApproveFieldErrors(parsed.fieldErrors);
+        setApproveError(parsed.formError);
+        toast.error(parsed.formError);
+        focusFirstInvalidField(formEl);
         return;
       }
       const code = approvingRes.trackingCode;
@@ -641,7 +945,12 @@ export default function AdminFacilitiesPage() {
       const msg = `Reservation ${code} approved and slot locked.`;
       setResNotice(msg);
       toast.success(msg);
+      invalidateCache(FACILITIES_CACHE_KEY);
       await load();
+    } catch {
+      const msg = "Network error while approving facility reservation";
+      setApproveError(msg);
+      toast.error(msg);
     } finally {
       setApproveBusy(false);
     }
@@ -698,7 +1007,7 @@ export default function AdminFacilitiesPage() {
       }
 
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -721,7 +1030,12 @@ export default function AdminFacilitiesPage() {
         setResNotice(successMsg);
       }
       toast.success(successMsg);
+      invalidateCache(FACILITIES_CACHE_KEY);
       await load();
+    } catch {
+      const msg = "Network error while completing action";
+      setConfirmError(msg);
+      toast.error(msg);
     } finally {
       setConfirmBusy(false);
     }
@@ -768,13 +1082,18 @@ export default function AdminFacilitiesPage() {
     dialogConfirmLabel = "Confirm Deletion";
   }
 
+  if (!canRead) {
+    return (
+      <AccessRestrictedCard
+        title="Facilities & Parish Events"
+        message="Your staff role does not include access to the Parish Facilities & Events module."
+      />
+    );
+  }
+
   return (
     <div className="space-y-8">
-      {loadError && (
-        <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-sm text-crimson-deep">
-          {loadError}
-        </p>
-      )}
+      {loadError && <FormAlert tone="error">{loadError}</FormAlert>}
 
       <Card
         eyebrow="Venues & Spaces"
@@ -783,65 +1102,76 @@ export default function AdminFacilitiesPage() {
         action={<InlineRefreshBadge visible={refreshing} />}
       >
         {canManage && (
-          <form onSubmit={handleCreateFacility} className="mb-6 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-5">
-            <div>
-              <label htmlFor="fac-name" className="mb-1 block text-xs font-medium text-ink">
-                Facility Name
-              </label>
-              <input
+          <form noValidate onSubmit={handleCreateFacility} className="mb-6 space-y-4 text-sm">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <FormField
                 id="fac-name"
-                type="text"
+                label="Facility Name"
                 required
-                minLength={2}
-                maxLength={120}
-                placeholder="Facility Name"
-                value={facName}
-                onChange={(e) => setFacName(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
-              />
-            </div>
-            <div>
-              <label htmlFor="fac-capacity" className="mb-1 block text-xs font-medium text-ink">
-                Capacity (optional)
-              </label>
-              <input
-                id="fac-capacity"
-                type="number"
-                min="1"
-                step="1"
-                placeholder="Capacity"
-                value={facCapacity}
-                onChange={(e) => setFacCapacity(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
-              />
-            </div>
-            <div>
-              <label htmlFor="fac-fee" className="mb-1 block text-xs font-medium text-ink">
-                Suggested Fee (PHP)
-              </label>
-              <input
-                id="fac-fee"
-                type="number"
-                min="0"
-                step="0.01"
-                value={facFeePhp}
-                onChange={(e) => setFacFeePhp(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
-              />
-            </div>
-            <div className="flex items-end pb-2.5">
-              <label htmlFor="fac-public" className="flex items-center gap-2 text-xs font-medium text-ink">
-                <input
+                error={facFieldErrors.name}
+                charCount={{ current: facName.length, max: 120 }}
+              >
+                <Input
+                  id="fac-name"
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={120}
+                  placeholder="Facility Name"
+                  invalid={Boolean(facFieldErrors.name)}
+                  aria-describedby={getFieldDescribedBy("fac-name", facFieldErrors.name)}
+                  value={facName}
+                  onChange={(e) => {
+                    setFacName(e.target.value);
+                    setFacFieldErrors((prev) => omitFieldError(prev, "name"));
+                  }}
+                />
+              </FormField>
+              <FormField id="fac-capacity" label="Capacity" optionalLabel="Optional" error={facFieldErrors.capacity}>
+                <Input
+                  id="fac-capacity"
+                  type="number"
+                  min={1}
+                  max={100000}
+                  step="1"
+                  placeholder="Capacity"
+                  hideNumberSpinners
+                  invalid={Boolean(facFieldErrors.capacity)}
+                  aria-describedby={getFieldDescribedBy("fac-capacity", facFieldErrors.capacity)}
+                  value={facCapacity}
+                  onChange={(e) => {
+                    setFacCapacity(e.target.value);
+                    setFacFieldErrors((prev) => omitFieldError(prev, "capacity"));
+                  }}
+                />
+              </FormField>
+              <FormField id="fac-fee" label="Suggested Fee (PHP)" error={facFieldErrors.fee}>
+                <Input
+                  id="fac-fee"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  leftAdornment="₱"
+                  hideNumberSpinners
+                  invalid={Boolean(facFieldErrors.fee)}
+                  aria-describedby={getFieldDescribedBy("fac-fee", facFieldErrors.fee)}
+                  value={facFeePhp}
+                  onChange={(e) => {
+                    setFacFeePhp(e.target.value);
+                    setFacFieldErrors((prev) => omitFieldError(prev, "fee"));
+                  }}
+                />
+              </FormField>
+              <div className="flex flex-col justify-end gap-3 sm:flex-row sm:items-center lg:flex-col lg:items-stretch lg:justify-end">
+                <CheckboxCard
                   id="fac-public"
-                  type="checkbox"
+                  label="Publicly Bookable"
                   checked={facPublic}
                   onChange={(e) => setFacPublic(e.target.checked)}
-                  className="h-4 w-4 rounded border-chiseled"
                 />
-                Publicly Bookable
-              </label>
+              </div>
             </div>
-            <div className="flex items-end">
+            <div className="flex justify-end">
               <button
                 type="submit"
                 disabled={facCreating}
@@ -862,16 +1192,8 @@ export default function AdminFacilitiesPage() {
 
         {(facError || facNotice) && (
           <div className="mb-4 space-y-2">
-            {facError && (
-              <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
-                {facError}
-              </p>
-            )}
-            {facNotice && (
-              <p role="status" className="rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
-                {facNotice}
-              </p>
-            )}
+            {facError && <FormAlert tone="error">{facError}</FormAlert>}
+            {facNotice && <FormAlert tone="success">{facNotice}</FormAlert>}
           </div>
         )}
 
@@ -940,70 +1262,89 @@ export default function AdminFacilitiesPage() {
         action={<InlineRefreshBadge visible={refreshing} />}
       >
         {canManage && (
-          <form onSubmit={publishEvent} className="mb-6 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-              <label htmlFor="event-title" className="mb-1 block text-xs font-medium text-ink">
-                Event Title
-              </label>
-              <input
+          <form noValidate onSubmit={publishEvent} className="mb-6 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+            <FormField id="event-title" label="Event Title" required error={eventFieldErrors.title}>
+              <Input
                 id="event-title"
                 type="text"
                 required
                 minLength={2}
+                maxLength={140}
                 placeholder="Event Title"
+                invalid={Boolean(eventFieldErrors.title)}
+                aria-describedby={getFieldDescribedBy("event-title", eventFieldErrors.title)}
                 value={eventTitle}
-                onChange={(e) => setEventTitle(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setEventTitle(e.target.value);
+                  setEventFieldErrors((prev) => omitFieldError(prev, "title"));
+                }}
               />
-            </div>
-            <div>
-              <label htmlFor="event-date" className="mb-1 block text-xs font-medium text-ink">
-                Event Date (PHT)
-              </label>
-              <input
+            </FormField>
+            <FormField id="event-date" label="Start Date (PHT)" required error={eventFieldErrors.startDate}>
+              <Input
                 id="event-date"
                 type="date"
                 required
+                invalid={Boolean(eventFieldErrors.startDate)}
+                aria-describedby={getFieldDescribedBy("event-date", eventFieldErrors.startDate)}
                 value={eventDate}
-                onChange={(e) => setEventDate(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setEventDate(next);
+                  if (!eventEndDateCustom) setEventEndDate(next);
+                  setEventFieldErrors((prev) => omitFieldError(prev, "startDate", "endDate"));
+                }}
               />
-            </div>
-            <div>
-              <label htmlFor="event-start" className="mb-1 block text-xs font-medium text-ink">
-                Start Time (PHT)
-              </label>
-              <input
+            </FormField>
+            <FormField id="event-end-date" label="End Date (PHT)" required error={eventFieldErrors.endDate}>
+              <Input
+                id="event-end-date"
+                type="date"
+                required
+                min={eventDate}
+                invalid={Boolean(eventFieldErrors.endDate)}
+                aria-describedby={getFieldDescribedBy("event-end-date", eventFieldErrors.endDate)}
+                value={eventEndDate}
+                onChange={(e) => {
+                  setEventEndDate(e.target.value);
+                  setEventEndDateCustom(e.target.value !== eventDate);
+                  setEventFieldErrors((prev) => omitFieldError(prev, "endDate"));
+                }}
+              />
+            </FormField>
+            <FormField id="event-start" label="Start Time (PHT)" required error={eventFieldErrors.startTime}>
+              <Input
                 id="event-start"
                 type="time"
                 required
+                invalid={Boolean(eventFieldErrors.startTime)}
+                aria-describedby={getFieldDescribedBy("event-start", eventFieldErrors.startTime)}
                 value={eventStart}
-                onChange={(e) => setEventStart(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setEventStart(e.target.value);
+                  setEventFieldErrors((prev) => omitFieldError(prev, "startTime", "endTime"));
+                }}
               />
-            </div>
-            <div>
-              <label htmlFor="event-end" className="mb-1 block text-xs font-medium text-ink">
-                End Time (PHT)
-              </label>
-              <input
+            </FormField>
+            <FormField id="event-end" label="End Time (PHT)" required error={eventFieldErrors.endTime}>
+              <Input
                 id="event-end"
                 type="time"
                 required
+                invalid={Boolean(eventFieldErrors.endTime)}
+                aria-describedby={getFieldDescribedBy("event-end", eventFieldErrors.endTime)}
                 value={eventEnd}
-                onChange={(e) => setEventEnd(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setEventEnd(e.target.value);
+                  setEventFieldErrors((prev) => omitFieldError(prev, "endTime"));
+                }}
               />
-            </div>
-            <div>
-              <label htmlFor="event-facility" className="mb-1 block text-xs font-medium text-ink">
-                Venue (optional)
-              </label>
-              <select
+            </FormField>
+            <FormField id="event-facility" label="Venue" optionalLabel="Optional">
+              <Select
                 id="event-facility"
                 value={eventFacilityId}
                 onChange={(e) => setEventFacilityId(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
               >
                 <option value="">No specific venue</option>
                 {activeFacilities.map((f) => (
@@ -1011,17 +1352,13 @@ export default function AdminFacilitiesPage() {
                     {f.name}
                   </option>
                 ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="event-ministry" className="mb-1 block text-xs font-medium text-ink">
-                Host Ministry (optional)
-              </label>
-              <select
+              </Select>
+            </FormField>
+            <FormField id="event-ministry" label="Host Ministry" optionalLabel="Optional">
+              <Select
                 id="event-ministry"
                 value={eventMinistryId}
                 onChange={(e) => setEventMinistryId(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
               >
                 <option value="">Parish-wide</option>
                 {ministries.map((m) => (
@@ -1029,34 +1366,40 @@ export default function AdminFacilitiesPage() {
                     {m.name}
                   </option>
                 ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="event-desc" className="mb-1 block text-xs font-medium text-ink">
-                Event Description
-              </label>
-              <input
+              </Select>
+            </FormField>
+            <div className="sm:col-span-2 lg:col-span-4">
+              <FormField
                 id="event-desc"
-                type="text"
+                label="Event Description"
                 required
-                minLength={2}
-                placeholder="Description"
-                value={eventDesc}
-                onChange={(e) => setEventDesc(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
-              />
-            </div>
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <label htmlFor="event-public" className="flex items-center gap-2 pb-2 text-xs font-medium text-ink">
-                <input
-                  id="event-public"
-                  type="checkbox"
-                  checked={eventPublic}
-                  onChange={(e) => setEventPublic(e.target.checked)}
-                  className="h-4 w-4 rounded border-chiseled"
+                error={eventFieldErrors.description}
+                charCount={{ current: eventDesc.length, max: 2000 }}
+              >
+                <Textarea
+                  id="event-desc"
+                  rows={2}
+                  required
+                  minLength={2}
+                  maxLength={2000}
+                  placeholder="Description"
+                  invalid={Boolean(eventFieldErrors.description)}
+                  aria-describedby={getFieldDescribedBy("event-desc", eventFieldErrors.description)}
+                  value={eventDesc}
+                  onChange={(e) => {
+                    setEventDesc(e.target.value);
+                    setEventFieldErrors((prev) => omitFieldError(prev, "description"));
+                  }}
                 />
-                Public
-              </label>
+              </FormField>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 sm:col-span-2 lg:col-span-4">
+              <CheckboxCard
+                id="event-public"
+                label="Public"
+                checked={eventPublic}
+                onChange={(e) => setEventPublic(e.target.checked)}
+              />
               <button
                 type="submit"
                 disabled={eventCreating}
@@ -1077,16 +1420,8 @@ export default function AdminFacilitiesPage() {
 
         {(eventError || eventNotice) && (
           <div className="mb-4 space-y-2">
-            {eventError && (
-              <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
-                {eventError}
-              </p>
-            )}
-            {eventNotice && (
-              <p role="status" className="rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
-                {eventNotice}
-              </p>
-            )}
+            {eventError && <FormAlert tone="error">{eventError}</FormAlert>}
+            {eventNotice && <FormAlert tone="success">{eventNotice}</FormAlert>}
           </div>
         )}
 
@@ -1102,16 +1437,23 @@ export default function AdminFacilitiesPage() {
             events.map((ev) => {
               const s = new Date(ev.startsAt);
               const e = new Date(ev.endsAt);
+              const startDatePht = formatDatePht(s);
+              const endDatePht = formatDatePht(e);
               const timeSummary =
                 !Number.isNaN(s.getTime()) && !Number.isNaN(e.getTime())
-                  ? `${formatDatePht(s)} · ${formatTimePht(s)}–${formatTimePht(e)} PHT`
+                  ? startDatePht === endDatePht
+                    ? `${startDatePht} · ${formatTimePht(s)}–${formatTimePht(e)} PHT`
+                    : `${startDatePht} ${formatTimePht(s)} – ${endDatePht} ${formatTimePht(e)} PHT`
                   : ev.startsAt;
               return (
                 <li key={ev.id} className="flex flex-wrap items-start justify-between gap-3 py-3.5">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <strong className="font-medium text-ink">{ev.title}</strong>
-                      <StatusBadge status={ev.isPublic ? "ACTIVE" : "PENDING"} />
+                      <StatusBadge
+                        status={ev.isPublic ? "ACTIVE" : "PENDING"}
+                        label={ev.isPublic ? "Public" : "Internal"}
+                      />
                       <span className="text-xs text-muted-stone">
                         {timeSummary}
                         {ev.facilityName ? ` · ${ev.facilityName}` : ""}
@@ -1158,159 +1500,208 @@ export default function AdminFacilitiesPage() {
         action={<InlineRefreshBadge visible={refreshing} />}
       >
         {(canManage || canRequestOwn) && (
-          <form onSubmit={handleCreateReservation} className="mb-6 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-              <label htmlFor="res-facility" className="mb-1 block text-xs font-medium text-ink">
-                Facility Venue
-              </label>
-              <select
+          <form noValidate onSubmit={handleCreateReservation} className="mb-6 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+            <FormField id="res-facility" label="Facility Venue" required error={resFieldErrors.facilityId}>
+              <Select
                 id="res-facility"
                 required
+                invalid={Boolean(resFieldErrors.facilityId)}
+                aria-describedby={getFieldDescribedBy("res-facility", resFieldErrors.facilityId)}
                 value={resFacilityId}
-                onChange={(e) => setResFacilityId(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setResFacilityId(e.target.value);
+                  setResFieldErrors((prev) => omitFieldError(prev, "facilityId"));
+                }}
               >
+                <option value="">Select facility venue...</option>
                 {activeFacilities.map((f) => (
                   <option key={f.id} value={f.id}>
                     {f.name}
                   </option>
                 ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="res-ministry" className="mb-1 block text-xs font-medium text-ink">
-                Ministry (optional)
-              </label>
-              <select
+              </Select>
+            </FormField>
+            <FormField
+              id="res-ministry"
+              label="Ministry"
+              optionalLabel={canManage ? "Optional" : undefined}
+              error={
+                resFieldErrors.ministryId ??
+                (!canManage && !userMinistryId
+                  ? "Your Ministry Lead account has no assigned ministry yet. Ask a Parish Admin to assign one before requesting rooms."
+                  : undefined)
+              }
+            >
+              <Select
                 id="res-ministry"
                 disabled={!canManage}
+                invalid={Boolean(resFieldErrors.ministryId)}
+                aria-describedby={getFieldDescribedBy("res-ministry", resFieldErrors.ministryId)}
                 value={!canManage ? (userMinistryId ?? "") : resMinistryId}
-                onChange={(e) => setResMinistryId(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5 disabled:bg-limestone"
+                onChange={(e) => {
+                  setResMinistryId(e.target.value);
+                  setResFieldErrors((prev) => omitFieldError(prev, "ministryId"));
+                }}
               >
-                {canManage && <option value="">Personal / Parishioner Request</option>}
+                {canManage ? (
+                  <option value="">Personal / Parishioner Request</option>
+                ) : !userMinistryId ? (
+                  <option value="">No assigned ministry</option>
+                ) : null}
                 {ministries.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.name}
                   </option>
                 ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="res-requester" className="mb-1 block text-xs font-medium text-ink">
-                Requester Name
-              </label>
-              <input
+              </Select>
+            </FormField>
+            <FormField id="res-requester" label="Requester Name" required error={resFieldErrors.requesterName}>
+              <Input
                 id="res-requester"
                 type="text"
                 required
                 minLength={2}
+                maxLength={120}
                 placeholder="Requester Full Name"
+                invalid={Boolean(resFieldErrors.requesterName)}
+                aria-describedby={getFieldDescribedBy("res-requester", resFieldErrors.requesterName)}
                 value={resRequesterName}
-                onChange={(e) => setResRequesterName(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setResRequesterName(e.target.value);
+                  setResFieldErrors((prev) => omitFieldError(prev, "requesterName"));
+                }}
               />
-            </div>
-            <div>
-              <label htmlFor="res-phone" className="mb-1 block text-xs font-medium text-ink">
-                Requester Phone
-              </label>
-              <input
+            </FormField>
+            <FormField id="res-phone" label="Requester Phone" required error={resFieldErrors.requesterPhone}>
+              <Input
                 id="res-phone"
                 type="tel"
                 required
                 minLength={5}
+                maxLength={40}
                 placeholder="+63 917 000 0000"
+                invalid={Boolean(resFieldErrors.requesterPhone)}
+                aria-describedby={getFieldDescribedBy("res-phone", resFieldErrors.requesterPhone)}
                 value={resRequesterPhone}
-                onChange={(e) => setResRequesterPhone(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setResRequesterPhone(e.target.value);
+                  setResFieldErrors((prev) => omitFieldError(prev, "requesterPhone"));
+                }}
               />
-            </div>
-            <div>
-              <label htmlFor="res-email" className="mb-1 block text-xs font-medium text-ink">
-                Requester Email (optional)
-              </label>
-              <input
+            </FormField>
+            <FormField id="res-email" label="Requester Email" optionalLabel="Optional" error={resFieldErrors.requesterEmail}>
+              <Input
                 id="res-email"
                 type="email"
                 placeholder="requester@example.com"
+                invalid={Boolean(resFieldErrors.requesterEmail)}
+                aria-describedby={getFieldDescribedBy("res-email", resFieldErrors.requesterEmail)}
                 value={resRequesterEmail}
-                onChange={(e) => setResRequesterEmail(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setResRequesterEmail(e.target.value);
+                  setResFieldErrors((prev) => omitFieldError(prev, "requesterEmail"));
+                }}
               />
-            </div>
-            <div>
-              <label htmlFor="res-date" className="mb-1 block text-xs font-medium text-ink">
-                Reservation Date (PHT)
-              </label>
-              <input
+            </FormField>
+            <FormField id="res-date" label="Start Date (PHT)" required error={resFieldErrors.startDate}>
+              <Input
                 id="res-date"
                 type="date"
                 required
+                invalid={Boolean(resFieldErrors.startDate)}
+                aria-describedby={getFieldDescribedBy("res-date", resFieldErrors.startDate)}
                 value={resDate}
-                onChange={(e) => setResDate(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setResDate(next);
+                  if (!resEndDateCustom) setResEndDate(next);
+                  setResFieldErrors((prev) => omitFieldError(prev, "startDate", "endDate"));
+                }}
               />
-            </div>
-            <div>
-              <label htmlFor="res-start" className="mb-1 block text-xs font-medium text-ink">
-                Start Time (PHT)
-              </label>
-              <input
+            </FormField>
+            <FormField id="res-end-date" label="End Date (PHT)" required error={resFieldErrors.endDate}>
+              <Input
+                id="res-end-date"
+                type="date"
+                required
+                min={resDate}
+                invalid={Boolean(resFieldErrors.endDate)}
+                aria-describedby={getFieldDescribedBy("res-end-date", resFieldErrors.endDate)}
+                value={resEndDate}
+                onChange={(e) => {
+                  setResEndDate(e.target.value);
+                  setResEndDateCustom(e.target.value !== resDate);
+                  setResFieldErrors((prev) => omitFieldError(prev, "endDate"));
+                }}
+              />
+            </FormField>
+            <FormField id="res-start" label="Start Time (PHT)" required error={resFieldErrors.startTime}>
+              <Input
                 id="res-start"
                 type="time"
                 required
+                invalid={Boolean(resFieldErrors.startTime)}
+                aria-describedby={getFieldDescribedBy("res-start", resFieldErrors.startTime)}
                 value={resStart}
-                onChange={(e) => setResStart(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setResStart(e.target.value);
+                  setResFieldErrors((prev) => omitFieldError(prev, "startTime", "endTime"));
+                }}
               />
-            </div>
-            <div>
-              <label htmlFor="res-end" className="mb-1 block text-xs font-medium text-ink">
-                End Time (PHT)
-              </label>
-              <input
+            </FormField>
+            <FormField id="res-end" label="End Time (PHT)" required error={resFieldErrors.endTime}>
+              <Input
                 id="res-end"
                 type="time"
                 required
+                invalid={Boolean(resFieldErrors.endTime)}
+                aria-describedby={getFieldDescribedBy("res-end", resFieldErrors.endTime)}
                 value={resEnd}
-                onChange={(e) => setResEnd(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setResEnd(e.target.value);
+                  setResFieldErrors((prev) => omitFieldError(prev, "endTime"));
+                }}
               />
-            </div>
-            <div className="sm:col-span-2">
-              <label htmlFor="res-purpose" className="mb-1 block text-xs font-medium text-ink">
-                Purpose
-              </label>
-              <input
+            </FormField>
+            <div className="sm:col-span-2 lg:col-span-3">
+              <FormField
                 id="res-purpose"
-                type="text"
+                label="Purpose"
                 required
-                minLength={3}
-                placeholder="Reservation Purpose"
-                value={resPurpose}
-                onChange={(e) => setResPurpose(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
-              />
+                error={resFieldErrors.purpose}
+                charCount={{ current: resPurpose.length, max: 500 }}
+              >
+                <Input
+                  id="res-purpose"
+                  type="text"
+                  required
+                  minLength={3}
+                  maxLength={500}
+                  placeholder="Reservation Purpose"
+                  invalid={Boolean(resFieldErrors.purpose)}
+                  aria-describedby={getFieldDescribedBy("res-purpose", resFieldErrors.purpose)}
+                  value={resPurpose}
+                  onChange={(e) => {
+                    setResPurpose(e.target.value);
+                    setResFieldErrors((prev) => omitFieldError(prev, "purpose"));
+                  }}
+                />
+              </FormField>
             </div>
-            {canManage && (
-              <div className="flex items-end pb-2">
-                <label htmlFor="res-approve-now" className="flex items-center gap-2 text-xs font-medium text-ink">
-                  <input
-                    id="res-approve-now"
-                    type="checkbox"
-                    checked={resApproveNow}
-                    onChange={(e) => setResApproveNow(e.target.checked)}
-                    className="h-4 w-4 rounded border-chiseled"
-                  />
-                  Approve immediately
-                </label>
-              </div>
-            )}
-            <div className="flex items-end">
+            <div className="flex flex-wrap items-center justify-between gap-3 sm:col-span-2 lg:col-span-4">
+              {canManage ? (
+                <CheckboxCard
+                  id="res-approve-now"
+                  label="Approve immediately"
+                  checked={resApproveNow}
+                  onChange={(e) => setResApproveNow(e.target.checked)}
+                />
+              ) : (
+                <span />
+              )}
               <button
                 type="submit"
-                disabled={resCreating || activeFacilities.length === 0}
+                disabled={resCreating || activeFacilities.length === 0 || (!canManage && !userMinistryId)}
                 className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-umber px-5 py-2.5 font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
               >
                 {resCreating ? (
@@ -1328,16 +1719,8 @@ export default function AdminFacilitiesPage() {
 
         {(resError || resNotice) && (
           <div className="mb-4 space-y-2">
-            {resError && (
-              <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
-                {resError}
-              </p>
-            )}
-            {resNotice && (
-              <p role="status" className="rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
-                {resNotice}
-              </p>
-            )}
+            {resError && <FormAlert tone="error">{resError}</FormAlert>}
+            {resNotice && <FormAlert tone="success">{resNotice}</FormAlert>}
           </div>
         )}
 
@@ -1366,7 +1749,12 @@ export default function AdminFacilitiesPage() {
                 </tr>
               ) : (
                 reservations.map((r) => {
-                  const isTerminal = r.status === "COMPLETED";
+                  const isTerminal =
+                    r.status === "COMPLETED" ||
+                    r.status === "CANCELLED" ||
+                    r.status === "DECLINED";
+                  const isFinalized =
+                    r.status === "COMPLETED" || (isTerminal && r.officialReceiptId !== null);
                   return (
                     <tr key={r.id} className="transition-colors hover:bg-limestone">
                       <td className="py-3 pr-4 font-mono text-ink">{r.trackingCode}</td>
@@ -1393,7 +1781,7 @@ export default function AdminFacilitiesPage() {
                       </td>
                       {canManage && (
                         <td className="py-3">
-                          {isTerminal ? (
+                          {isFinalized ? (
                             <span className="text-xs font-medium text-muted-stone">Finalized</span>
                           ) : (
                             <div className="flex flex-wrap gap-2">
@@ -1468,393 +1856,421 @@ export default function AdminFacilitiesPage() {
         )}
       </Card>
 
-      {editingFac && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!editFacBusy) setEditingFac(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-facility-title"
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
+      <FormModal
+        open={editingFac !== null}
+        title="Edit Facility"
+        busy={editFacBusy}
+        size="md"
+        onClose={() => setEditingFac(null)}
+      >
+        <form noValidate onSubmit={submitEditFacility} className="space-y-4 text-sm">
+          <FormField
+            id="edit-fac-name"
+            label="Facility Name"
+            required
+            error={editFacFieldErrors.name}
+            charCount={{ current: editFacName.length, max: 120 }}
           >
-            <h2 id="edit-facility-title" className="font-serif text-xl font-normal text-ink">
-              Edit Facility
-            </h2>
-            <form onSubmit={submitEditFacility} className="mt-5 space-y-4 text-sm">
-              <div>
-                <label htmlFor="edit-fac-name" className="mb-1 block text-xs font-medium text-ink">
-                  Facility Name
-                </label>
-                <input
-                  id="edit-fac-name"
-                  type="text"
-                  required
-                  minLength={2}
-                  maxLength={120}
-                  value={editFacName}
-                  onChange={(e) => setEditFacName(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="edit-fac-capacity" className="mb-1 block text-xs font-medium text-ink">
-                    Capacity (optional)
-                  </label>
-                  <input
-                    id="edit-fac-capacity"
-                    type="number"
-                    min="1"
-                    step="1"
-                    value={editFacCapacity}
-                    onChange={(e) => setEditFacCapacity(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="edit-fac-fee" className="mb-1 block text-xs font-medium text-ink">
-                    Suggested Fee (PHP)
-                  </label>
-                  <input
-                    id="edit-fac-fee"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={editFacFeePhp}
-                    onChange={(e) => setEditFacFeePhp(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  />
-                </div>
-              </div>
-              <label htmlFor="edit-fac-public" className="flex items-center gap-2 text-xs font-medium text-ink">
-                <input
-                  id="edit-fac-public"
-                  type="checkbox"
-                  checked={editFacPublic}
-                  onChange={(e) => setEditFacPublic(e.target.checked)}
-                  className="h-4 w-4 rounded border-chiseled"
-                />
-                Publicly Bookable
-              </label>
-
-              {editFacError && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2.5 text-xs text-crimson-deep"
-                >
-                  {editFacError}
-                </p>
-              )}
-
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  disabled={editFacBusy}
-                  onClick={() => setEditingFac(null)}
-                  className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={editFacBusy}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
-                >
-                  {editFacBusy ? (
-                    <>
-                      <Spinner className="h-3.5 w-3.5" />
-                      <span>Saving...</span>
-                    </>
-                  ) : (
-                    "Save Facility"
-                  )}
-                </button>
-              </div>
-            </form>
+            <Input
+              id="edit-fac-name"
+              type="text"
+              required
+              minLength={2}
+              maxLength={120}
+              invalid={Boolean(editFacFieldErrors.name)}
+              aria-describedby={getFieldDescribedBy("edit-fac-name", editFacFieldErrors.name)}
+              value={editFacName}
+              onChange={(e) => {
+                setEditFacName(e.target.value);
+                setEditFacFieldErrors((prev) => omitFieldError(prev, "name"));
+              }}
+            />
+          </FormField>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField
+              id="edit-fac-capacity"
+              label="Capacity"
+              optionalLabel="Optional"
+              error={editFacFieldErrors.capacity}
+            >
+              <Input
+                id="edit-fac-capacity"
+                type="number"
+                min={1}
+                max={100000}
+                step="1"
+                hideNumberSpinners
+                invalid={Boolean(editFacFieldErrors.capacity)}
+                aria-describedby={getFieldDescribedBy("edit-fac-capacity", editFacFieldErrors.capacity)}
+                value={editFacCapacity}
+                onChange={(e) => {
+                  setEditFacCapacity(e.target.value);
+                  setEditFacFieldErrors((prev) => omitFieldError(prev, "capacity"));
+                }}
+              />
+            </FormField>
+            <FormField id="edit-fac-fee" label="Suggested Fee (PHP)" error={editFacFieldErrors.fee}>
+              <Input
+                id="edit-fac-fee"
+                type="number"
+                min="0"
+                step="0.01"
+                leftAdornment="₱"
+                hideNumberSpinners
+                invalid={Boolean(editFacFieldErrors.fee)}
+                aria-describedby={getFieldDescribedBy("edit-fac-fee", editFacFieldErrors.fee)}
+                value={editFacFeePhp}
+                onChange={(e) => {
+                  setEditFacFeePhp(e.target.value);
+                  setEditFacFieldErrors((prev) => omitFieldError(prev, "fee"));
+                }}
+              />
+            </FormField>
           </div>
-        </div>
-      )}
+          <CheckboxCard
+            id="edit-fac-public"
+            label="Publicly Bookable"
+            checked={editFacPublic}
+            onChange={(e) => setEditFacPublic(e.target.checked)}
+          />
 
-      {editingEvent && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!editEventBusy) setEditingEvent(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-event-title"
-            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2 id="edit-event-title" className="font-serif text-xl font-normal text-ink">
-              Edit Parish Event
-            </h2>
-            <form onSubmit={submitEditEvent} className="mt-5 grid gap-3 text-sm sm:grid-cols-2">
-              <div className="sm:col-span-2">
-                <label htmlFor="edit-ev-title" className="mb-1 block text-xs font-medium text-ink">
-                  Event Title
-                </label>
-                <input
-                  id="edit-ev-title"
-                  type="text"
-                  required
-                  minLength={2}
-                  value={editEventTitle}
-                  onChange={(e) => setEditEventTitle(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-ev-date" className="mb-1 block text-xs font-medium text-ink">
-                  Event Date (PHT)
-                </label>
-                <input
-                  id="edit-ev-date"
-                  type="date"
-                  required
-                  value={editEventDate}
-                  onChange={(e) => setEditEventDate(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label htmlFor="edit-ev-start" className="mb-1 block text-xs font-medium text-ink">
-                    Start (PHT)
-                  </label>
-                  <input
-                    id="edit-ev-start"
-                    type="time"
-                    required
-                    value={editEventStart}
-                    onChange={(e) => setEditEventStart(e.target.value)}
-                    className="w-full rounded-xl border px-3 py-2"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="edit-ev-end" className="mb-1 block text-xs font-medium text-ink">
-                    End (PHT)
-                  </label>
-                  <input
-                    id="edit-ev-end"
-                    type="time"
-                    required
-                    value={editEventEnd}
-                    onChange={(e) => setEditEventEnd(e.target.value)}
-                    className="w-full rounded-xl border px-3 py-2"
-                  />
-                </div>
-              </div>
-              <div>
-                <label htmlFor="edit-ev-facility" className="mb-1 block text-xs font-medium text-ink">
-                  Venue (optional)
-                </label>
-                <select
-                  id="edit-ev-facility"
-                  value={editEventFacilityId}
-                  onChange={(e) => setEditEventFacilityId(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                >
-                  <option value="">No specific venue</option>
-                  {activeFacilities.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}
+          {editFacError && <FormAlert tone="error">{editFacError}</FormAlert>}
+
+          <div className="flex flex-wrap justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={editFacBusy}
+              onClick={() => setEditingFac(null)}
+              className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={editFacBusy}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+            >
+              {editFacBusy ? (
+                <>
+                  <Spinner className="h-3.5 w-3.5" />
+                  <span>Saving...</span>
+                </>
+              ) : (
+                "Save Facility"
+              )}
+            </button>
+          </div>
+        </form>
+      </FormModal>
+
+      <FormModal
+        open={editingEvent !== null}
+        title="Edit Parish Event"
+        busy={editEventBusy}
+        size="lg"
+        onClose={() => setEditingEvent(null)}
+      >
+        <form noValidate onSubmit={submitEditEvent} className="grid gap-4 text-sm sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <FormField id="edit-ev-title" label="Event Title" required error={editEventFieldErrors.title}>
+              <Input
+                id="edit-ev-title"
+                type="text"
+                required
+                minLength={2}
+                maxLength={140}
+                invalid={Boolean(editEventFieldErrors.title)}
+                aria-describedby={getFieldDescribedBy("edit-ev-title", editEventFieldErrors.title)}
+                value={editEventTitle}
+                onChange={(e) => {
+                  setEditEventTitle(e.target.value);
+                  setEditEventFieldErrors((prev) => omitFieldError(prev, "title"));
+                }}
+              />
+            </FormField>
+          </div>
+          <div className="grid gap-4 sm:col-span-2 sm:grid-cols-2">
+            <FormField id="edit-ev-date" label="Start Date (PHT)" required error={editEventFieldErrors.startDate}>
+              <Input
+                id="edit-ev-date"
+                type="date"
+                required
+                invalid={Boolean(editEventFieldErrors.startDate)}
+                aria-describedby={getFieldDescribedBy("edit-ev-date", editEventFieldErrors.startDate)}
+                value={editEventDate}
+                onChange={(e) => {
+                  const prevDate = editEventDate;
+                  const nextDate = e.target.value;
+                  setEditEventDate(nextDate);
+                  if (editEventEndDate === prevDate) {
+                    setEditEventEndDate(nextDate);
+                  }
+                  setEditEventFieldErrors((prev) => omitFieldError(prev, "startDate", "endDate"));
+                }}
+              />
+            </FormField>
+            <FormField id="edit-ev-end-date" label="End Date (PHT)" required error={editEventFieldErrors.endDate}>
+              <Input
+                id="edit-ev-end-date"
+                type="date"
+                required
+                min={editEventDate}
+                invalid={Boolean(editEventFieldErrors.endDate)}
+                aria-describedby={getFieldDescribedBy("edit-ev-end-date", editEventFieldErrors.endDate)}
+                value={editEventEndDate}
+                onChange={(e) => {
+                  setEditEventEndDate(e.target.value);
+                  setEditEventFieldErrors((prev) => omitFieldError(prev, "endDate"));
+                }}
+              />
+            </FormField>
+          </div>
+          <div className="grid gap-4 sm:col-span-2 sm:grid-cols-2">
+            <FormField id="edit-ev-start" label="Start (PHT)" required error={editEventFieldErrors.startTime}>
+              <Input
+                id="edit-ev-start"
+                type="time"
+                required
+                invalid={Boolean(editEventFieldErrors.startTime)}
+                aria-describedby={getFieldDescribedBy("edit-ev-start", editEventFieldErrors.startTime)}
+                value={editEventStart}
+                onChange={(e) => {
+                  setEditEventStart(e.target.value);
+                  setEditEventFieldErrors((prev) => omitFieldError(prev, "startTime", "endTime"));
+                }}
+              />
+            </FormField>
+            <FormField id="edit-ev-end" label="End (PHT)" required error={editEventFieldErrors.endTime}>
+              <Input
+                id="edit-ev-end"
+                type="time"
+                required
+                invalid={Boolean(editEventFieldErrors.endTime)}
+                aria-describedby={getFieldDescribedBy("edit-ev-end", editEventFieldErrors.endTime)}
+                value={editEventEnd}
+                onChange={(e) => {
+                  setEditEventEnd(e.target.value);
+                  setEditEventFieldErrors((prev) => omitFieldError(prev, "endTime"));
+                }}
+              />
+            </FormField>
+          </div>
+          <FormField id="edit-ev-facility" label="Venue" optionalLabel="Optional">
+            <Select
+              id="edit-ev-facility"
+              value={editEventFacilityId}
+              onChange={(e) => setEditEventFacilityId(e.target.value)}
+            >
+              <option value="">No specific venue</option>
+              {editEventFacilityId &&
+                !activeFacilities.some((f) => f.id === editEventFacilityId) &&
+                (() => {
+                  const inactiveFac = facilities.find((f) => f.id === editEventFacilityId);
+                  return inactiveFac ? (
+                    <option key={inactiveFac.id} value={inactiveFac.id}>
+                      {inactiveFac.name} (Inactive)
                     </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="edit-ev-ministry" className="mb-1 block text-xs font-medium text-ink">
-                  Ministry (optional)
-                </label>
-                <select
-                  id="edit-ev-ministry"
-                  value={editEventMinistryId}
-                  onChange={(e) => setEditEventMinistryId(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                >
-                  <option value="">Parish-wide</option>
-                  {ministries.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="sm:col-span-2">
-                <label htmlFor="edit-ev-desc" className="mb-1 block text-xs font-medium text-ink">
-                  Description
-                </label>
-                <textarea
-                  id="edit-ev-desc"
-                  rows={3}
-                  required
-                  minLength={2}
-                  value={editEventDesc}
-                  onChange={(e) => setEditEventDesc(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <label htmlFor="edit-ev-public" className="flex items-center gap-2 text-xs font-medium text-ink sm:col-span-2">
-                <input
-                  id="edit-ev-public"
-                  type="checkbox"
-                  checked={editEventPublic}
-                  onChange={(e) => setEditEventPublic(e.target.checked)}
-                  className="h-4 w-4 rounded border-chiseled"
-                />
-                Publicly Visible
-              </label>
-
-              {editEventError && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2.5 text-xs text-crimson-deep sm:col-span-2"
-                >
-                  {editEventError}
-                </p>
-              )}
-
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2 sm:col-span-2">
-                <button
-                  type="button"
-                  disabled={editEventBusy}
-                  onClick={() => setEditingEvent(null)}
-                  className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={editEventBusy}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
-                >
-                  {editEventBusy ? (
-                    <>
-                      <Spinner className="h-3.5 w-3.5" />
-                      <span>Saving...</span>
-                    </>
-                  ) : (
-                    "Save Event"
-                  )}
-                </button>
-              </div>
-            </form>
+                  ) : null;
+                })()}
+              {activeFacilities.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+          <FormField id="edit-ev-ministry" label="Ministry" optionalLabel="Optional">
+            <Select
+              id="edit-ev-ministry"
+              value={editEventMinistryId}
+              onChange={(e) => setEditEventMinistryId(e.target.value)}
+            >
+              <option value="">Parish-wide</option>
+              {ministries.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+          <div className="sm:col-span-2">
+            <FormField
+              id="edit-ev-desc"
+              label="Description"
+              required
+              error={editEventFieldErrors.description}
+              charCount={{ current: editEventDesc.length, max: 2000 }}
+            >
+              <Textarea
+                id="edit-ev-desc"
+                rows={3}
+                required
+                minLength={2}
+                maxLength={2000}
+                invalid={Boolean(editEventFieldErrors.description)}
+                aria-describedby={getFieldDescribedBy("edit-ev-desc", editEventFieldErrors.description)}
+                value={editEventDesc}
+                onChange={(e) => {
+                  setEditEventDesc(e.target.value);
+                  setEditEventFieldErrors((prev) => omitFieldError(prev, "description"));
+                }}
+              />
+            </FormField>
           </div>
-        </div>
-      )}
-
-      {approvingRes && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!approveBusy) setApprovingRes(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="approve-res-title"
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2 id="approve-res-title" className="font-serif text-xl font-normal text-ink">
-              Approve Facility Reservation ({approvingRes.trackingCode})
-            </h2>
-            <p className="mt-1.5 text-xs text-muted-stone">
-              {approvingRes.facilityName ?? "Facility"} · {approvingRes.requesterName}
-            </p>
-            <form onSubmit={submitApproveReservation} className="mt-5 space-y-4 text-sm">
-              <div>
-                <label htmlFor="approve-res-date" className="mb-1 block text-xs font-medium text-ink">
-                  Confirmed Date (PHT)
-                </label>
-                <input
-                  id="approve-res-date"
-                  type="date"
-                  required
-                  value={approveDate}
-                  onChange={(e) => setApproveDate(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2.5"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="approve-res-start" className="mb-1 block text-xs font-medium text-ink">
-                    Start Time (PHT)
-                  </label>
-                  <input
-                    id="approve-res-start"
-                    type="time"
-                    required
-                    value={approveStart}
-                    onChange={(e) => setApproveStart(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="approve-res-end" className="mb-1 block text-xs font-medium text-ink">
-                    End Time (PHT)
-                  </label>
-                  <input
-                    id="approve-res-end"
-                    type="time"
-                    required
-                    value={approveEnd}
-                    onChange={(e) => setApproveEnd(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2.5"
-                  />
-                </div>
-              </div>
-
-              {approveError && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2.5 text-xs text-crimson-deep"
-                >
-                  {approveError}
-                </p>
-              )}
-
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  disabled={approveBusy}
-                  onClick={() => setApprovingRes(null)}
-                  className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={approveBusy}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-olive px-4 py-2 text-xs font-semibold text-walnut-ink hover:opacity-90 disabled:opacity-60"
-                >
-                  {approveBusy ? (
-                    <>
-                      <Spinner className="h-3.5 w-3.5" />
-                      <span>Saving...</span>
-                    </>
-                  ) : (
-                    "Confirm Approval"
-                  )}
-                </button>
-              </div>
-            </form>
+          <div className="sm:col-span-2">
+            <CheckboxCard
+              id="edit-ev-public"
+              label="Publicly Visible"
+              checked={editEventPublic}
+              onChange={(e) => setEditEventPublic(e.target.checked)}
+            />
           </div>
-        </div>
-      )}
+
+          {editEventError && (
+            <div className="sm:col-span-2">
+              <FormAlert tone="error">{editEventError}</FormAlert>
+            </div>
+          )}
+
+          <div className="flex flex-wrap justify-end gap-2.5 pt-2 sm:col-span-2">
+            <button
+              type="button"
+              disabled={editEventBusy}
+              onClick={() => setEditingEvent(null)}
+              className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={editEventBusy}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+            >
+              {editEventBusy ? (
+                <>
+                  <Spinner className="h-3.5 w-3.5" />
+                  <span>Saving...</span>
+                </>
+              ) : (
+                "Save Event"
+              )}
+            </button>
+          </div>
+        </form>
+      </FormModal>
+
+      <FormModal
+        open={approvingRes !== null}
+        title={
+          approvingRes
+            ? `Approve Facility Reservation (${approvingRes.trackingCode})`
+            : "Approve Facility Reservation"
+        }
+        subtitle={
+          approvingRes
+            ? `${approvingRes.facilityName ?? "Facility"} · ${approvingRes.requesterName}`
+            : undefined
+        }
+        busy={approveBusy}
+        size="md"
+        onClose={() => setApprovingRes(null)}
+      >
+        <form noValidate onSubmit={submitApproveReservation} className="space-y-4 text-sm">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField id="approve-res-date" label="Start Date (PHT)" required error={approveFieldErrors.startDate}>
+              <Input
+                id="approve-res-date"
+                type="date"
+                required
+                invalid={Boolean(approveFieldErrors.startDate)}
+                aria-describedby={getFieldDescribedBy("approve-res-date", approveFieldErrors.startDate)}
+                value={approveDate}
+                onChange={(e) => {
+                  const prevDate = approveDate;
+                  const nextDate = e.target.value;
+                  setApproveDate(nextDate);
+                  if (approveEndDate === prevDate) {
+                    setApproveEndDate(nextDate);
+                  }
+                  setApproveFieldErrors((prev) => omitFieldError(prev, "startDate", "endDate"));
+                }}
+              />
+            </FormField>
+            <FormField id="approve-res-end-date" label="End Date (PHT)" required error={approveFieldErrors.endDate}>
+              <Input
+                id="approve-res-end-date"
+                type="date"
+                required
+                min={approveDate}
+                invalid={Boolean(approveFieldErrors.endDate)}
+                aria-describedby={getFieldDescribedBy("approve-res-end-date", approveFieldErrors.endDate)}
+                value={approveEndDate}
+                onChange={(e) => {
+                  setApproveEndDate(e.target.value);
+                  setApproveFieldErrors((prev) => omitFieldError(prev, "endDate"));
+                }}
+              />
+            </FormField>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField id="approve-res-start" label="Start Time (PHT)" required error={approveFieldErrors.startTime}>
+              <Input
+                id="approve-res-start"
+                type="time"
+                required
+                invalid={Boolean(approveFieldErrors.startTime)}
+                aria-describedby={getFieldDescribedBy("approve-res-start", approveFieldErrors.startTime)}
+                value={approveStart}
+                onChange={(e) => {
+                  setApproveStart(e.target.value);
+                  setApproveFieldErrors((prev) => omitFieldError(prev, "startTime", "endTime"));
+                }}
+              />
+            </FormField>
+            <FormField id="approve-res-end" label="End Time (PHT)" required error={approveFieldErrors.endTime}>
+              <Input
+                id="approve-res-end"
+                type="time"
+                required
+                invalid={Boolean(approveFieldErrors.endTime)}
+                aria-describedby={getFieldDescribedBy("approve-res-end", approveFieldErrors.endTime)}
+                value={approveEnd}
+                onChange={(e) => {
+                  setApproveEnd(e.target.value);
+                  setApproveFieldErrors((prev) => omitFieldError(prev, "endTime"));
+                }}
+              />
+            </FormField>
+          </div>
+
+          {approveError && <FormAlert tone="error">{approveError}</FormAlert>}
+
+          <div className="flex flex-wrap justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={approveBusy}
+              onClick={() => setApprovingRes(null)}
+              className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={approveBusy}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-olive px-4 py-2 text-xs font-semibold text-walnut-ink hover:opacity-90 disabled:opacity-60"
+            >
+              {approveBusy ? (
+                <>
+                  <Spinner className="h-3.5 w-3.5" />
+                  <span>Saving...</span>
+                </>
+              ) : (
+                "Confirm Approval"
+              )}
+            </button>
+          </div>
+        </form>
+      </FormModal>
 
       <ConfirmDialog
         open={confirmState !== null}

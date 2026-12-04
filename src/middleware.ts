@@ -55,6 +55,9 @@ export function middleware(req: NextRequest) {
 
   const requestHeaders = new Headers(req.headers);
   requestHeaders.set("x-pathname", path);
+  if (req.nextUrl.search) {
+    requestHeaders.set("x-search", req.nextUrl.search);
+  }
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   return applySecurityHeaders(response);
 }

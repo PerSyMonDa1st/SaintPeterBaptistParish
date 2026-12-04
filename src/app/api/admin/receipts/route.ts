@@ -1,11 +1,12 @@
 import { NextRequest } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, getTableColumns } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { funds } from "@/db/schema/finance";
+import { funds, officialReceipts } from "@/db/schema/finance";
 import { writeAuditLog } from "@/lib/audit";
-import { hasCapability, requireStaffUser } from "@/lib/auth/rbac";
+import { hasCapability, requireStaffCapability, requireStaffUser } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
+import { MAX_CENTAVOS } from "@/lib/finance/centavos";
 import { postLedgerEntry } from "@/lib/finance/ledger";
 import { issueOfficialReceipt } from "@/lib/finance/receipts";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
@@ -16,10 +17,35 @@ const createReceiptSchema = z.object({
   sourceId: z.string().uuid().nullable().optional(),
   fundId: z.string().uuid(),
   payerName: z.string().trim().min(2).max(160),
-  amountCentavos: z.number().int().positive(),
+  amountCentavos: z.number().int().positive().max(MAX_CENTAVOS),
   paymentMethod: z.enum(["CASH", "GCASH", "MAYA", "QRPH", "CARD", "BANK_TRANSFER"]),
   description: z.string().trim().max(300).nullable().optional(),
 });
+
+export async function GET(req: NextRequest) {
+  try {
+    const user = await requireStaffCapability(req, "receipts:read");
+    const db = getDb();
+    const receiptRows = await db
+      .select({
+        ...getTableColumns(officialReceipts),
+        fundName: funds.name,
+      })
+      .from(officialReceipts)
+      .leftJoin(funds, eq(officialReceipts.fundId, funds.id))
+      .orderBy(desc(officialReceipts.issuedAt))
+      .limit(100);
+
+    return jsonOk({
+      receipts: receiptRows,
+      canIssueReceipt:
+        hasCapability(user.role, "giving:walkin") || hasCapability(user.role, "finance:expenses"),
+      canVoidReceipt: hasCapability(user.role, "receipts:void"),
+    });
+  } catch (err) {
+    return jsonError(err);
+  }
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -55,7 +81,7 @@ export async function POST(req: NextRequest) {
         originNode,
       });
 
-      const desc = body.description?.trim()
+      const descText = body.description?.trim()
         ? body.description.trim()
         : `${body.sourceType} receipt ${issued.orNumber} from ${body.payerName}`;
 
@@ -67,7 +93,7 @@ export async function POST(req: NextRequest) {
         amountCentavos: body.amountCentavos,
         referenceType: "OFFICIAL_RECEIPT",
         referenceId: issued.id,
-        description: desc,
+        description: descText,
         recordedBy: user.id,
         originNode,
       });

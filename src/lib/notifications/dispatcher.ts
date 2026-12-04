@@ -1,6 +1,8 @@
 import { eq } from "drizzle-orm";
 import { getDb, getPool } from "@/db";
 import { notificationOutbox } from "@/db/schema/documents-notifications";
+import { getEnv } from "@/lib/env";
+import { emitOutboxEvent } from "@/lib/sync/outbox";
 import { createEmailProvider, renderEmailTemplate } from "./providers";
 
 const MAX_ATTEMPTS = 5;
@@ -22,13 +24,16 @@ export async function processNotificationOutboxOnce(
   const claimed = await pool.query<ClaimedNotificationRow>(
     `
       UPDATE notification_outbox
-      SET status = 'SENDING'
+      SET status = 'SENDING', claimed_at = now()
       WHERE id IN (
         SELECT id
         FROM notification_outbox
         WHERE channel = 'EMAIL'
-          AND status = 'PENDING'
           AND attempt_count < $1
+          AND (
+            status = 'PENDING'
+            OR (status = 'SENDING' AND (claimed_at IS NULL OR claimed_at < now() - interval '5 minutes'))
+          )
         ORDER BY created_at ASC
         LIMIT $2
         FOR UPDATE SKIP LOCKED
@@ -43,6 +48,7 @@ export async function processNotificationOutboxOnce(
   }
 
   const db = getDb();
+  const originNode = getEnv().NODE_ORIGIN;
   const provider = createEmailProvider();
   let sent = 0;
   let failed = 0;
@@ -58,26 +64,85 @@ export async function processNotificationOutboxOnce(
           text: rendered.text,
         });
 
-        await db
-          .update(notificationOutbox)
-          .set({
-            status: "SENT",
-            providerMessageId: result.providerMessageId,
-            sentAt: new Date(),
-            lastError: null,
-          })
-          .where(eq(notificationOutbox.id, item.id));
+        await db.transaction(async (tx) => {
+          const [updated] = await tx
+            .update(notificationOutbox)
+            .set({
+              status: "SENT",
+              providerMessageId: result.providerMessageId,
+              sentAt: new Date(),
+              claimedAt: null,
+              lastError: null,
+            })
+            .where(eq(notificationOutbox.id, item.id))
+            .returning();
+
+          if (updated) {
+            await emitOutboxEvent(tx, {
+              entityType: "notification_outbox",
+              entityId: updated.id,
+              operation: "STATE_TRANSITION",
+              originNode,
+              payload: {
+                id: updated.id,
+                dedupeKey: updated.dedupeKey,
+                channel: updated.channel,
+                recipient: updated.recipient,
+                templateName: updated.templateName,
+                templateVars: updated.templateVars,
+                status: updated.status,
+                attemptCount: updated.attemptCount,
+                providerMessageId: updated.providerMessageId,
+                lastError: updated.lastError,
+                sentAt: updated.sentAt?.toISOString() ?? null,
+                originNode: updated.originNode,
+                createdAt: updated.createdAt.toISOString(),
+              },
+            });
+          }
+        });
         sent++;
       } catch (err) {
         const nextAttempts = Number(item.attempt_count ?? 0) + 1;
-        await db
-          .update(notificationOutbox)
-          .set({
-            attemptCount: nextAttempts,
-            status: nextAttempts >= MAX_ATTEMPTS ? "FAILED_PERMANENT" : "PENDING",
-            lastError: err instanceof Error ? err.message : String(err),
-          })
-          .where(eq(notificationOutbox.id, item.id));
+        const nextStatus = nextAttempts >= MAX_ATTEMPTS ? "FAILED_PERMANENT" : "PENDING";
+        const errorMsg = err instanceof Error ? err.message : String(err);
+
+        await db.transaction(async (tx) => {
+          const [updated] = await tx
+            .update(notificationOutbox)
+            .set({
+              attemptCount: nextAttempts,
+              status: nextStatus,
+              claimedAt: null,
+              lastError: errorMsg,
+            })
+            .where(eq(notificationOutbox.id, item.id))
+            .returning();
+
+          if (updated && nextStatus === "FAILED_PERMANENT") {
+            await emitOutboxEvent(tx, {
+              entityType: "notification_outbox",
+              entityId: updated.id,
+              operation: "STATE_TRANSITION",
+              originNode,
+              payload: {
+                id: updated.id,
+                dedupeKey: updated.dedupeKey,
+                channel: updated.channel,
+                recipient: updated.recipient,
+                templateName: updated.templateName,
+                templateVars: updated.templateVars,
+                status: updated.status,
+                attemptCount: updated.attemptCount,
+                providerMessageId: updated.providerMessageId,
+                lastError: updated.lastError,
+                sentAt: updated.sentAt?.toISOString() ?? null,
+                originNode: updated.originNode,
+                createdAt: updated.createdAt.toISOString(),
+              },
+            });
+          }
+        });
         failed++;
       }
     }

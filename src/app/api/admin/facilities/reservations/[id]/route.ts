@@ -1,13 +1,14 @@
 import { NextRequest } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
+import { facilities } from "@/db/schema/base-lookup";
 import { toTstzRange } from "@/db/schema/common";
 import { facilityReservations } from "@/db/schema/facilities-registry";
 import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
-import { HttpError, jsonError, jsonOk } from "@/lib/http";
+import { extractPgCode, HttpError, jsonError, jsonOk } from "@/lib/http";
 import { enqueueNotification } from "@/lib/notifications/enqueue";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 import { isValidUuid } from "@/lib/time-slots";
@@ -38,7 +39,10 @@ export async function GET(
     const existing = rows[0];
     if (!existing) throw new HttpError(404, "Facility reservation not found");
 
-    if (user.role === "MINISTRY_LEAD" && existing.ministryId !== user.ministryId) {
+    if (
+      user.role === "MINISTRY_LEAD" &&
+      (!user.ministryId || existing.ministryId !== user.ministryId)
+    ) {
       throw new HttpError(403, "Forbidden for reservations outside your ministry");
     }
 
@@ -89,6 +93,14 @@ export async function PATCH(
 
       let confirmedSlot = existing.confirmedSlot;
       if (body.status === "APPROVED") {
+        const activeFacility = await tx
+          .select({ id: facilities.id })
+          .from(facilities)
+          .where(and(eq(facilities.id, existing.facilityId), eq(facilities.isActive, true)))
+          .limit(1);
+        if (!activeFacility[0]) {
+          throw new HttpError(409, "Cannot approve reservation for an inactive facility");
+        }
         confirmedSlot =
           body.startIso && body.endIso
             ? toTstzRange(body.startIso, body.endIso)
@@ -184,20 +196,27 @@ export async function DELETE(
         throw new HttpError(409, "Cannot delete a facility reservation linked to an Official Receipt");
       }
 
-      await tx.delete(facilityReservations).where(eq(facilityReservations.id, id));
+      try {
+        await tx.delete(facilityReservations).where(eq(facilityReservations.id, id));
+      } catch (err) {
+        if (extractPgCode(err) === "23503") {
+          throw new HttpError(
+            409,
+            "Cannot delete a facility reservation referenced by other financial or parish records."
+          );
+        }
+        throw err;
+      }
 
       await emitOutboxEvent(tx, {
         entityType: "facility_reservations",
         entityId: id,
-        operation: "STATE_TRANSITION",
+        operation: "UPSERT",
         originNode,
         payload: {
-          ...existing,
-          status: "CANCELLED",
-          confirmedSlot: null,
-          version: existing.version + 1,
+          id,
+          _deleted: true,
           updatedAt: now.toISOString(),
-          createdAt: existing.createdAt.toISOString(),
         },
       });
 

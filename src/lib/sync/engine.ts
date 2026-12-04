@@ -310,11 +310,28 @@ export async function runLocalToCloudHttpSync(db: AppDb): Promise<SyncCycleSumma
       if (sha256Hex(buf) !== expectedSha256Hex) continue;
 
       await putObjectBytes(att.storageKey, buf);
-      await db
-        .update(documentAttachments)
-        .set({ localSyncedAt: new Date() })
-        .where(eq(documentAttachments.id, att.id));
-      downloadedBlobs++;
+
+      const ackBody = JSON.stringify({
+        attachmentId: att.id,
+        side: "local",
+        sha256Hex: expectedSha256Hex,
+      });
+      const ackRes = await fetch(`${baseUrl}/api/sync/blobs/ack`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...signSyncRequest("POST", "/api/sync/blobs/ack", ackBody),
+        },
+        body: ackBody,
+      });
+
+      if (ackRes.ok) {
+        await db
+          .update(documentAttachments)
+          .set({ localSyncedAt: new Date() })
+          .where(eq(documentAttachments.id, att.id));
+        downloadedBlobs++;
+      }
     }
 
     return { pushedEvents, pulledEvents, uploadedBlobs, downloadedBlobs, conflictsDetected };

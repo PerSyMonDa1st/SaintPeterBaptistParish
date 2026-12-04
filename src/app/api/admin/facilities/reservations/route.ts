@@ -69,10 +69,10 @@ export async function POST(req: NextRequest) {
       const minRows = await db
         .select({ id: ministries.id })
         .from(ministries)
-        .where(eq(ministries.id, ministryId))
+        .where(and(eq(ministries.id, ministryId), eq(ministries.isActive, true)))
         .limit(1);
       if (!minRows[0]) {
-        throw new HttpError(404, "Selected ministry not found");
+        throw new HttpError(404, "Selected ministry not found or inactive");
       }
     }
 

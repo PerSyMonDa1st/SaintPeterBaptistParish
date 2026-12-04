@@ -102,7 +102,12 @@ export function assertSameOrigin(req: NextRequest): void {
 
   const host = req.headers.get("host");
   const expectedBase = new URL(getEnv().APP_BASE_URL);
-  const originUrl = new URL(origin);
+  let originUrl: URL;
+  try {
+    originUrl = new URL(origin);
+  } catch {
+    throw new HttpError(403, "Invalid CSRF origin header");
+  }
   if (originUrl.host !== host && originUrl.host !== expectedBase.host) {
     throw new HttpError(403, "CSRF origin check failed");
   }

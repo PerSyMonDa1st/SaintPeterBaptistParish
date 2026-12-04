@@ -76,61 +76,62 @@ export function FileDropzone({
 
   return (
     <div className={cn("min-w-0", className)}>
-      <input
-        ref={inputRef}
-        id={id}
-        type="file"
-        accept={accept}
-        disabled={disabled}
-        aria-invalid={invalid ? "true" : undefined}
-        aria-describedby={describedBy}
-        onChange={(e) => onFileChange(e.target.files?.[0] ?? null)}
-        className="sr-only"
-      />
-
       {file ? (
-        <div
-          className={cn(
-            "flex items-center justify-between gap-3 rounded-2xl border bg-paper p-3.5 transition-colors",
-            invalid ? "border-crimson bg-crimson-wash/35" : "border-chiseled"
-          )}
-        >
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-parchment bg-limestone text-umber">
-              {isPdf ? (
-                <FileText className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <ImageIcon className="h-4 w-4" aria-hidden="true" />
-              )}
-            </span>
-            <div className="min-w-0">
-              <p className="truncate text-xs font-semibold text-ink">{file.name}</p>
-              <p className="tabular-nums text-[11px] text-muted-stone">
-                {formatFileSize(file.size)}
-              </p>
+        <>
+          <input
+            ref={inputRef}
+            id={id}
+            type="file"
+            accept={accept}
+            disabled={disabled}
+            aria-invalid={invalid ? "true" : undefined}
+            aria-describedby={describedBy}
+            onChange={(e) => onFileChange(e.target.files?.[0] ?? null)}
+            className="sr-only"
+          />
+          <div
+            className={cn(
+              "flex items-center justify-between gap-3 rounded-2xl border bg-paper p-3.5 transition-colors",
+              invalid ? "border-crimson bg-crimson-wash/35" : "border-chiseled"
+            )}
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-parchment bg-limestone text-umber">
+                {isPdf ? (
+                  <FileText className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <ImageIcon className="h-4 w-4" aria-hidden="true" />
+                )}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-ink">{file.name}</p>
+                <p className="tabular-nums text-[11px] text-muted-stone">
+                  {formatFileSize(file.size)}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => inputRef.current?.click()}
+                className="rounded-full border border-chiseled bg-limestone px-3 py-1.5 text-xs font-semibold text-umber transition-colors hover:border-brass hover:bg-travertine"
+              >
+                {mergedLabels.replaceFile}
+              </button>
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={handleClear}
+                aria-label={mergedLabels.removeFile}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-transparent text-muted-stone transition-colors hover:border-crimson/25 hover:bg-crimson-wash hover:text-crimson-deep"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
             </div>
           </div>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => inputRef.current?.click()}
-              className="rounded-full border border-chiseled bg-limestone px-3 py-1.5 text-xs font-semibold text-umber transition-colors hover:border-brass hover:bg-travertine"
-            >
-              {mergedLabels.replaceFile}
-            </button>
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={handleClear}
-              aria-label={mergedLabels.removeFile}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-transparent text-muted-stone transition-colors hover:border-crimson/25 hover:bg-crimson-wash hover:text-crimson-deep"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
+        </>
       ) : (
         <div
           onDragOver={(e) => {
@@ -140,7 +141,7 @@ export function FileDropzone({
           onDragLeave={() => setDragging(false)}
           onDrop={handleDrop}
           className={cn(
-            "flex flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed px-4 py-5 text-center transition-colors",
+            "relative flex flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed px-4 py-5 text-center transition-colors focus-within:border-brass focus-within:ring-2 focus-within:ring-brass/25",
             disabled && "cursor-not-allowed opacity-60",
             invalid
               ? "border-crimson bg-crimson-wash/35"
@@ -149,6 +150,17 @@ export function FileDropzone({
                 : "border-chiseled bg-paper hover:border-brass/70 hover:bg-limestone/70"
           )}
         >
+          <input
+            ref={inputRef}
+            id={id}
+            type="file"
+            accept={accept}
+            disabled={disabled}
+            aria-invalid={invalid ? "true" : undefined}
+            aria-describedby={describedBy}
+            onChange={(e) => onFileChange(e.target.files?.[0] ?? null)}
+            className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+          />
           <span
             className={cn(
               "inline-flex h-9 w-9 items-center justify-center rounded-full border",
@@ -160,14 +172,9 @@ export function FileDropzone({
             <Upload className="h-4 w-4" aria-hidden="true" />
           </span>
           <div className="text-xs leading-relaxed">
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => inputRef.current?.click()}
-              className="font-semibold text-umber underline decoration-brass underline-offset-4 hover:text-umber-hover"
-            >
+            <span className="font-semibold text-umber underline decoration-brass underline-offset-4">
               {mergedLabels.chooseFile}
-            </button>{" "}
+            </span>{" "}
             <span className="text-muted-stone">{mergedLabels.dragHint}</span>
           </div>
           <p className="text-[11px] text-muted-stone">{mergedLabels.acceptedFormats}</p>

@@ -224,6 +224,11 @@ export function formatPriestTerm(
   return start;
 }
 
+function extractTermYear(termStart: string): number | null {
+  const match = termStart.match(/\b(1\d{3}|2\d{3})\b/);
+  return match ? Number(match[1]) : null;
+}
+
 export function sortPriestsByPrecedence<
   T extends {
     clergyRole: ClergyRole;
@@ -241,6 +246,17 @@ export function sortPriestsByPrecedence<
       (CLERGY_ROLE_META[b.clergyRole]?.rank ?? 99);
     if (rankDiff !== 0) {
       return rankDiff;
+    }
+    const yearA = extractTermYear(a.termStart);
+    const yearB = extractTermYear(b.termStart);
+    if (yearA !== null && yearB !== null && yearA !== yearB) {
+      return yearB - yearA;
+    }
+    if (yearA !== null && yearB === null) {
+      return -1;
+    }
+    if (yearA === null && yearB !== null) {
+      return 1;
     }
     const termDiff = b.termStart.localeCompare(a.termStart);
     if (termDiff !== 0) {

@@ -6,21 +6,32 @@ import { funds, pledges } from "@/db/schema/finance";
 import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
-import { HttpError, jsonError, jsonOk } from "@/lib/http";
+import { MAX_CENTAVOS } from "@/lib/finance/centavos";
+import { extractPgCode, HttpError, jsonError, jsonOk } from "@/lib/http";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
+import { isValidCalendarDate } from "@/lib/time-slots";
 
 const idParamSchema = z.string().uuid("Invalid pledge ID");
 
 const patchPledgeSchema = z.object({
   donorName: z.string().trim().min(1).max(160).optional(),
-  donorEmail: z.string().trim().email().nullable().optional(),
+  donorEmail: z.string().trim().email().max(255).nullable().optional(),
   donorPhone: z.string().trim().max(40).nullable().optional(),
   fundId: z.string().uuid().optional(),
-  amountCentavos: z.number().int().positive().optional(),
+  amountCentavos: z.number().int().positive().max(MAX_CENTAVOS).optional(),
   frequency: z.enum(["WEEKLY", "MONTHLY", "QUARTERLY", "ANNUAL"]).optional(),
   status: z.enum(["ACTIVE", "PAUSED", "COMPLETED", "CANCELLED"]).optional(),
-  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  startDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine(isValidCalendarDate, "Invalid calendar date")
+    .optional(),
+  endDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine(isValidCalendarDate, "Invalid calendar date")
+    .nullable()
+    .optional(),
 });
 
 function parseId(rawId: string): string {
@@ -163,11 +174,7 @@ export async function DELETE(
       try {
         await tx.delete(pledges).where(eq(pledges.id, id));
       } catch (err) {
-        const pgCode =
-          typeof err === "object" && err !== null && "code" in err
-            ? String((err as { code?: unknown }).code)
-            : undefined;
-        if (pgCode === "23503") {
+        if (extractPgCode(err) === "23503") {
           throw new HttpError(
             409,
             "Cannot permanently delete a pledge linked to existing donations; cancel the pledge instead."
@@ -179,9 +186,9 @@ export async function DELETE(
       await emitOutboxEvent(tx, {
         entityType: "pledges",
         entityId: id,
-        operation: "STATE_TRANSITION",
+        operation: "UPSERT",
         originNode,
-        payload: { id, status: "CANCELLED", updatedAt: now.toISOString() },
+        payload: { id, _deleted: true, updatedAt: now.toISOString() },
       });
 
       await writeAuditLog(tx, {

@@ -14,7 +14,16 @@ export async function POST(req: NextRequest) {
       throw new HttpError(400, "Manual sync trigger must be invoked on the local parish office node");
     }
     const db = getDb();
-    const summary = await runLocalToCloudHttpSync(db);
+    let summary;
+    try {
+      summary = await runLocalToCloudHttpSync(db);
+    } catch (syncErr) {
+      if (syncErr instanceof HttpError) throw syncErr;
+      throw new HttpError(
+        502,
+        syncErr instanceof Error ? syncErr.message : "Synchronization with cloud peer failed"
+      );
+    }
     await writeAuditLog(db, {
       actorId: user.id,
       actorRole: user.role,

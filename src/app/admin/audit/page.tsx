@@ -1,10 +1,24 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { AccessRestrictedCard } from "@/components/admin/access-restricted-card";
+import { useAdminSession } from "@/components/admin/admin-session-context";
 import { Card } from "@/components/ui/card";
+import {
+  FormAlert,
+  FormField,
+  FormModal,
+  Input,
+  Select,
+  getFieldDescribedBy,
+} from "@/components/ui/form";
 import { InlineRefreshBadge, Spinner } from "@/components/ui/spinner";
+import type { StaffRole } from "@/db/schema/common";
+import { redirectToAdminLogin } from "@/lib/admin-auth-client";
+import { hasCapability } from "@/lib/auth/capabilities";
 import { getCached, setCached } from "@/lib/client-cache";
+import { isValidIsoDate } from "@/lib/form-validation";
+import { formatStaffDisplayName } from "@/lib/staff-identity";
 import { formatPhtDateTime } from "@/lib/time";
 
 interface AuditRow {
@@ -12,6 +26,7 @@ interface AuditRow {
   actorId: string | null;
   actorRole: string;
   actorName: string | null;
+  actorHonorific: string | null;
   actorEmail: string | null;
   originNode: string;
   action: string;
@@ -48,15 +63,19 @@ function shortUuid(id: string): string {
 }
 
 export default function AdminAuditPage() {
-  const router = useRouter();
-  const detailTitleId = useId();
-  const initialCached = getCached<AuditCacheData>(AUDIT_DEFAULT_CACHE_KEY);
+  const sessionUser = useAdminSession();
+  const canAllCap = sessionUser ? hasCapability(sessionUser.role, "audit:all") : false;
+  const canFinanceCap = sessionUser ? hasCapability(sessionUser.role, "audit:finance") : false;
+  const canAccessAudit = canAllCap || canFinanceCap;
+  const initialCached = canAccessAudit
+    ? getCached<AuditCacheData>(AUDIT_DEFAULT_CACHE_KEY)
+    : undefined;
 
   const [logs, setLogs] = useState<AuditRow[]>(() => initialCached?.logs ?? []);
   const [total, setTotal] = useState(() => initialCached?.total ?? 0);
   const [entityTypes, setEntityTypes] = useState<string[]>(() => initialCached?.entityTypes ?? []);
-  const [canViewAll, setCanViewAll] = useState(() => initialCached?.canViewAll ?? true);
-  const [loading, setLoading] = useState(!initialCached);
+  const [canViewAll, setCanViewAll] = useState(() => initialCached?.canViewAll ?? canAllCap);
+  const [loading, setLoading] = useState(canAccessAudit && !initialCached);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,6 +85,7 @@ export default function AdminAuditPage() {
   const [originNodeInput, setOriginNodeInput] = useState("");
   const [fromDateInput, setFromDateInput] = useState("");
   const [toDateInput, setToDateInput] = useState("");
+  const [filterDateError, setFilterDateError] = useState<string | null>(null);
 
   // Applied filter & pagination state
   const [appliedFilters, setAppliedFilters] = useState({
@@ -79,82 +99,100 @@ export default function AdminAuditPage() {
 
   const [selectedLog, setSelectedLog] = useState<AuditRow | null>(null);
 
-  const loadLogs = useCallback(async () => {
-    const isDefault =
-      !appliedFilters.q &&
-      !appliedFilters.entityType &&
-      !appliedFilters.originNode &&
-      !appliedFilters.fromDate &&
-      !appliedFilters.toDate &&
-      appliedFilters.offset === 0;
-    const hasCached = isDefault && getCached<AuditCacheData>(AUDIT_DEFAULT_CACHE_KEY) !== undefined;
-    if (hasCached) {
-      setRefreshing(true);
-    } else {
-      setLoading(true);
-    }
-    setError(null);
-    try {
-      const params = new URLSearchParams();
-      params.set("limit", String(PAGE_LIMIT));
-      params.set("offset", String(appliedFilters.offset));
-      if (appliedFilters.q) params.set("q", appliedFilters.q);
-      if (appliedFilters.entityType) params.set("entityType", appliedFilters.entityType);
-      if (appliedFilters.originNode) params.set("originNode", appliedFilters.originNode);
-      if (appliedFilters.fromDate) params.set("fromDate", appliedFilters.fromDate);
-      if (appliedFilters.toDate) params.set("toDate", appliedFilters.toDate);
-
-      const res = await fetch(`/api/admin/audit-logs?${params.toString()}`);
-      if (res.status === 401) {
-        router.replace("/admin/login");
+  const loadLogs = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!canAccessAudit) {
+        setLoading(false);
+        setRefreshing(false);
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as AuditResponse;
-      if (!res.ok) {
-        throw new Error(data.error ?? "Failed to load audit logs.");
+      const isDefault =
+        !appliedFilters.q &&
+        !appliedFilters.entityType &&
+        !appliedFilters.originNode &&
+        !appliedFilters.fromDate &&
+        !appliedFilters.toDate &&
+        appliedFilters.offset === 0;
+      const hasCached = isDefault && getCached<AuditCacheData>(AUDIT_DEFAULT_CACHE_KEY) !== undefined;
+      if (hasCached) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
       }
+      setError(null);
+      try {
+        const params = new URLSearchParams();
+        params.set("limit", String(PAGE_LIMIT));
+        params.set("offset", String(appliedFilters.offset));
+        if (appliedFilters.q) params.set("q", appliedFilters.q);
+        if (appliedFilters.entityType) params.set("entityType", appliedFilters.entityType);
+        if (appliedFilters.originNode) params.set("originNode", appliedFilters.originNode);
+        if (appliedFilters.fromDate) params.set("fromDate", appliedFilters.fromDate);
+        if (appliedFilters.toDate) params.set("toDate", appliedFilters.toDate);
 
-      const nextLogs = data.logs ?? [];
-      const nextTotal = Number(data.total ?? 0);
-      const nextEntityTypes = data.entityTypes ?? [];
-      const nextCanViewAll = Boolean(data.canViewAll ?? true);
+        const res = await fetch(`/api/admin/audit-logs?${params.toString()}`, { signal });
+        if (signal?.aborted) return;
+        if (res.status === 401) {
+          redirectToAdminLogin();
+          return;
+        }
+        const data = (await res.json().catch(() => ({}))) as AuditResponse;
+        if (!res.ok) {
+          throw new Error(data.error ?? "Failed to load audit logs.");
+        }
 
-      setLogs(nextLogs);
-      setTotal(nextTotal);
-      setEntityTypes(nextEntityTypes);
-      setCanViewAll(nextCanViewAll);
+        const nextLogs = data.logs ?? [];
+        const nextTotal = Number(data.total ?? 0);
+        const nextEntityTypes = data.entityTypes ?? [];
+        const nextCanViewAll = Boolean(data.canViewAll ?? true);
 
-      if (isDefault) {
-        setCached<AuditCacheData>(AUDIT_DEFAULT_CACHE_KEY, {
-          logs: nextLogs,
-          total: nextTotal,
-          entityTypes: nextEntityTypes,
-          canViewAll: nextCanViewAll,
-        });
+        setLogs(nextLogs);
+        setTotal(nextTotal);
+        setEntityTypes(nextEntityTypes);
+        setCanViewAll(nextCanViewAll);
+
+        if (isDefault) {
+          setCached<AuditCacheData>(AUDIT_DEFAULT_CACHE_KEY, {
+            logs: nextLogs,
+            total: nextTotal,
+            entityTypes: nextEntityTypes,
+            canViewAll: nextCanViewAll,
+          });
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        setError(err instanceof Error ? err.message : "Network error loading audit logs.");
+      } finally {
+        if (!signal?.aborted) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Network error loading audit logs.");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [appliedFilters, router]);
+    },
+    [appliedFilters, canAccessAudit]
+  );
 
   useEffect(() => {
-    void loadLogs();
+    const controller = new AbortController();
+    void loadLogs(controller.signal);
+    return () => controller.abort();
   }, [loadLogs]);
-
-  useEffect(() => {
-    if (!selectedLog) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setSelectedLog(null);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedLog]);
 
   function handleApplyFilters(e: React.FormEvent) {
     e.preventDefault();
+    if (fromDateInput && toDateInput) {
+      if (!isValidIsoDate(fromDateInput) || !isValidIsoDate(toDateInput)) {
+        setFilterDateError("Please enter valid calendar dates.");
+        return;
+      }
+      if (fromDateInput > toDateInput) {
+        setFilterDateError("To Date must be on or after From Date.");
+        return;
+      }
+    }
+    setFilterDateError(null);
     setAppliedFilters({
       q: qInput.trim(),
       entityType: entityTypeInput,
@@ -171,6 +209,7 @@ export default function AdminAuditPage() {
     setOriginNodeInput("");
     setFromDateInput("");
     setToDateInput("");
+    setFilterDateError(null);
     setAppliedFilters({
       q: "",
       entityType: "",
@@ -186,6 +225,15 @@ export default function AdminAuditPage() {
   const hasPrev = appliedFilters.offset > 0;
   const hasNext = appliedFilters.offset + logs.length < total;
 
+  if (!canAccessAudit) {
+    return (
+      <AccessRestrictedCard
+        title="Immutable Audit Trail"
+        message="Your staff role does not include access to parish or financial audit logs."
+      />
+    );
+  }
+
   return (
     <div className="space-y-6">
       <Card
@@ -197,30 +245,37 @@ export default function AdminAuditPage() {
             : "Financial audit trail scoped to donations, receipts, ledger, and offertory records."
         }
       >
-        <form onSubmit={handleApplyFilters} className="mb-6 grid gap-3 rounded-2xl border border-chiseled bg-limestone p-4 sm:grid-cols-2 lg:grid-cols-6">
-          <div className="sm:col-span-2">
-            <label htmlFor="audit-search" className="mb-1 block text-xs font-semibold text-ink-secondary">
-              Search Action, Reason, Actor, or Entity ID
-            </label>
-            <input
+        <form
+          onSubmit={handleApplyFilters}
+          noValidate
+          className="mb-6 grid gap-3 rounded-2xl border border-chiseled bg-limestone p-4 sm:grid-cols-2 lg:grid-cols-12"
+        >
+          <FormField
+            id="audit-search"
+            label="Search Action, Reason, Actor, or Entity ID"
+            className="sm:col-span-2 lg:col-span-6"
+          >
+            <Input
               id="audit-search"
               type="text"
+              uiSize="sm"
+              maxLength={200}
               value={qInput}
               onChange={(e) => setQInput(e.target.value)}
               placeholder="e.g. BLOG_POST_CREATED, OR, name..."
-              className="w-full rounded-xl border border-chiseled bg-paper px-3 py-2 text-xs text-ink"
             />
-          </div>
+          </FormField>
 
-          <div>
-            <label htmlFor="audit-entity-type" className="mb-1 block text-xs font-semibold text-ink-secondary">
-              Entity Type
-            </label>
-            <select
+          <FormField
+            id="audit-entity-type"
+            label="Entity Type"
+            className="lg:col-span-3"
+          >
+            <Select
               id="audit-entity-type"
+              uiSize="sm"
               value={entityTypeInput}
               onChange={(e) => setEntityTypeInput(e.target.value)}
-              className="w-full rounded-xl border border-chiseled bg-paper px-3 py-2 text-xs text-ink"
             >
               <option value="">All Entities</option>
               {entityTypes.map((et) => (
@@ -228,60 +283,63 @@ export default function AdminAuditPage() {
                   {et}
                 </option>
               ))}
-            </select>
-          </div>
+            </Select>
+          </FormField>
 
-          <div>
-            <label htmlFor="audit-origin-node" className="mb-1 block text-xs font-semibold text-ink-secondary">
-              Node
-            </label>
-            <select
+          <FormField id="audit-origin-node" label="Node" className="lg:col-span-3">
+            <Select
               id="audit-origin-node"
+              uiSize="sm"
               value={originNodeInput}
               onChange={(e) => setOriginNodeInput(e.target.value)}
-              className="w-full rounded-xl border border-chiseled bg-paper px-3 py-2 text-xs text-ink"
             >
               <option value="">All Nodes</option>
-              <option value="cloud">cloud</option>
-              <option value="local">local</option>
-            </select>
-          </div>
+              <option value="cloud">Cloud</option>
+              <option value="local">Local</option>
+            </Select>
+          </FormField>
 
-          <div>
-            <label htmlFor="audit-from-date" className="mb-1 block text-xs font-semibold text-ink-secondary">
-              From Date (PHT)
-            </label>
-            <input
+          <FormField
+            id="audit-from-date"
+            label="From Date (PHT)"
+            className="lg:col-span-3"
+          >
+            <Input
               id="audit-from-date"
               type="date"
+              uiSize="sm"
+              max={toDateInput || undefined}
               value={fromDateInput}
-              onChange={(e) => setFromDateInput(e.target.value)}
-              className="w-full rounded-xl border border-chiseled bg-paper px-3 py-2 text-xs text-ink"
+              onChange={(e) => {
+                setFromDateInput(e.target.value);
+                setFilterDateError(null);
+              }}
             />
-          </div>
+          </FormField>
 
-          <div>
-            <label htmlFor="audit-to-date" className="mb-1 block text-xs font-semibold text-ink-secondary">
-              To Date (PHT)
-            </label>
-            <input
+          <FormField
+            id="audit-to-date"
+            label="To Date (PHT)"
+            className="lg:col-span-3"
+            error={filterDateError}
+          >
+            <Input
               id="audit-to-date"
               type="date"
+              uiSize="sm"
+              min={fromDateInput || undefined}
               value={toDateInput}
-              onChange={(e) => setToDateInput(e.target.value)}
-              className="w-full rounded-xl border border-chiseled bg-paper px-3 py-2 text-xs text-ink"
+              onChange={(e) => {
+                setToDateInput(e.target.value);
+                setFilterDateError(null);
+              }}
+              invalid={Boolean(filterDateError)}
+              aria-describedby={getFieldDescribedBy("audit-to-date", filterDateError)}
             />
-          </div>
+          </FormField>
 
-          <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-6">
-            <button
-              type="submit"
-              disabled={loading || refreshing}
-              className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
-            >
-              {(loading || refreshing) && <Spinner className="h-3.5 w-3.5" />}
-              Apply Filters
-            </button>
+          <div className="flex flex-wrap items-center justify-end gap-2 sm:col-span-2 lg:col-span-6 lg:self-end lg:pb-0.5">
+            {refreshing && !loading && <InlineRefreshBadge label="Refreshing audit trail..." />}
             <button
               type="button"
               onClick={handleClearFilters}
@@ -290,17 +348,21 @@ export default function AdminAuditPage() {
             >
               Clear
             </button>
-            {refreshing && !loading && <InlineRefreshBadge label="Refreshing audit trail..." />}
+            <button
+              type="submit"
+              disabled={loading || refreshing}
+              className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
+            >
+              {(loading || refreshing) && <Spinner className="h-3.5 w-3.5" />}
+              Apply Filters
+            </button>
           </div>
         </form>
 
         {error && (
-          <p
-            role="alert"
-            className="mb-4 rounded-xl border border-crimson/25 bg-crimson-wash px-4 py-3 text-xs text-crimson-deep"
-          >
+          <FormAlert tone="error" className="mb-4">
             {error}
-          </p>
+          </FormAlert>
         )}
 
         <div className="overflow-x-auto">
@@ -342,11 +404,19 @@ export default function AdminAuditPage() {
                 logs.map((l) => (
                   <tr key={l.id} className="transition-colors hover:bg-limestone">
                     <td className="tabular-nums whitespace-nowrap py-3 pr-4 text-ink">
-                      {formatPhtDateTime(l.createdAt)}
+                      {formatPhtDateTime(l.createdAt, { includeSeconds: true })}
                     </td>
                     <td className="py-3 pr-4 text-muted-stone">{l.originNode}</td>
                     <td className="py-3 pr-4 text-ink-secondary">
-                      <div className="font-medium text-ink">{l.actorName || "System / Automated"}</div>
+                      <div className="font-medium text-ink">
+                        {l.actorName
+                          ? formatStaffDisplayName(
+                              l.actorName,
+                              l.actorHonorific,
+                              l.actorRole as StaffRole
+                            )
+                          : "System / Automated"}
+                      </div>
                       <div className="text-[11px] text-muted-stone">{l.actorRole}</div>
                     </td>
                     <td className="py-3 pr-4 font-mono text-umber">{l.action}</td>
@@ -408,48 +478,45 @@ export default function AdminAuditPage() {
         </div>
       </Card>
 
-      {selectedLog && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => setSelectedLog(null)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={detailTitleId}
-            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
+      <FormModal
+        open={selectedLog !== null}
+        title="Audit Entry Details"
+        subtitle={selectedLog?.action}
+        onClose={() => setSelectedLog(null)}
+        size="lg"
+        footer={
+          <button
+            type="button"
+            onClick={() => setSelectedLog(null)}
+            className="whitespace-nowrap rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink transition-colors hover:bg-travertine"
           >
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-parchment pb-4">
-              <div>
-                <p className="font-mono text-xs text-umber">{selectedLog.action}</p>
-                <h2 id={detailTitleId} className="mt-1 font-serif text-xl font-normal text-ink">
-                  Audit Entry Details
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedLog(null)}
-                className="whitespace-nowrap rounded-xl border border-chiseled bg-paper px-3.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-travertine"
-              >
-                Close
-              </button>
-            </div>
-
-            <dl className="mt-4 grid gap-3 rounded-2xl border border-chiseled bg-limestone p-4 text-xs sm:grid-cols-2">
+            Close
+          </button>
+        }
+      >
+        {selectedLog && (
+          <div className="space-y-5">
+            <dl className="grid gap-3 rounded-2xl border border-chiseled bg-limestone p-4 text-xs sm:grid-cols-2">
               <div>
                 <dt className="font-semibold text-muted-stone">Audit ID</dt>
                 <dd className="mt-0.5 break-all font-mono text-ink">{selectedLog.id}</dd>
               </div>
               <div>
                 <dt className="font-semibold text-muted-stone">Timestamp (PHT)</dt>
-                <dd className="mt-0.5 text-ink">{formatPhtDateTime(selectedLog.createdAt)}</dd>
+                <dd className="mt-0.5 text-ink">
+                  {formatPhtDateTime(selectedLog.createdAt, { includeSeconds: true })}
+                </dd>
               </div>
               <div>
                 <dt className="font-semibold text-muted-stone">Actor</dt>
                 <dd className="mt-0.5 text-ink">
-                  {selectedLog.actorName || "System / Automated"}
+                  {selectedLog.actorName
+                    ? formatStaffDisplayName(
+                        selectedLog.actorName,
+                        selectedLog.actorHonorific,
+                        selectedLog.actorRole as StaffRole
+                      )
+                    : "System / Automated"}
                   {selectedLog.actorEmail ? ` (${selectedLog.actorEmail})` : ""} · {selectedLog.actorRole}
                 </dd>
               </div>
@@ -471,7 +538,7 @@ export default function AdminAuditPage() {
               </div>
             </dl>
 
-            <div className="mt-5 grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-4 sm:grid-cols-2">
               <div className="rounded-2xl border border-chiseled bg-limestone p-4">
                 <h3 className="text-xs font-semibold text-ink-secondary">Before State</h3>
                 <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-ink">
@@ -490,8 +557,8 @@ export default function AdminAuditPage() {
               </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </FormModal>
     </div>
   );
 }

@@ -2,12 +2,32 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { AccessRestrictedCard } from "@/components/admin/access-restricted-card";
+import { useAdminSession } from "@/components/admin/admin-session-context";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import {
+  FormAlert,
+  FormField,
+  FormModal,
+  Input,
+  Select,
+  Textarea,
+  getFieldDescribedBy,
+} from "@/components/ui/form";
 import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
-import { getCached, setCached } from "@/lib/client-cache";
+import { redirectToAdminLogin } from "@/lib/admin-auth-client";
+import { hasCapability } from "@/lib/auth/capabilities";
+import { getCached, invalidateCache, setCached } from "@/lib/client-cache";
+import {
+  type FieldErrors,
+  focusFirstInvalidField,
+  omitFieldError,
+  parseApiFormError,
+} from "@/lib/form-validation";
+
+type BlogField = "title" | "authorName" | "category" | "coverImage" | "status" | "excerpt" | "content";
 
 interface BlogRow {
   id: string;
@@ -33,12 +53,13 @@ const LOCAL_COVERS = [
 const BLOGS_CACHE_KEY = "admin:blogs";
 
 export default function AdminBlogsPage() {
-  const router = useRouter();
+  const sessionUser = useAdminSession();
   const toast = useToast();
-  const initialCached = getCached<BlogRow[]>(BLOGS_CACHE_KEY);
+  const canManageBlogs = sessionUser ? hasCapability(sessionUser.role, "blogs:manage") : false;
+  const initialCached = canManageBlogs ? getCached<BlogRow[]>(BLOGS_CACHE_KEY) : undefined;
 
   const [posts, setPosts] = useState<BlogRow[]>(() => initialCached ?? []);
-  const [loading, setLoading] = useState(!initialCached);
+  const [loading, setLoading] = useState(canManageBlogs && !initialCached);
   const [refreshing, setRefreshing] = useState(false);
 
   const [title, setTitle] = useState("");
@@ -50,6 +71,7 @@ export default function AdminBlogsPage() {
   const [status, setStatus] = useState<"PUBLISHED" | "DRAFT">("PUBLISHED");
 
   const [createError, setCreateError] = useState<string | null>(null);
+  const [createFieldErrors, setCreateFieldErrors] = useState<FieldErrors<BlogField>>({});
   const [createNotice, setCreateNotice] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [listNotice, setListNotice] = useState<string | null>(null);
@@ -68,6 +90,7 @@ export default function AdminBlogsPage() {
   const [editContent, setEditContent] = useState("");
   const [editBusy, setEditBusy] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const [editFieldErrors, setEditFieldErrors] = useState<FieldErrors<BlogField>>({});
 
   // ConfirmDialog state (Unpublish / Archive / Delete)
   const [confirmState, setConfirmState] = useState<
@@ -80,6 +103,12 @@ export default function AdminBlogsPage() {
   const [confirmError, setConfirmError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (!canManageBlogs) {
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
+    setListError(null);
     if (getCached<BlogRow[]>(BLOGS_CACHE_KEY)) {
       setRefreshing(true);
     } else {
@@ -88,7 +117,7 @@ export default function AdminBlogsPage() {
     try {
       const res = await fetch("/api/admin/blogs");
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       if (!res.ok) {
@@ -106,60 +135,99 @@ export default function AdminBlogsPage() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [router]);
+  }, [canManageBlogs]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  useEffect(() => {
-    if (!editingPost) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !editBusy) {
-        setEditingPost(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editingPost, editBusy]);
-
-  async function createPost(e: React.FormEvent) {
+  async function createPost(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (submitting) return;
+    const formEl = e.currentTarget;
     setCreateError(null);
     setCreateNotice(null);
+
+    const trimmedTitle = title.trim();
+    const trimmedAuthor = authorName.trim();
+    const trimmedExcerpt = excerpt.trim();
+    const trimmedContent = content.trim();
+    const nextErrors: FieldErrors<BlogField> = {};
+
+    if (trimmedTitle.length < 3 || trimmedTitle.length > 200) {
+      nextErrors.title = "Article title must be 3 to 200 characters.";
+    }
+    if (trimmedAuthor.length < 2 || trimmedAuthor.length > 120) {
+      nextErrors.authorName = "Author byline must be 2 to 120 characters.";
+    }
+    if (trimmedExcerpt.length < 10 || trimmedExcerpt.length > 500) {
+      nextErrors.excerpt = "Short excerpt must be 10 to 500 characters.";
+    }
+    if (trimmedContent.length < 20 || trimmedContent.length > 20000) {
+      nextErrors.content = "Article body must be 20 to 20,000 characters.";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setCreateFieldErrors(nextErrors);
+      setCreateError("Please review the highlighted fields below.");
+      focusFirstInvalidField(formEl);
+      return;
+    }
+
+    setCreateFieldErrors({});
     setSubmitting(true);
     try {
       const res = await fetch("/api/admin/blogs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title,
+          title: trimmedTitle,
           category,
-          authorName,
+          authorName: trimmedAuthor,
           coverImage,
-          excerpt,
-          content,
+          excerpt: trimmedExcerpt,
+          content: trimmedContent,
           status,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        details?: Record<string, string[]>;
+      };
       if (!res.ok) {
-        const msg = data.error ?? "Failed to publish blog entry";
-        setCreateError(msg);
-        toast.error(msg);
+        const parsed = parseApiFormError<BlogField>(data, {
+          fallback: "Failed to publish blog entry",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: {
+            title: "title",
+            authorName: "authorName",
+            category: "category",
+            coverImage: "coverImage",
+            status: "status",
+            excerpt: "excerpt",
+            content: "content",
+          },
+        });
+        setCreateFieldErrors(parsed.fieldErrors);
+        setCreateError(parsed.formError);
+        toast.error(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formEl);
+        }
         return;
       }
+      setCreateFieldErrors({});
       setTitle("");
       setExcerpt("");
       setContent("");
       const msg = status === "PUBLISHED" ? "Parish journal entry published." : "Draft saved.";
       setCreateNotice(msg);
       toast.success(msg);
+      invalidateCache(BLOGS_CACHE_KEY);
       await load();
     } catch {
       const msg = "Network error while saving journal entry";
@@ -182,7 +250,7 @@ export default function AdminBlogsPage() {
         body: JSON.stringify({ status: "PUBLISHED" }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -195,6 +263,7 @@ export default function AdminBlogsPage() {
       const msg = "Journal entry published.";
       setListNotice(msg);
       toast.success(msg);
+      invalidateCache(BLOGS_CACHE_KEY);
       await load();
     } catch {
       const msg = "Network error while publishing journal entry";
@@ -209,47 +278,100 @@ export default function AdminBlogsPage() {
     setEditTitle(post.title);
     setEditAuthor(post.authorName);
     setEditCategory(post.category);
-    setEditCover(post.coverImage || "/images/hero-sanctuary.jpg");
+    setEditCover(post.coverImage ?? "");
     setEditStatus(post.status);
     setEditExcerpt(post.excerpt);
     setEditContent(post.content);
     setEditError(null);
+    setEditFieldErrors({});
     setEditingPost(post);
   }
 
-  async function submitEdit(e: React.FormEvent) {
+  async function submitEdit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!editingPost || editBusy) return;
-    setEditBusy(true);
+    const formEl = e.currentTarget;
     setEditError(null);
+
+    const trimmedTitle = editTitle.trim();
+    const trimmedAuthor = editAuthor.trim();
+    const trimmedExcerpt = editExcerpt.trim();
+    const trimmedContent = editContent.trim();
+    const nextErrors: FieldErrors<BlogField> = {};
+
+    if (trimmedTitle.length < 3 || trimmedTitle.length > 200) {
+      nextErrors.title = "Article title must be 3 to 200 characters.";
+    }
+    if (trimmedAuthor.length < 2 || trimmedAuthor.length > 120) {
+      nextErrors.authorName = "Author byline must be 2 to 120 characters.";
+    }
+    if (trimmedExcerpt.length < 10 || trimmedExcerpt.length > 500) {
+      nextErrors.excerpt = "Short excerpt must be 10 to 500 characters.";
+    }
+    if (trimmedContent.length < 20 || trimmedContent.length > 20000) {
+      nextErrors.content = "Article body must be 20 to 20,000 characters.";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setEditFieldErrors(nextErrors);
+      setEditError("Please review the highlighted fields below.");
+      focusFirstInvalidField(formEl);
+      return;
+    }
+
+    setEditFieldErrors({});
+    setEditBusy(true);
     try {
       const res = await fetch(`/api/admin/blogs/${editingPost.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title: editTitle,
-          authorName: editAuthor,
+          title: trimmedTitle,
+          authorName: trimmedAuthor,
           category: editCategory,
-          coverImage: editCover,
+          coverImage: editCover.trim() || null,
           status: editStatus,
-          excerpt: editExcerpt,
-          content: editContent,
+          excerpt: trimmedExcerpt,
+          content: trimmedContent,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        details?: Record<string, string[]>;
+      };
       if (!res.ok) {
-        setEditError(data.error ?? "Failed to update journal entry");
+        const parsed = parseApiFormError<BlogField>(data, {
+          fallback: "Failed to update journal entry",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: {
+            title: "title",
+            authorName: "authorName",
+            category: "category",
+            coverImage: "coverImage",
+            status: "status",
+            excerpt: "excerpt",
+            content: "content",
+          },
+        });
+        setEditFieldErrors(parsed.fieldErrors);
+        setEditError(parsed.formError);
+        toast.error(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formEl);
+        }
         return;
       }
+      setEditFieldErrors({});
       setEditingPost(null);
       setListError(null);
       const msg = "Journal entry updated.";
       setListNotice(msg);
       toast.success(msg);
+      invalidateCache(BLOGS_CACHE_KEY);
       await load();
     } catch {
       const msg = "Network error while updating journal entry";
@@ -284,7 +406,7 @@ export default function AdminBlogsPage() {
       }
 
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -298,6 +420,7 @@ export default function AdminBlogsPage() {
       setListError(null);
       setListNotice(msg);
       toast.success(msg);
+      invalidateCache(BLOGS_CACHE_KEY);
       await load();
     } catch {
       const errMsg = "Network error while updating journal entry";
@@ -314,7 +437,7 @@ export default function AdminBlogsPage() {
 
   if (confirmState?.kind === "UNPUBLISH") {
     dialogTitle = "Unpublish Journal Entry";
-    dialogDesc = `Move "${confirmState.post.title}" back to DRAFT? It will no longer appear on the public /blogs page.`;
+    dialogDesc = `Move "${confirmState.post.title}" back to DRAFT? It will no longer appear on the public /bulletins page.`;
     dialogConfirm = "Confirm Unpublish";
   } else if (confirmState?.kind === "ARCHIVE") {
     dialogTitle = "Archive Journal Entry";
@@ -326,6 +449,15 @@ export default function AdminBlogsPage() {
     dialogConfirm = "Confirm Deletion";
   }
 
+  if (!canManageBlogs) {
+    return (
+      <AccessRestrictedCard
+        title="Parish Journal & Bulletins"
+        message="Your staff role does not include access to the Parish Journal & Bulletins editor."
+      />
+    );
+  }
+
   return (
     <div className="space-y-8">
       <Card
@@ -333,140 +465,154 @@ export default function AdminBlogsPage() {
         title="Publish Parish Journal Entry"
         subtitle="Write parish reflections, homilies, or ministry dispatches. Published posts appear on the Blogs page and Homepage."
       >
-        <form onSubmit={createPost} className="space-y-5 text-sm">
+        <form onSubmit={createPost} noValidate className="space-y-5 text-sm">
           <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="blog-title" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-                Article Title
-              </label>
-              <input
+            <FormField
+              id="blog-title"
+              label="Article Title"
+              required
+              charCount={{ current: title.length, max: 200 }}
+              error={createFieldErrors.title}
+            >
+              <Input
                 id="blog-title"
                 type="text"
                 required
                 minLength={3}
+                maxLength={200}
                 placeholder="Sunday Reflection or Parish Update"
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  setCreateFieldErrors((prev) => omitFieldError(prev, "title"));
+                }}
+                invalid={Boolean(createFieldErrors.title)}
+                aria-describedby={getFieldDescribedBy("blog-title", createFieldErrors.title)}
               />
-            </div>
+            </FormField>
 
-            <div>
-              <label htmlFor="blog-author" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-                Author / Ministry Byline
-              </label>
-              <input
+            <FormField
+              id="blog-author"
+              label="Author / Ministry Byline"
+              required
+              error={createFieldErrors.authorName}
+            >
+              <Input
                 id="blog-author"
                 type="text"
                 required
                 minLength={2}
+                maxLength={120}
                 value={authorName}
-                onChange={(e) => setAuthorName(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
+                onChange={(e) => {
+                  setAuthorName(e.target.value);
+                  setCreateFieldErrors((prev) => omitFieldError(prev, "authorName"));
+                }}
+                invalid={Boolean(createFieldErrors.authorName)}
+                aria-describedby={getFieldDescribedBy(
+                  "blog-author",
+                  createFieldErrors.authorName
+                )}
               />
-            </div>
+            </FormField>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div>
-              <label htmlFor="blog-category" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-                Category
-              </label>
-              <select
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <FormField id="blog-category" label="Category">
+              <Select
                 id="blog-category"
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
               >
                 <option value="PARISH_NEWS">Parish News</option>
                 <option value="HOMILY">Homily &amp; Reflection</option>
                 <option value="MINISTRY_STORY">Ministry Story</option>
                 <option value="FORMATION">Faith Formation</option>
                 <option value="ANNOUNCEMENT">Announcement</option>
-              </select>
-            </div>
+              </Select>
+            </FormField>
 
-            <div>
-              <label htmlFor="blog-cover" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-                Cover Photography (Offline Local)
-              </label>
-              <select
+            <FormField id="blog-cover" label="Cover Photography (Offline Local)">
+              <Select
                 id="blog-cover"
                 value={coverImage}
                 onChange={(e) => setCoverImage(e.target.value)}
-                className="w-full rounded-xl border px-3.5 py-2.5"
               >
                 {LOCAL_COVERS.map((cov) => (
                   <option key={cov.value} value={cov.value}>
                     {cov.label}
                   </option>
                 ))}
-              </select>
-            </div>
+              </Select>
+            </FormField>
 
-            <div>
-              <label htmlFor="blog-status" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-                Publish State
-              </label>
-              <select
+            <FormField id="blog-status" label="Publish State" className="sm:col-span-2 lg:col-span-1">
+              <Select
                 id="blog-status"
                 value={status}
                 onChange={(e) => setStatus(e.target.value as "PUBLISHED" | "DRAFT")}
-                className="w-full rounded-xl border px-3.5 py-2.5"
               >
                 <option value="PUBLISHED">Publish Immediately</option>
                 <option value="DRAFT">Save as Draft</option>
-              </select>
-            </div>
+              </Select>
+            </FormField>
           </div>
 
-          <div>
-            <label htmlFor="blog-excerpt" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-              Short Excerpt
-            </label>
-            <textarea
+          <FormField
+            id="blog-excerpt"
+            label="Short Excerpt"
+            required
+            charCount={{ current: excerpt.length, max: 500 }}
+            error={createFieldErrors.excerpt}
+          >
+            <Textarea
               id="blog-excerpt"
               required
               minLength={10}
+              maxLength={500}
               rows={2}
               placeholder="One- or two-sentence summary shown on the Parish Journal index."
               value={excerpt}
-              onChange={(e) => setExcerpt(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setExcerpt(e.target.value);
+                setCreateFieldErrors((prev) => omitFieldError(prev, "excerpt"));
+              }}
+              invalid={Boolean(createFieldErrors.excerpt)}
+              aria-describedby={getFieldDescribedBy("blog-excerpt", createFieldErrors.excerpt)}
             />
-          </div>
+          </FormField>
 
-          <div>
-            <label htmlFor="blog-content" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-              Article Body (separate paragraphs with a blank line)
-            </label>
-            <textarea
+          <FormField
+            id="blog-content"
+            label="Article Body (separate paragraphs with a blank line)"
+            required
+            charCount={{ current: content.length, max: 20000 }}
+            error={createFieldErrors.content}
+          >
+            <Textarea
               id="blog-content"
               required
               minLength={20}
+              maxLength={20000}
               rows={6}
               placeholder="Write the full parish article or homily text here..."
               value={content}
-              onChange={(e) => setContent(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setContent(e.target.value);
+                setCreateFieldErrors((prev) => omitFieldError(prev, "content"));
+              }}
+              invalid={Boolean(createFieldErrors.content)}
+              aria-describedby={getFieldDescribedBy("blog-content", createFieldErrors.content)}
             />
-          </div>
+          </FormField>
 
-          {createError && (
-            <p role="alert" className="rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
-              {createError}
-            </p>
-          )}
-          {createNotice && (
-            <p role="status" className="rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
-              {createNotice}
-            </p>
-          )}
+          {createError && <FormAlert tone="error">{createError}</FormAlert>}
+          {createNotice && <FormAlert tone="success">{createNotice}</FormAlert>}
 
           <button
             type="submit"
             disabled={submitting}
-            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-umber px-6 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-umber px-6 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
           >
             {submitting ? (
               <>
@@ -488,14 +634,14 @@ export default function AdminBlogsPage() {
         action={<InlineRefreshBadge visible={refreshing} />}
       >
         {listError && (
-          <p role="alert" className="mb-4 rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
+          <FormAlert tone="error" className="mb-4">
             {listError}
-          </p>
+          </FormAlert>
         )}
         {listNotice && (
-          <p role="status" className="mb-4 rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
+          <FormAlert tone="success" className="mb-4">
             {listNotice}
-          </p>
+          </FormAlert>
         )}
         {loading ? (
           <SectionLoader label="Loading parish journal entries..." rows={4} />
@@ -525,7 +671,7 @@ export default function AdminBlogsPage() {
                     <tr key={post.id} className="transition-colors hover:bg-limestone">
                       <td className="py-3 pr-4 font-medium text-ink">
                         <div>{post.title}</div>
-                        <div className="mt-0.5 text-[11px] text-muted-stone">/blogs/{post.slug}</div>
+                        <div className="mt-0.5 text-[11px] text-muted-stone">/bulletins/{post.slug}</div>
                       </td>
                       <td className="py-3 pr-4 text-muted-stone">{post.category}</td>
                       <td className="py-3 pr-4 text-ink-secondary">{post.authorName}</td>
@@ -536,8 +682,9 @@ export default function AdminBlogsPage() {
                         <div className="flex flex-wrap gap-2">
                           {post.status === "PUBLISHED" && (
                             <Link
-                              href={`/blogs/${post.slug}`}
+                              href={`/bulletins/${post.slug}`}
                               target="_blank"
+                              rel="noopener noreferrer"
                               className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full border border-chiseled bg-paper px-3 py-1 text-xs font-semibold text-umber transition-colors hover:bg-travertine"
                             >
                               View
@@ -613,172 +760,214 @@ export default function AdminBlogsPage() {
         )}
       </Card>
 
-      {editingPost && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!editBusy) setEditingPost(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-blog-title-heading"
-            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2 id="edit-blog-title-heading" className="font-serif text-xl font-normal text-ink">
-              Edit Parish Journal Entry
-            </h2>
-            <form onSubmit={submitEdit} className="mt-5 space-y-4 text-sm">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="edit-blog-title" className="mb-1 block text-xs font-medium text-ink">
-                    Article Title
-                  </label>
-                  <input
-                    id="edit-blog-title"
-                    type="text"
-                    required
-                    minLength={3}
-                    value={editTitle}
-                    onChange={(e) => setEditTitle(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="edit-blog-author" className="mb-1 block text-xs font-medium text-ink">
-                    Author Byline
-                  </label>
-                  <input
-                    id="edit-blog-author"
-                    type="text"
-                    required
-                    minLength={2}
-                    value={editAuthor}
-                    onChange={(e) => setEditAuthor(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2"
-                  />
-                </div>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div>
-                  <label htmlFor="edit-blog-category" className="mb-1 block text-xs font-medium text-ink">
-                    Category
-                  </label>
-                  <select
-                    id="edit-blog-category"
-                    value={editCategory}
-                    onChange={(e) => setEditCategory(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2"
-                  >
-                    <option value="PARISH_NEWS">Parish News</option>
-                    <option value="HOMILY">Homily &amp; Reflection</option>
-                    <option value="MINISTRY_STORY">Ministry Story</option>
-                    <option value="FORMATION">Faith Formation</option>
-                    <option value="ANNOUNCEMENT">Announcement</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="edit-blog-cover" className="mb-1 block text-xs font-medium text-ink">
-                    Cover Image
-                  </label>
-                  <select
-                    id="edit-blog-cover"
-                    value={editCover}
-                    onChange={(e) => setEditCover(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-2"
-                  >
-                    {LOCAL_COVERS.map((cov) => (
-                      <option key={cov.value} value={cov.value}>
-                        {cov.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="edit-blog-status" className="mb-1 block text-xs font-medium text-ink">
-                    Status
-                  </label>
-                  <select
-                    id="edit-blog-status"
-                    value={editStatus}
-                    onChange={(e) => setEditStatus(e.target.value as "DRAFT" | "PUBLISHED" | "ARCHIVED")}
-                    className="w-full rounded-xl border px-3.5 py-2"
-                  >
-                    <option value="PUBLISHED">PUBLISHED</option>
-                    <option value="DRAFT">DRAFT</option>
-                    <option value="ARCHIVED">ARCHIVED</option>
-                  </select>
-                </div>
-              </div>
-              <div>
-                <label htmlFor="edit-blog-excerpt" className="mb-1 block text-xs font-medium text-ink">
-                  Short Excerpt
-                </label>
-                <textarea
-                  id="edit-blog-excerpt"
-                  rows={2}
-                  required
-                  minLength={10}
-                  value={editExcerpt}
-                  onChange={(e) => setEditExcerpt(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-blog-content" className="mb-1 block text-xs font-medium text-ink">
-                  Article Body
-                </label>
-                <textarea
-                  id="edit-blog-content"
-                  rows={6}
-                  required
-                  minLength={20}
-                  value={editContent}
-                  onChange={(e) => setEditContent(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-
-              {editError && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2.5 text-xs text-crimson-deep"
-                >
-                  {editError}
-                </p>
+      <FormModal
+        open={editingPost !== null}
+        title="Edit Parish Journal Entry"
+        onClose={() => {
+          setEditFieldErrors({});
+          setEditError(null);
+          setEditingPost(null);
+        }}
+        busy={editBusy}
+        size="lg"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={editBusy}
+              onClick={() => {
+                setEditFieldErrors({});
+                setEditError(null);
+                setEditingPost(null);
+              }}
+              className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="edit-blog-form"
+              disabled={editBusy}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+            >
+              {editBusy ? (
+                <>
+                  <Spinner className="h-3.5 w-3.5" />
+                  <span>Saving...</span>
+                </>
+              ) : (
+                "Save Article"
               )}
+            </button>
+          </>
+        }
+      >
+        <form
+          id="edit-blog-form"
+          onSubmit={submitEdit}
+          noValidate
+          className="space-y-4 text-sm"
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField
+              id="edit-blog-title"
+              label="Article Title"
+              required
+              charCount={{ current: editTitle.length, max: 200 }}
+              error={editFieldErrors.title}
+            >
+              <Input
+                id="edit-blog-title"
+                type="text"
+                required
+                minLength={3}
+                maxLength={200}
+                value={editTitle}
+                onChange={(e) => {
+                  setEditTitle(e.target.value);
+                  setEditFieldErrors((prev) => omitFieldError(prev, "title"));
+                }}
+                invalid={Boolean(editFieldErrors.title)}
+                aria-describedby={getFieldDescribedBy(
+                  "edit-blog-title",
+                  editFieldErrors.title
+                )}
+              />
+            </FormField>
 
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  disabled={editBusy}
-                  onClick={() => setEditingPost(null)}
-                  className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={editBusy}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
-                >
-                  {editBusy ? (
-                    <>
-                      <Spinner className="h-3.5 w-3.5" />
-                      <span>Saving...</span>
-                    </>
-                  ) : (
-                    "Save Article"
-                  )}
-                </button>
-              </div>
-            </form>
+            <FormField
+              id="edit-blog-author"
+              label="Author Byline"
+              required
+              error={editFieldErrors.authorName}
+            >
+              <Input
+                id="edit-blog-author"
+                type="text"
+                required
+                minLength={2}
+                maxLength={120}
+                value={editAuthor}
+                onChange={(e) => {
+                  setEditAuthor(e.target.value);
+                  setEditFieldErrors((prev) => omitFieldError(prev, "authorName"));
+                }}
+                invalid={Boolean(editFieldErrors.authorName)}
+                aria-describedby={getFieldDescribedBy(
+                  "edit-blog-author",
+                  editFieldErrors.authorName
+                )}
+              />
+            </FormField>
           </div>
-        </div>
-      )}
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField id="edit-blog-category" label="Category">
+              <Select
+                id="edit-blog-category"
+                value={editCategory}
+                onChange={(e) => setEditCategory(e.target.value)}
+              >
+                <option value="PARISH_NEWS">Parish News</option>
+                <option value="HOMILY">Homily &amp; Reflection</option>
+                <option value="MINISTRY_STORY">Ministry Story</option>
+                <option value="FORMATION">Faith Formation</option>
+                <option value="ANNOUNCEMENT">Announcement</option>
+              </Select>
+            </FormField>
+
+            <FormField id="edit-blog-status" label="Status">
+              <Select
+                id="edit-blog-status"
+                value={editStatus}
+                onChange={(e) =>
+                  setEditStatus(e.target.value as "DRAFT" | "PUBLISHED" | "ARCHIVED")
+                }
+              >
+                <option value="PUBLISHED">Published</option>
+                <option value="DRAFT">Draft</option>
+                <option value="ARCHIVED">Archived</option>
+              </Select>
+            </FormField>
+
+            <FormField
+              id="edit-blog-cover"
+              label="Cover Image"
+              className="sm:col-span-2"
+            >
+              <Select
+                id="edit-blog-cover"
+                value={editCover}
+                onChange={(e) => setEditCover(e.target.value)}
+              >
+                <option value="">No cover image</option>
+                {editCover && !LOCAL_COVERS.some((cov) => cov.value === editCover) && (
+                  <option value={editCover}>{editCover} (Current)</option>
+                )}
+                {LOCAL_COVERS.map((cov) => (
+                  <option key={cov.value} value={cov.value}>
+                    {cov.label}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+          </div>
+
+          <FormField
+            id="edit-blog-excerpt"
+            label="Short Excerpt"
+            required
+            charCount={{ current: editExcerpt.length, max: 500 }}
+            error={editFieldErrors.excerpt}
+          >
+            <Textarea
+              id="edit-blog-excerpt"
+              rows={2}
+              required
+              minLength={10}
+              maxLength={500}
+              value={editExcerpt}
+              onChange={(e) => {
+                setEditExcerpt(e.target.value);
+                setEditFieldErrors((prev) => omitFieldError(prev, "excerpt"));
+              }}
+              invalid={Boolean(editFieldErrors.excerpt)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-blog-excerpt",
+                editFieldErrors.excerpt
+              )}
+            />
+          </FormField>
+
+          <FormField
+            id="edit-blog-content"
+            label="Article Body"
+            required
+            charCount={{ current: editContent.length, max: 20000 }}
+            error={editFieldErrors.content}
+          >
+            <Textarea
+              id="edit-blog-content"
+              rows={6}
+              required
+              minLength={20}
+              maxLength={20000}
+              value={editContent}
+              onChange={(e) => {
+                setEditContent(e.target.value);
+                setEditFieldErrors((prev) => omitFieldError(prev, "content"));
+              }}
+              invalid={Boolean(editFieldErrors.content)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-blog-content",
+                editFieldErrors.content
+              )}
+            />
+          </FormField>
+
+          {editError && <FormAlert tone="error">{editError}</FormAlert>}
+        </form>
+      </FormModal>
 
       <ConfirmDialog
         open={confirmState !== null}

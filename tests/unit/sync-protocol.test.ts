@@ -48,5 +48,26 @@ describe("US2 Sync Protocol & Conflict Rules", () => {
       { version: 2, updatedAt: new Date("2026-11-30T01:00:00Z"), originNode: "cloud" }
     );
     expect(winner).toBe("local");
+
+    // Equal-rank status precedence uses tie-breaker timestamp and commutes deterministically
+    const tOlder = new Date("2026-12-01T08:00:00Z");
+    const tNewer = new Date("2026-12-01T09:00:00Z");
+    expect(
+      resolveStatusPrecedence("CANCELLED", "DECLINED", {
+        localUpdatedAt: tOlder,
+        remoteUpdatedAt: tNewer,
+      })
+    ).toBe("DECLINED");
+    expect(
+      resolveStatusPrecedence("DECLINED", "CANCELLED", {
+        localUpdatedAt: tNewer,
+        remoteUpdatedAt: tOlder,
+      })
+    ).toBe("DECLINED");
+
+    // Without timestamps (or identical timestamps), both argument orders converge identically
+    const a = resolveStatusPrecedence("CANCELLED", "DECLINED");
+    const b = resolveStatusPrecedence("DECLINED", "CANCELLED");
+    expect(a).toBe(b);
   });
 });

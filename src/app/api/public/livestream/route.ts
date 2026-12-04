@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { livestreamSessions } from "@/db/schema/masses";
 import { jsonError, jsonOk } from "@/lib/http";
@@ -17,7 +17,7 @@ export async function GET() {
         .select()
         .from(livestreamSessions)
         .where(eq(livestreamSessions.status, "SCHEDULED"))
-        .orderBy(desc(livestreamSessions.scheduledStartAt))
+        .orderBy(asc(livestreamSessions.scheduledStartAt))
         .limit(5),
       db
         .select()

@@ -6,25 +6,34 @@ import { massIntentions, massSchedules } from "@/db/schema/masses";
 import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
-import { HttpError, jsonError, jsonOk } from "@/lib/http";
+import { MAX_CENTAVOS } from "@/lib/finance/centavos";
+import { extractPgCode, HttpError, jsonError, jsonOk } from "@/lib/http";
 import { enqueueNotification } from "@/lib/notifications/enqueue";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
-import { isValidUuid } from "@/lib/time-slots";
+import { isValidCalendarDate, isValidClockTime, isValidUuid } from "@/lib/time-slots";
 import "@/lib/masses/sync-applier";
 
 const patchIntentionSchema = z
   .object({
     status: z.enum(["PENDING_APPROVAL", "CONFIRMED", "OFFERED", "CANCELLED"]).optional(),
     massScheduleId: z.string().uuid().nullable().optional(),
-    targetMassDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-    targetMassTime: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/).optional(),
+    targetMassDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .refine(isValidCalendarDate, "Invalid calendar date")
+      .optional(),
+    targetMassTime: z
+      .string()
+      .regex(/^\d{2}:\d{2}(:\d{2})?$/)
+      .refine(isValidClockTime, "Invalid clock time")
+      .optional(),
     intentionType: z
       .enum(["THANKSGIVING", "SOUL", "PETITION", "HEALING", "BIRTHDAY", "ANNIVERSARY"])
       .optional(),
     offeredFor: z.string().trim().min(2).max(500).optional(),
     requestedByName: z.string().trim().min(2).max(160).optional(),
-    requestedByEmail: z.union([z.string().email(), z.literal(""), z.null()]).optional(),
-    stipendCentavos: z.number().int().nonnegative().optional(),
+    requestedByEmail: z.union([z.string().trim().email().max(255), z.literal(""), z.null()]).optional(),
+    stipendCentavos: z.number().int().nonnegative().max(MAX_CENTAVOS).optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: "At least one field must be provided" });
 
@@ -116,7 +125,8 @@ export async function PATCH(
           requestedByEmail: normalizedEmail,
           stipendCentavos:
             body.stipendCentavos !== undefined ? body.stipendCentavos : existing.stipendCentavos,
-          approvedBy: statusChanged ? user.id : existing.approvedBy,
+          approvedBy:
+            statusChanged && nextStatus !== "CANCELLED" ? user.id : existing.approvedBy,
           updatedAt: now,
         })
         .where(eq(massIntentions.id, id))
@@ -208,18 +218,24 @@ export async function DELETE(
         throw new HttpError(409, "Cannot delete a Mass intention linked to a donation");
       }
 
-      await tx.delete(massIntentions).where(eq(massIntentions.id, id));
+      try {
+        await tx.delete(massIntentions).where(eq(massIntentions.id, id));
+      } catch (err) {
+        if (extractPgCode(err) === "23503") {
+          throw new HttpError(409, "Cannot delete Mass intention referenced by donation or ledger records.");
+        }
+        throw err;
+      }
 
       await emitOutboxEvent(tx, {
         entityType: "mass_intentions",
         entityId: id,
-        operation: "STATE_TRANSITION",
+        operation: "UPSERT",
         originNode,
         payload: {
-          ...existing,
-          status: "CANCELLED",
+          id,
+          _deleted: true,
           updatedAt: now.toISOString(),
-          createdAt: existing.createdAt.toISOString(),
         },
       });
 

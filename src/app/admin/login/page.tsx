@@ -14,6 +14,7 @@ import {
   getFieldDescribedBy,
 } from "@/components/ui/form";
 import { Spinner } from "@/components/ui/spinner";
+import { isSafeAdminNextPath } from "@/lib/admin-auth-client";
 import { clearClientCache } from "@/lib/client-cache";
 import {
   type FieldErrors,
@@ -112,13 +113,7 @@ export default function AdminLoginPage() {
         return;
       }
       const nextParam = new URLSearchParams(window.location.search).get("next");
-      const safeNext =
-        nextParam &&
-        nextParam.startsWith("/admin") &&
-        !nextParam.startsWith("//") &&
-        nextParam !== "/admin/login"
-          ? nextParam
-          : "/admin";
+      const safeNext = isSafeAdminNextPath(nextParam);
       clearClientCache();
       redirecting = true;
       window.location.replace(safeNext);

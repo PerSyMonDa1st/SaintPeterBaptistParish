@@ -16,10 +16,10 @@ import "@/lib/masses/sync-applier";
 const createStreamSchema = z.object({
   title: z.string().trim().min(2).max(160),
   platform: z.enum(["YOUTUBE", "FACEBOOK"]),
-  sourceUrl: z.string().url(),
+  sourceUrl: z.string().trim().url(),
   massScheduleId: z.string().uuid().nullable().optional(),
   scheduledStartAt: z.string().datetime(),
-  status: z.enum(["SCHEDULED", "LIVE", "ARCHIVED"]).default("LIVE"),
+  status: z.enum(["SCHEDULED", "LIVE", "ARCHIVED"]).default("SCHEDULED"),
   celebrantName: z.string().trim().max(160).nullable().optional(),
 });
 
@@ -147,7 +147,7 @@ export async function POST(req: NextRequest) {
       });
     });
 
-    safeRevalidatePaths(["/"]);
+    safeRevalidatePaths(["/", "/live"]);
     return jsonOk({ stream: row }, 201);
   } catch (err) {
     return jsonError(err);

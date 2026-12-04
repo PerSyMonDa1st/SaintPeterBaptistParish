@@ -1,6 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import type { DbTx } from "@/db";
-import { auditLogs, staffUsers } from "@/db/schema/auth";
+import { auditLogs, staffSessions, staffUsers } from "@/db/schema/auth";
 import { facilities, ministries } from "@/db/schema/base-lookup";
 import { blogPosts } from "@/db/schema/blogs";
 import { parishPriests, type ClergyRole, type PriestAssignmentStatus } from "@/db/schema/priests";
@@ -16,8 +16,37 @@ import {
   receiptVoids,
 } from "@/db/schema/finance";
 import { syncConflicts, syncInboxApplied } from "@/db/schema/sync";
+import { extractPgCode } from "@/lib/http";
 import { uuidv7 } from "@/lib/ids";
 import { resolveMutableLww, resolveStatusPrecedence } from "./conflicts";
+
+const NOTIF_STATUS_RANK: Record<string, number> = {
+  PENDING: 1,
+  SENDING: 2,
+  SENT: 3,
+  FAILED_PERMANENT: 3,
+};
+
+/** Executes a hard tombstone DELETE inside a nested savepoint, falling back cleanly on 23503 FK links. */
+export async function applyTombstoneDelete(
+  tx: DbTx,
+  deleteFn: (sp: DbTx) => Promise<void>,
+  fallbackSoftFn?: () => Promise<void>
+): Promise<void> {
+  try {
+    await tx.transaction(async (sp) => {
+      await deleteFn(sp);
+    });
+  } catch (err) {
+    if (extractPgCode(err) === "23503") {
+      if (fallbackSoftFn) {
+        await fallbackSoftFn();
+      }
+      return;
+    }
+    throw err;
+  }
+}
 
 export interface SyncEventEnvelope {
   seqId: number;
@@ -98,9 +127,27 @@ export async function applyRemoteSyncEvent(
   switch (event.entityType) {
     case "staff_users": {
       const id = String(p.id ?? event.entityId);
-      await tx
-        .insert(staffUsers)
-        .values({
+      if (p._deleted === true) {
+        await applyTombstoneDelete(
+          tx,
+          async (sp) => {
+            await sp.delete(staffSessions).where(eq(staffSessions.staffUserId, id));
+            await sp.delete(staffUsers).where(eq(staffUsers.id, id));
+          },
+          async () => {
+            await tx.delete(staffSessions).where(eq(staffSessions.staffUserId, id));
+            await tx
+              .update(staffUsers)
+              .set({ isActive: false, updatedAt: asDate(p.updatedAt) })
+              .where(eq(staffUsers.id, id));
+          }
+        );
+        break;
+      }
+
+      const existing = await tx.select().from(staffUsers).where(eq(staffUsers.id, id)).limit(1);
+      if (!existing[0]) {
+        await tx.insert(staffUsers).values({
           id,
           email: String(p.email),
           fullName: String(p.fullName),
@@ -113,26 +160,64 @@ export async function applyRemoteSyncEvent(
           originNode: event.originNode,
           updatedAt: asDate(p.updatedAt),
           createdAt: asDate(p.createdAt),
-        })
-        .onConflictDoUpdate({
-          target: staffUsers.id,
-          set: {
-            email: String(p.email),
-            fullName: String(p.fullName),
-            honorific: (p.honorific as string | null) ?? null,
-            titleLabel: (p.titleLabel as string | null) ?? null,
-            passwordHash: String(p.passwordHash),
-            role: p.role as typeof staffUsers.$inferInsert.role,
-            ministryId: (p.ministryId as string | null) ?? null,
-            isActive: Boolean(p.isActive ?? true),
-            updatedAt: asDate(p.updatedAt),
-          },
         });
+      } else {
+        const winner = resolveMutableLww(
+          { version: 1, updatedAt: existing[0].updatedAt, originNode: existing[0].originNode },
+          { version: 1, updatedAt: asDate(p.updatedAt), originNode: event.originNode }
+        );
+        if (winner === "remote") {
+          const nextPasswordHash = String(p.passwordHash);
+          const nextRole = p.role as typeof staffUsers.$inferInsert.role;
+          const nextMinistryId = (p.ministryId as string | null) ?? null;
+          const nextIsActive = Boolean(p.isActive ?? true);
+          const shouldRevoke =
+            nextPasswordHash !== existing[0].passwordHash ||
+            nextRole !== existing[0].role ||
+            nextMinistryId !== existing[0].ministryId ||
+            !nextIsActive;
+
+          await tx
+            .update(staffUsers)
+            .set({
+              email: String(p.email),
+              fullName: String(p.fullName),
+              honorific: (p.honorific as string | null) ?? null,
+              titleLabel: (p.titleLabel as string | null) ?? null,
+              passwordHash: nextPasswordHash,
+              role: nextRole,
+              ministryId: nextMinistryId,
+              isActive: nextIsActive,
+              originNode: event.originNode,
+              updatedAt: asDate(p.updatedAt),
+            })
+            .where(eq(staffUsers.id, id));
+
+          if (shouldRevoke) {
+            await tx.delete(staffSessions).where(eq(staffSessions.staffUserId, id));
+          }
+        }
+      }
       break;
     }
 
     case "ministries": {
       const id = String(p.id ?? event.entityId);
+      if (p._deleted === true) {
+        await applyTombstoneDelete(
+          tx,
+          async (sp) => {
+            await sp.delete(ministries).where(eq(ministries.id, id));
+          },
+          async () => {
+            await tx
+              .update(ministries)
+              .set({ isActive: false, updatedAt: asDate(p.updatedAt) })
+              .where(eq(ministries.id, id));
+          }
+        );
+        break;
+      }
       await tx
         .insert(ministries)
         .values({
@@ -159,6 +244,21 @@ export async function applyRemoteSyncEvent(
 
     case "facilities": {
       const id = String(p.id ?? event.entityId);
+      if (p._deleted === true) {
+        await applyTombstoneDelete(
+          tx,
+          async (sp) => {
+            await sp.delete(facilities).where(eq(facilities.id, id));
+          },
+          async () => {
+            await tx
+              .update(facilities)
+              .set({ isActive: false, updatedAt: asDate(p.updatedAt) })
+              .where(eq(facilities.id, id));
+          }
+        );
+        break;
+      }
       await tx
         .insert(facilities)
         .values({
@@ -187,6 +287,21 @@ export async function applyRemoteSyncEvent(
 
     case "funds": {
       const id = String(p.id ?? event.entityId);
+      if (p._deleted === true) {
+        await applyTombstoneDelete(
+          tx,
+          async (sp) => {
+            await sp.delete(funds).where(eq(funds.id, id));
+          },
+          async () => {
+            await tx
+              .update(funds)
+              .set({ isActive: false, updatedAt: asDate(p.updatedAt) })
+              .where(eq(funds.id, id));
+          }
+        );
+        break;
+      }
       const goalCentavos = p.goalCentavos != null ? Number(p.goalCentavos) : null;
       await tx
         .insert(funds)
@@ -269,26 +384,80 @@ export async function applyRemoteSyncEvent(
     }
 
     case "notification_outbox": {
-      await tx
-        .insert(notificationOutbox)
-        .values({
-          id: String(p.id ?? event.entityId),
-          dedupeKey: String(p.dedupeKey),
-          channel: String(p.channel ?? "EMAIL"),
-          recipient: String(p.recipient),
-          templateName: String(p.templateName),
-          templateVars: (p.templateVars as Record<string, unknown>) ?? {},
-          status: String(p.status ?? "PENDING"),
-          attemptCount: Number(p.attemptCount ?? 0),
-          originNode: event.originNode,
-          createdAt: asDate(p.createdAt),
-        })
-        .onConflictDoNothing({ target: notificationOutbox.dedupeKey });
+      const id = String(p.id ?? event.entityId);
+      const dedupeKey = String(p.dedupeKey);
+      const remoteStatus = String(p.status ?? "PENDING");
+      const remoteAttempts = Number(p.attemptCount ?? 0);
+      const existingByDedupe = await tx
+        .select()
+        .from(notificationOutbox)
+        .where(eq(notificationOutbox.dedupeKey, dedupeKey))
+        .limit(1);
+      const existing =
+        existingByDedupe[0] ??
+        (await tx.select().from(notificationOutbox).where(eq(notificationOutbox.id, id)).limit(1))[0];
+
+      if (!existing) {
+        await tx
+          .insert(notificationOutbox)
+          .values({
+            id,
+            dedupeKey,
+            channel: String(p.channel ?? "EMAIL"),
+            recipient: String(p.recipient),
+            templateName: String(p.templateName),
+            templateVars: (p.templateVars as Record<string, unknown>) ?? {},
+            status: remoteStatus,
+            attemptCount: remoteAttempts,
+            providerMessageId: (p.providerMessageId as string | null) ?? null,
+            lastError: (p.lastError as string | null) ?? null,
+            sentAt: asNullableDate(p.sentAt),
+            originNode: event.originNode,
+            createdAt: asDate(p.createdAt),
+          })
+          .onConflictDoNothing({ target: notificationOutbox.dedupeKey });
+      } else {
+        const localRank = NOTIF_STATUS_RANK[existing.status] ?? 0;
+        const remoteRank = NOTIF_STATUS_RANK[remoteStatus] ?? 0;
+        const shouldAdvance =
+          remoteRank > localRank ||
+          (remoteStatus === existing.status && remoteAttempts > existing.attemptCount) ||
+          (remoteStatus === "SENT" && existing.status === "FAILED_PERMANENT");
+        if (shouldAdvance) {
+          await tx
+            .update(notificationOutbox)
+            .set({
+              status: remoteStatus,
+              attemptCount: Math.max(existing.attemptCount, remoteAttempts),
+              providerMessageId:
+                (p.providerMessageId as string | null) ?? existing.providerMessageId,
+              lastError: p.lastError !== undefined ? ((p.lastError as string | null) ?? null) : existing.lastError,
+              sentAt: asNullableDate(p.sentAt) ?? existing.sentAt,
+              claimedAt: null,
+            })
+            .where(eq(notificationOutbox.id, existing.id));
+        }
+      }
       break;
     }
 
     case "pledges": {
       const id = String(p.id ?? event.entityId);
+      if (p._deleted === true) {
+        await applyTombstoneDelete(
+          tx,
+          async (sp) => {
+            await sp.delete(pledges).where(eq(pledges.id, id));
+          },
+          async () => {
+            await tx
+              .update(pledges)
+              .set({ status: "CANCELLED", updatedAt: asDate(p.updatedAt) })
+              .where(eq(pledges.id, id));
+          }
+        );
+        break;
+      }
       const existing = await tx.select().from(pledges).where(eq(pledges.id, id)).limit(1);
       if (!existing[0]) {
         await tx.insert(pledges).values({
@@ -503,24 +672,75 @@ export async function applyRemoteSyncEvent(
 
     case "blog_posts": {
       const id = String(p.id ?? event.entityId);
+      if (p._deleted === true) {
+        await applyTombstoneDelete(
+          tx,
+          async (sp) => {
+            await sp.delete(blogPosts).where(eq(blogPosts.id, id));
+          },
+          async () => {
+            await tx
+              .update(blogPosts)
+              .set({ status: "ARCHIVED", updatedAt: asDate(p.updatedAt) })
+              .where(eq(blogPosts.id, id));
+          }
+        );
+        break;
+      }
       const existing = await tx.select().from(blogPosts).where(eq(blogPosts.id, id));
+      const baseSlug = String(p.slug);
       if (!existing[0]) {
-        await tx.insert(blogPosts).values({
-          id,
-          slug: String(p.slug),
-          title: String(p.title),
-          category: String(p.category),
-          excerpt: String(p.excerpt),
-          content: String(p.content),
-          coverImage: (p.coverImage as string | null) ?? null,
-          authorName: String(p.authorName),
-          status: String(p.status ?? "PUBLISHED"),
-          publishedAt: asNullableDate(p.publishedAt),
-          authorId: (p.authorId as string | null) ?? null,
-          originNode: event.originNode,
-          updatedAt: asDate(p.updatedAt),
-          createdAt: asDate(p.createdAt),
-        });
+        try {
+          await tx.transaction(async (sp) => {
+            await sp.insert(blogPosts).values({
+              id,
+              slug: baseSlug,
+              title: String(p.title),
+              category: String(p.category),
+              excerpt: String(p.excerpt),
+              content: String(p.content),
+              coverImage: (p.coverImage as string | null) ?? null,
+              authorName: String(p.authorName),
+              status: String(p.status ?? "PUBLISHED"),
+              publishedAt: asNullableDate(p.publishedAt),
+              authorId: (p.authorId as string | null) ?? null,
+              originNode: event.originNode,
+              updatedAt: asDate(p.updatedAt),
+              createdAt: asDate(p.createdAt),
+            });
+          });
+        } catch (err) {
+          if (extractPgCode(err) === "23505") {
+            const disambiguatedSlug = `${baseSlug.slice(0, 152)}-${id.slice(0, 6)}`;
+            await tx.insert(blogPosts).values({
+              id,
+              slug: disambiguatedSlug,
+              title: String(p.title),
+              category: String(p.category),
+              excerpt: String(p.excerpt),
+              content: String(p.content),
+              coverImage: (p.coverImage as string | null) ?? null,
+              authorName: String(p.authorName),
+              status: String(p.status ?? "PUBLISHED"),
+              publishedAt: asNullableDate(p.publishedAt),
+              authorId: (p.authorId as string | null) ?? null,
+              originNode: event.originNode,
+              updatedAt: asDate(p.updatedAt),
+              createdAt: asDate(p.createdAt),
+            });
+            await recordSyncConflict(
+              tx,
+              "blog_posts",
+              id,
+              { slug: baseSlug, note: `Renamed colliding slug to ${disambiguatedSlug}` },
+              p,
+              "SLUG_DISAMBIGUATED"
+            );
+            conflict = true;
+          } else {
+            throw err;
+          }
+        }
       } else {
         const winner = resolveMutableLww(
           {
@@ -535,22 +755,57 @@ export async function applyRemoteSyncEvent(
           }
         );
         if (winner === "remote") {
-          await tx
-            .update(blogPosts)
-            .set({
-              slug: String(p.slug),
-              title: String(p.title),
-              category: String(p.category),
-              excerpt: String(p.excerpt),
-              content: String(p.content),
-              coverImage: (p.coverImage as string | null) ?? null,
-              authorName: String(p.authorName),
-              status: String(p.status ?? existing[0].status),
-              publishedAt: asNullableDate(p.publishedAt),
-              originNode: event.originNode,
-              updatedAt: asDate(p.updatedAt),
-            })
-            .where(eq(blogPosts.id, id));
+          try {
+            await tx.transaction(async (sp) => {
+              await sp
+                .update(blogPosts)
+                .set({
+                  slug: baseSlug,
+                  title: String(p.title),
+                  category: String(p.category),
+                  excerpt: String(p.excerpt),
+                  content: String(p.content),
+                  coverImage: (p.coverImage as string | null) ?? null,
+                  authorName: String(p.authorName),
+                  status: String(p.status ?? existing[0].status),
+                  publishedAt: asNullableDate(p.publishedAt),
+                  originNode: event.originNode,
+                  updatedAt: asDate(p.updatedAt),
+                })
+                .where(eq(blogPosts.id, id));
+            });
+          } catch (err) {
+            if (extractPgCode(err) === "23505") {
+              const disambiguatedSlug = `${baseSlug.slice(0, 152)}-${id.slice(0, 6)}`;
+              await tx
+                .update(blogPosts)
+                .set({
+                  slug: disambiguatedSlug,
+                  title: String(p.title),
+                  category: String(p.category),
+                  excerpt: String(p.excerpt),
+                  content: String(p.content),
+                  coverImage: (p.coverImage as string | null) ?? null,
+                  authorName: String(p.authorName),
+                  status: String(p.status ?? existing[0].status),
+                  publishedAt: asNullableDate(p.publishedAt),
+                  originNode: event.originNode,
+                  updatedAt: asDate(p.updatedAt),
+                })
+                .where(eq(blogPosts.id, id));
+              await recordSyncConflict(
+                tx,
+                "blog_posts",
+                id,
+                { slug: existing[0].slug, note: `Renamed colliding slug to ${disambiguatedSlug}` },
+                p,
+                "SLUG_DISAMBIGUATED"
+              );
+              conflict = true;
+            } else {
+              throw err;
+            }
+          }
         }
       }
       break;
@@ -559,7 +814,9 @@ export async function applyRemoteSyncEvent(
     case "parish_priests": {
       const id = String(p.id ?? event.entityId);
       if (p._deleted === true) {
-        await tx.delete(parishPriests).where(eq(parishPriests.id, id));
+        await applyTombstoneDelete(tx, async (sp) => {
+          await sp.delete(parishPriests).where(eq(parishPriests.id, id));
+        });
         break;
       }
       const existing = await tx.select().from(parishPriests).where(eq(parishPriests.id, id));

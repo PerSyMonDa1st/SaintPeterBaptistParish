@@ -6,6 +6,7 @@ import { StaffAvatar, StaffRoleBadge } from "@/components/admin/staff-identity-b
 import { AdminNav } from "@/components/layout/admin-nav";
 import { AdminSignOutButton } from "@/components/layout/admin-sign-out-button";
 import { ParishEmblem } from "@/components/layout/parish-emblem";
+import { isSafeAdminNextPath } from "@/lib/admin-auth-client";
 import { getRoleCapabilities } from "@/lib/auth/rbac";
 import { getCurrentStaffUser } from "@/lib/auth/session";
 import { getEnv } from "@/lib/env";
@@ -15,7 +16,9 @@ export const dynamic = "force-dynamic";
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const user = await getCurrentStaffUser();
-  const pathname = (await headers()).get("x-pathname") ?? "";
+  const reqHeaders = await headers();
+  const pathname = reqHeaders.get("x-pathname") ?? "";
+  const search = reqHeaders.get("x-search") ?? "";
   const env = getEnv();
 
   if (user && pathname === "/admin/login") {
@@ -31,7 +34,12 @@ export default async function AdminLayout({ children }: { children: React.ReactN
 
   if (!user) {
     if (pathname && pathname !== "/admin/login") {
-      redirect("/admin/login");
+      const safeNext = isSafeAdminNextPath(`${pathname}${search}`);
+      const target =
+        safeNext !== "/admin"
+          ? `/admin/login?next=${encodeURIComponent(safeNext)}`
+          : "/admin/login";
+      redirect(target);
     }
     return (
       <div className="min-h-screen bg-limestone text-ink">

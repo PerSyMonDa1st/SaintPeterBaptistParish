@@ -8,18 +8,28 @@ import { writeAuditLog } from "@/lib/audit";
 import { hashPassword } from "@/lib/auth/password";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
-import { HttpError, jsonError, jsonOk } from "@/lib/http";
+import { extractPgCode, HttpError, jsonError, jsonOk } from "@/lib/http";
 import { uuidv7 } from "@/lib/ids";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 
 const createStaffSchema = z
   .object({
-    email: z.string().trim().email(),
+    email: z.string().trim().max(255).email(),
     fullName: z.string().trim().min(2).max(160),
     honorific: z.string().trim().max(32).nullable().optional(),
     titleLabel: z.string().trim().max(80).nullable().optional(),
-    password: z.string().min(8),
-    role: z.enum(["SUPER_ADMIN", "PARISH_PRIEST", "SECRETARY_STAFF", "TREASURER_FINANCE", "MINISTRY_LEAD"]),
+    password: z
+      .string()
+      .min(8)
+      .max(128)
+      .refine((v) => v.trim().length >= 8, "Password must contain at least 8 non-space characters"),
+    role: z.enum([
+      "SUPER_ADMIN",
+      "PARISH_PRIEST",
+      "SECRETARY_STAFF",
+      "TREASURER_FINANCE",
+      "MINISTRY_LEAD",
+    ]),
     ministryId: z.string().uuid().nullable().optional(),
   })
   .superRefine((val, ctx) => {
@@ -63,15 +73,19 @@ export async function POST(req: NextRequest) {
     const body = createStaffSchema.parse(await req.json());
     const db = getDb();
 
+    const effectiveMinistryId = body.role === "MINISTRY_LEAD" ? (body.ministryId ?? null) : null;
     let ministryName: string | null = null;
-    if (body.ministryId) {
+    if (effectiveMinistryId) {
       const minRows = await db
-        .select({ id: ministries.id, name: ministries.name })
+        .select({ id: ministries.id, name: ministries.name, isActive: ministries.isActive })
         .from(ministries)
-        .where(eq(ministries.id, body.ministryId))
+        .where(eq(ministries.id, effectiveMinistryId))
         .limit(1);
       if (!minRows[0]) {
         throw new HttpError(400, "Selected ministry does not exist");
+      }
+      if (!minRows[0].isActive) {
+        throw new HttpError(409, "Selected ministry is inactive");
       }
       ministryName = minRows[0].name;
     }
@@ -95,38 +109,45 @@ export async function POST(req: NextRequest) {
       titleLabel: resolvedTitleLabel,
       passwordHash,
       role: body.role,
-      ministryId: body.ministryId ?? null,
+      ministryId: effectiveMinistryId,
       isActive: true,
       originNode,
       updatedAt: now,
       createdAt: now,
     };
 
-    await db.transaction(async (tx) => {
-      await tx.insert(staffUsers).values(row);
-      await emitOutboxEvent(tx, {
-        entityType: "staff_users",
-        entityId: id,
-        operation: "UPSERT",
-        originNode,
-        payload: { ...row, updatedAt: now.toISOString(), createdAt: now.toISOString() },
+    try {
+      await db.transaction(async (tx) => {
+        await tx.insert(staffUsers).values(row);
+        await emitOutboxEvent(tx, {
+          entityType: "staff_users",
+          entityId: id,
+          operation: "UPSERT",
+          originNode,
+          payload: { ...row, updatedAt: now.toISOString(), createdAt: now.toISOString() },
+        });
+        await writeAuditLog(tx, {
+          actorId: actor.id,
+          actorRole: actor.role,
+          action: "STAFF_USER_CREATED",
+          entityType: "staff_users",
+          entityId: id,
+          afterState: {
+            email: row.email,
+            role: row.role,
+            honorific: row.honorific,
+            titleLabel: row.titleLabel,
+            ministryId: row.ministryId,
+          },
+          originNode,
+        });
       });
-      await writeAuditLog(tx, {
-        actorId: actor.id,
-        actorRole: actor.role,
-        action: "STAFF_USER_CREATED",
-        entityType: "staff_users",
-        entityId: id,
-        afterState: {
-          email: row.email,
-          role: row.role,
-          honorific: row.honorific,
-          titleLabel: row.titleLabel,
-          ministryId: row.ministryId,
-        },
-        originNode,
-      });
-    });
+    } catch (err) {
+      if (extractPgCode(err) === "23505") {
+        throw new HttpError(409, "A staff account with this email already exists.");
+      }
+      throw err;
+    }
 
     return jsonOk(
       {

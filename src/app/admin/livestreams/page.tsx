@@ -1,18 +1,63 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { AccessRestrictedCard } from "@/components/admin/access-restricted-card";
+import { useAdminSession } from "@/components/admin/admin-session-context";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import {
+  FormAlert,
+  FormField,
+  FormModal,
+  Input,
+  Select,
+  getFieldDescribedBy,
+} from "@/components/ui/form";
 import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
-import { getCached, setCached } from "@/lib/client-cache";
+import { redirectToAdminLogin } from "@/lib/admin-auth-client";
+import { hasCapability } from "@/lib/auth/capabilities";
+import { getCached, invalidateCache, setCached } from "@/lib/client-cache";
+import {
+  type FieldErrors,
+  focusFirstInvalidField,
+  isValidIsoDate,
+  isValidTimeHhMm,
+  omitFieldError,
+  parseApiFormError,
+} from "@/lib/form-validation";
+import { parseAndSanitizeLivestreamUrl } from "@/lib/livestream/embed";
 import {
   formatDatePht,
   formatTimePht,
   phtDateTimeToIso,
   todayPhtDateString,
 } from "@/lib/time-slots";
+
+type StreamField =
+  | "title"
+  | "platform"
+  | "status"
+  | "sourceUrl"
+  | "celebrantName"
+  | "massScheduleId"
+  | "schedDate"
+  | "schedTime";
+
+function validateStreamUrl(platform: "YOUTUBE" | "FACEBOOK", rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return "Livestream source URL is required.";
+  }
+  try {
+    parseAndSanitizeLivestreamUrl(platform, trimmed);
+    return null;
+  } catch (err) {
+    return err instanceof Error
+      ? err.message
+      : "Enter a valid HTTPS YouTube or Facebook livestream URL.";
+  }
+}
 
 interface ScheduleOption {
   id: string;
@@ -39,28 +84,30 @@ interface LivestreamsCacheData {
 const LIVESTREAMS_CACHE_KEY = "admin:livestreams";
 
 export default function AdminLivestreamsPage() {
-  const router = useRouter();
+  const sessionUser = useAdminSession();
   const toast = useToast();
-  const initialCached = getCached<LivestreamsCacheData>(LIVESTREAMS_CACHE_KEY);
+  const canManage = sessionUser ? hasCapability(sessionUser.role, "livestream:manage") : false;
+  const initialCached = canManage ? getCached<LivestreamsCacheData>(LIVESTREAMS_CACHE_KEY) : undefined;
 
   const [streams, setStreams] = useState<StreamRow[]>(() => initialCached?.streams ?? []);
   const [schedules, setSchedules] = useState<ScheduleOption[]>(
     () => initialCached?.schedules ?? []
   );
-  const [loading, setLoading] = useState(!initialCached);
+  const [loading, setLoading] = useState(canManage && !initialCached);
   const [refreshing, setRefreshing] = useState(false);
 
   const [title, setTitle] = useState("");
   const [platform, setPlatform] = useState<"YOUTUBE" | "FACEBOOK">("YOUTUBE");
   const [sourceUrl, setSourceUrl] = useState("");
   const [celebrantName, setCelebrantName] = useState("");
-  const [status, setStatus] = useState<"LIVE" | "SCHEDULED" | "ARCHIVED">("LIVE");
+  const [status, setStatus] = useState<"LIVE" | "SCHEDULED" | "ARCHIVED">("SCHEDULED");
   const [massScheduleId, setMassScheduleId] = useState("");
   const [schedDate, setSchedDate] = useState(() => todayPhtDateString());
   const [schedTime, setSchedTime] = useState("09:00");
   const [publishing, setPublishing] = useState(false);
 
   const [publishError, setPublishError] = useState<string | null>(null);
+  const [publishFieldErrors, setPublishFieldErrors] = useState<FieldErrors<StreamField>>({});
   const [publishNotice, setPublishNotice] = useState<string | null>(null);
   const [sessionsError, setSessionsError] = useState<string | null>(null);
   const [sessionsNotice, setSessionsNotice] = useState<string | null>(null);
@@ -77,9 +124,11 @@ export default function AdminLivestreamsPage() {
   const [editTime, setEditTime] = useState("09:00");
   const [editBusy, setEditBusy] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const [editFieldErrors, setEditFieldErrors] = useState<FieldErrors<StreamField>>({});
 
   // ConfirmDialog for Set LIVE / Archive / Delete
   const [confirmState, setConfirmState] = useState<
+    | { kind: "CONFIRM_PUBLISH_LIVE"; activeLiveTitle: string; scheduledStartAt: string }
     | { kind: "SET_LIVE"; stream: StreamRow }
     | { kind: "ARCHIVE"; stream: StreamRow }
     | { kind: "DELETE"; stream: StreamRow }
@@ -89,6 +138,12 @@ export default function AdminLivestreamsPage() {
   const [confirmError, setConfirmError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (!canManage) {
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
+    setSessionsError(null);
     if (getCached<LivestreamsCacheData>(LIVESTREAMS_CACHE_KEY)) {
       setRefreshing(true);
     } else {
@@ -97,7 +152,7 @@ export default function AdminLivestreamsPage() {
     try {
       const res = await fetch("/api/admin/livestreams");
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       if (!res.ok) {
@@ -122,44 +177,25 @@ export default function AdminLivestreamsPage() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [router]);
+  }, [canManage]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  useEffect(() => {
-    if (!editingStream) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !editBusy) {
-        setEditingStream(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editingStream, editBusy]);
-
-  async function publish(e: React.FormEvent) {
-    e.preventDefault();
-    if (publishing) return;
-    setPublishError(null);
-    setPublishNotice(null);
-
-    const scheduledStartAt = phtDateTimeToIso(schedDate, schedTime);
-    if (!scheduledStartAt) {
-      setPublishError("Enter a valid PHT date and broadcast time.");
-      return;
-    }
-
+  async function executePublish(
+    scheduledStartAt: string,
+    formEl?: HTMLFormElement | null
+  ): Promise<string | null> {
     setPublishing(true);
     try {
       const res = await fetch("/api/admin/livestreams", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title,
+          title: title.trim(),
           platform,
-          sourceUrl,
+          sourceUrl: sourceUrl.trim(),
           celebrantName: celebrantName.trim() || null,
           massScheduleId: massScheduleId || null,
           scheduledStartAt,
@@ -167,30 +203,113 @@ export default function AdminLivestreamsPage() {
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
-        return;
+        redirectToAdminLogin();
+        return "Session expired. Redirecting to sign in.";
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        details?: Record<string, string[]>;
+      };
       if (!res.ok) {
-        const msg = data.error ?? "Failed to publish stream";
-        setPublishError(msg);
-        toast.error(msg);
-        return;
+        const parsed = parseApiFormError<StreamField>(data, {
+          fallback: "Failed to publish stream",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: {
+            title: "title",
+            platform: "platform",
+            status: "status",
+            sourceUrl: "sourceUrl",
+            celebrantName: "celebrantName",
+            massScheduleId: "massScheduleId",
+            scheduledStartAt: "schedDate",
+          },
+        });
+        setPublishFieldErrors(parsed.fieldErrors);
+        setPublishError(parsed.formError);
+        toast.error(parsed.formError);
+        if (formEl && Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formEl);
+        }
+        return parsed.formError;
       }
+      setPublishFieldErrors({});
       setTitle("");
       setSourceUrl("");
       setCelebrantName("");
       const msg = "Broadcast session published.";
       setPublishNotice(msg);
       toast.success(msg);
+      invalidateCache("public:livestream");
+      invalidateCache("admin:audit");
       await load();
+      return null;
     } catch {
       const msg = "Network error while publishing livestream";
       setPublishError(msg);
       toast.error(msg);
+      return msg;
     } finally {
       setPublishing(false);
     }
+  }
+
+  async function publish(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (publishing) return;
+    const formEl = e.currentTarget;
+    setPublishError(null);
+    setPublishNotice(null);
+
+    const trimmedTitle = title.trim();
+    const trimmedCelebrant = celebrantName.trim();
+    const nextErrors: FieldErrors<StreamField> = {};
+
+    if (trimmedTitle.length < 2 || trimmedTitle.length > 160) {
+      nextErrors.title = "Mass title must be 2 to 160 characters.";
+    }
+    const urlError = validateStreamUrl(platform, sourceUrl);
+    if (urlError) {
+      nextErrors.sourceUrl = urlError;
+    }
+    if (trimmedCelebrant.length > 160) {
+      nextErrors.celebrantName = "Celebrant name must be 160 characters or fewer.";
+    }
+    if (!isValidIsoDate(schedDate)) {
+      nextErrors.schedDate = "Enter a valid PHT date.";
+    }
+    if (!isValidTimeHhMm(schedTime)) {
+      nextErrors.schedTime = "Enter a valid PHT time (HH:MM).";
+    }
+    const scheduledStartAt = phtDateTimeToIso(schedDate, schedTime);
+    if (!scheduledStartAt && !nextErrors.schedDate && !nextErrors.schedTime) {
+      nextErrors.schedDate = "Enter a valid PHT date and broadcast time.";
+    }
+
+    if (Object.keys(nextErrors).length > 0 || !scheduledStartAt) {
+      setPublishFieldErrors(nextErrors);
+      setPublishError(
+        nextErrors.sourceUrl ?? "Please review the highlighted fields below."
+      );
+      focusFirstInvalidField(formEl);
+      return;
+    }
+
+    setPublishFieldErrors({});
+
+    if (status === "LIVE") {
+      const currentLive = streams.find((s) => s.status === "LIVE");
+      if (currentLive) {
+        setConfirmError(null);
+        setConfirmState({
+          kind: "CONFIRM_PUBLISH_LIVE",
+          activeLiveTitle: currentLive.title,
+          scheduledStartAt,
+        });
+        return;
+      }
+    }
+
+    await executePublish(scheduledStartAt, formEl);
   }
 
   function openEditModal(s: StreamRow) {
@@ -205,49 +324,102 @@ export default function AdminLivestreamsPage() {
     setEditDate(valid ? formatDatePht(dt) : todayPhtDateString());
     setEditTime(valid ? formatTimePht(dt) : "09:00");
     setEditError(null);
+    setEditFieldErrors({});
     setEditingStream(s);
   }
 
-  async function submitEdit(e: React.FormEvent) {
+  async function submitEdit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!editingStream || editBusy) return;
+    const formEl = e.currentTarget;
     setEditError(null);
 
+    const trimmedTitle = editTitle.trim();
+    const trimmedCelebrant = editCelebrant.trim();
+    const nextErrors: FieldErrors<StreamField> = {};
+
+    if (trimmedTitle.length < 2 || trimmedTitle.length > 160) {
+      nextErrors.title = "Mass title must be 2 to 160 characters.";
+    }
+    const urlError = validateStreamUrl(editPlatform, editSourceUrl);
+    if (urlError) {
+      nextErrors.sourceUrl = urlError;
+    }
+    if (trimmedCelebrant.length > 160) {
+      nextErrors.celebrantName = "Celebrant name must be 160 characters or fewer.";
+    }
+    if (!isValidIsoDate(editDate)) {
+      nextErrors.schedDate = "Enter a valid PHT date.";
+    }
+    if (!isValidTimeHhMm(editTime)) {
+      nextErrors.schedTime = "Enter a valid PHT time (HH:MM).";
+    }
     const scheduledStartAt = phtDateTimeToIso(editDate, editTime);
-    if (!scheduledStartAt) {
-      setEditError("Enter a valid PHT date and broadcast time.");
+    if (!scheduledStartAt && !nextErrors.schedDate && !nextErrors.schedTime) {
+      nextErrors.schedDate = "Enter a valid PHT date and broadcast time.";
+    }
+
+    if (Object.keys(nextErrors).length > 0 || !scheduledStartAt) {
+      setEditFieldErrors(nextErrors);
+      setEditError(nextErrors.sourceUrl ?? "Please review the highlighted fields below.");
+      focusFirstInvalidField(formEl);
       return;
     }
 
+    setEditFieldErrors({});
     setEditBusy(true);
     try {
       const res = await fetch(`/api/admin/livestreams/${editingStream.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title: editTitle,
+          title: trimmedTitle,
           platform: editPlatform,
-          sourceUrl: editSourceUrl,
-          celebrantName: editCelebrant.trim() || null,
+          sourceUrl: editSourceUrl.trim(),
+          celebrantName: trimmedCelebrant || null,
           massScheduleId: editScheduleId || null,
           scheduledStartAt,
           status: editStatus,
         }),
       });
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        details?: Record<string, string[]>;
+      };
       if (!res.ok) {
-        setEditError(data.error ?? "Failed to update livestream session");
+        const parsed = parseApiFormError<StreamField>(data, {
+          fallback: "Failed to update livestream session",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: {
+            title: "title",
+            platform: "platform",
+            status: "status",
+            sourceUrl: "sourceUrl",
+            celebrantName: "celebrantName",
+            massScheduleId: "massScheduleId",
+            scheduledStartAt: "schedDate",
+          },
+        });
+        setEditFieldErrors(parsed.fieldErrors);
+        setEditError(parsed.formError);
+        toast.error(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formEl);
+        }
         return;
       }
+      setEditFieldErrors({});
       setEditingStream(null);
       setSessionsError(null);
       const msg = "Livestream session updated.";
       setSessionsNotice(msg);
       toast.success(msg);
+      invalidateCache("public:livestream");
+      invalidateCache("admin:audit");
       await load();
     } catch {
       const msg = "Network error while updating livestream session";
@@ -260,6 +432,22 @@ export default function AdminLivestreamsPage() {
 
   async function executeConfirm() {
     if (!confirmState || confirmBusy) return;
+    if (confirmState.kind === "CONFIRM_PUBLISH_LIVE") {
+      setConfirmBusy(true);
+      setConfirmError(null);
+      try {
+        const errMsg = await executePublish(confirmState.scheduledStartAt);
+        if (!errMsg) {
+          setConfirmState(null);
+        } else {
+          setConfirmError(errMsg);
+        }
+      } finally {
+        setConfirmBusy(false);
+      }
+      return;
+    }
+
     setConfirmBusy(true);
     setConfirmError(null);
     try {
@@ -282,7 +470,7 @@ export default function AdminLivestreamsPage() {
       }
 
       if (res.status === 401) {
-        router.push("/admin/login");
+        redirectToAdminLogin();
         return;
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -296,6 +484,8 @@ export default function AdminLivestreamsPage() {
       setSessionsError(null);
       setSessionsNotice(msg);
       toast.success(msg);
+      invalidateCache("public:livestream");
+      invalidateCache("admin:audit");
       await load();
     } catch {
       const errMsg = "Network error while updating broadcast";
@@ -311,7 +501,12 @@ export default function AdminLivestreamsPage() {
   let dialogConfirm = "Confirm";
   let dialogTone: "danger" | "primary" = "danger";
 
-  if (confirmState?.kind === "SET_LIVE") {
+  if (confirmState?.kind === "CONFIRM_PUBLISH_LIVE") {
+    dialogTitle = "Replace Current LIVE Broadcast";
+    dialogDesc = `"${confirmState.activeLiveTitle}" is currently LIVE. Publishing "${title}" as LIVE will automatically archive the active broadcast.`;
+    dialogConfirm = "Confirm Go LIVE";
+    dialogTone = "primary";
+  } else if (confirmState?.kind === "SET_LIVE") {
     dialogTitle = "Set Broadcast LIVE";
     dialogDesc = `Set "${confirmState.stream.title}" LIVE on the public /live page? Any currently LIVE stream will be automatically archived across nodes.`;
     dialogConfirm = "Confirm Go LIVE";
@@ -326,6 +521,12 @@ export default function AdminLivestreamsPage() {
     dialogConfirm = "Confirm Deletion";
   }
 
+  if (!canManage) {
+    return (
+      <AccessRestrictedCard message="You do not have permission to manage parish livestream broadcasts." />
+    );
+  }
+
   return (
     <div className="space-y-8">
       <Card
@@ -333,87 +534,160 @@ export default function AdminLivestreamsPage() {
         title="Publish YouTube Live or Facebook Live Mass"
         subtitle="Only validated YouTube and Facebook embed URLs are permitted."
       >
-        <form onSubmit={publish} className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
-          <div className="sm:col-span-2">
-            <label htmlFor="stream-title" className="mb-1 block text-xs font-medium text-ink">
-              Mass Title
-            </label>
-            <input
+        <form
+          onSubmit={publish}
+          noValidate
+          className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4"
+        >
+          <FormField
+            id="stream-title"
+            label="Mass Title"
+            required
+            className="sm:col-span-2"
+            error={publishFieldErrors.title}
+          >
+            <Input
               id="stream-title"
               type="text"
               required
               minLength={2}
+              maxLength={160}
               placeholder="Mass Title (e.g. Sunday 9AM Mass)"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setTitle(e.target.value);
+                setPublishFieldErrors((prev) => omitFieldError(prev, "title"));
+              }}
+              invalid={Boolean(publishFieldErrors.title)}
+              aria-describedby={getFieldDescribedBy("stream-title", publishFieldErrors.title)}
             />
-          </div>
-          <div>
-            <label htmlFor="stream-platform" className="mb-1 block text-xs font-medium text-ink">
-              Platform
-            </label>
-            <select
+          </FormField>
+
+          <FormField
+            id="stream-platform"
+            label="Platform"
+            error={publishFieldErrors.platform}
+          >
+            <Select
               id="stream-platform"
               value={platform}
-              onChange={(e) => setPlatform(e.target.value as typeof platform)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setPlatform(e.target.value as typeof platform);
+                setPublishFieldErrors((prev) =>
+                  omitFieldError(prev, "platform", "sourceUrl")
+                );
+              }}
+              invalid={Boolean(publishFieldErrors.platform)}
+              aria-describedby={getFieldDescribedBy(
+                "stream-platform",
+                publishFieldErrors.platform
+              )}
             >
-              <option value="YOUTUBE">YouTube Live</option>
-              <option value="FACEBOOK">Facebook Live</option>
-            </select>
-          </div>
-          <div>
-            <label htmlFor="stream-status" className="mb-1 block text-xs font-medium text-ink">
-              Broadcast Status
-            </label>
-            <select
+              <option value="YOUTUBE">YouTube</option>
+              <option value="FACEBOOK">Facebook</option>
+            </Select>
+          </FormField>
+
+          <FormField
+            id="stream-status"
+            label="Broadcast Status"
+            error={publishFieldErrors.status}
+          >
+            <Select
               id="stream-status"
               value={status}
-              onChange={(e) => setStatus(e.target.value as typeof status)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setStatus(e.target.value as typeof status);
+                setPublishFieldErrors((prev) => omitFieldError(prev, "status"));
+              }}
+              invalid={Boolean(publishFieldErrors.status)}
+              aria-describedby={getFieldDescribedBy("stream-status", publishFieldErrors.status)}
             >
-              <option value="LIVE">Go Live Now</option>
+              <option value="LIVE">Live</option>
               <option value="SCHEDULED">Scheduled</option>
               <option value="ARCHIVED">Archived</option>
-            </select>
-          </div>
-          <div className="sm:col-span-2">
-            <label htmlFor="stream-url" className="mb-1 block text-xs font-medium text-ink">
-              Livestream Source URL
-            </label>
-            <input
+            </Select>
+          </FormField>
+
+          <FormField
+            id="stream-url"
+            label="Livestream Source URL"
+            required
+            className="sm:col-span-2"
+            hint={
+              platform === "YOUTUBE"
+                ? "HTTPS YouTube watch, live, embed, shorts, or youtu.be link."
+                : "HTTPS Facebook video, reel, watch, live, or fb.watch link."
+            }
+            error={publishFieldErrors.sourceUrl}
+          >
+            <Input
               id="stream-url"
               type="url"
               required
-              placeholder="https://www.youtube.com/watch?v=..."
+              placeholder={
+                platform === "YOUTUBE"
+                  ? "https://www.youtube.com/watch?v=..."
+                  : "https://www.facebook.com/.../videos/..."
+              }
               value={sourceUrl}
-              onChange={(e) => setSourceUrl(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setSourceUrl(e.target.value);
+                setPublishFieldErrors((prev) => omitFieldError(prev, "sourceUrl"));
+              }}
+              invalid={Boolean(publishFieldErrors.sourceUrl)}
+              aria-describedby={getFieldDescribedBy(
+                "stream-url",
+                publishFieldErrors.sourceUrl,
+                platform === "YOUTUBE"
+                  ? "HTTPS YouTube watch, live, embed, shorts, or youtu.be link."
+                  : "HTTPS Facebook video, reel, watch, live, or fb.watch link."
+              )}
             />
-          </div>
-          <div>
-            <label htmlFor="stream-celebrant" className="mb-1 block text-xs font-medium text-ink">
-              Celebrant Name (optional)
-            </label>
-            <input
+          </FormField>
+
+          <FormField
+            id="stream-celebrant"
+            label="Celebrant Name"
+            optionalLabel="optional"
+            error={publishFieldErrors.celebrantName}
+          >
+            <Input
               id="stream-celebrant"
               type="text"
+              maxLength={160}
               placeholder="Celebrant Name (optional)"
               value={celebrantName}
-              onChange={(e) => setCelebrantName(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setCelebrantName(e.target.value);
+                setPublishFieldErrors((prev) => omitFieldError(prev, "celebrantName"));
+              }}
+              invalid={Boolean(publishFieldErrors.celebrantName)}
+              aria-describedby={getFieldDescribedBy(
+                "stream-celebrant",
+                publishFieldErrors.celebrantName
+              )}
             />
-          </div>
-          <div>
-            <label htmlFor="stream-schedule" className="mb-1 block text-xs font-medium text-ink">
-              Linked Mass Schedule (optional)
-            </label>
-            <select
+          </FormField>
+
+          <FormField
+            id="stream-schedule"
+            label="Linked Mass Schedule"
+            optionalLabel="optional"
+            error={publishFieldErrors.massScheduleId}
+          >
+            <Select
               id="stream-schedule"
               value={massScheduleId}
-              onChange={(e) => setMassScheduleId(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setMassScheduleId(e.target.value);
+                setPublishFieldErrors((prev) => omitFieldError(prev, "massScheduleId"));
+              }}
+              invalid={Boolean(publishFieldErrors.massScheduleId)}
+              aria-describedby={getFieldDescribedBy(
+                "stream-schedule",
+                publishFieldErrors.massScheduleId
+              )}
             >
               <option value="">Standalone broadcast</option>
               {schedules.map((sch) => (
@@ -421,34 +695,49 @@ export default function AdminLivestreamsPage() {
                   {sch.title} ({sch.startTimePht.slice(0, 5)})
                 </option>
               ))}
-            </select>
-          </div>
-          <div>
-            <label htmlFor="stream-date" className="mb-1 block text-xs font-medium text-ink">
-              Scheduled Date (PHT)
-            </label>
-            <input
+            </Select>
+          </FormField>
+
+          <FormField
+            id="stream-date"
+            label="Scheduled Date (PHT)"
+            required
+            error={publishFieldErrors.schedDate}
+          >
+            <Input
               id="stream-date"
               type="date"
               required
               value={schedDate}
-              onChange={(e) => setSchedDate(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setSchedDate(e.target.value);
+                setPublishFieldErrors((prev) => omitFieldError(prev, "schedDate"));
+              }}
+              invalid={Boolean(publishFieldErrors.schedDate)}
+              aria-describedby={getFieldDescribedBy("stream-date", publishFieldErrors.schedDate)}
             />
-          </div>
-          <div>
-            <label htmlFor="stream-time" className="mb-1 block text-xs font-medium text-ink">
-              Scheduled Time (PHT)
-            </label>
-            <input
+          </FormField>
+
+          <FormField
+            id="stream-time"
+            label="Scheduled Time (PHT)"
+            required
+            error={publishFieldErrors.schedTime}
+          >
+            <Input
               id="stream-time"
               type="time"
               required
               value={schedTime}
-              onChange={(e) => setSchedTime(e.target.value)}
-              className="w-full rounded-xl border px-3.5 py-2.5"
+              onChange={(e) => {
+                setSchedTime(e.target.value);
+                setPublishFieldErrors((prev) => omitFieldError(prev, "schedTime"));
+              }}
+              invalid={Boolean(publishFieldErrors.schedTime)}
+              aria-describedby={getFieldDescribedBy("stream-time", publishFieldErrors.schedTime)}
             />
-          </div>
+          </FormField>
+
           <div className="flex items-end sm:col-span-2">
             <button
               type="submit"
@@ -467,14 +756,14 @@ export default function AdminLivestreamsPage() {
           </div>
         </form>
         {publishError && (
-          <p role="alert" className="mt-3 rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
+          <FormAlert tone="error" className="mt-3">
             {publishError}
-          </p>
+          </FormAlert>
         )}
         {publishNotice && (
-          <p role="status" className="mt-3 rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
+          <FormAlert tone="success" className="mt-3">
             {publishNotice}
-          </p>
+          </FormAlert>
         )}
       </Card>
 
@@ -484,14 +773,14 @@ export default function AdminLivestreamsPage() {
         action={<InlineRefreshBadge visible={refreshing} />}
       >
         {sessionsError && (
-          <p role="alert" className="mb-4 rounded-xl border border-crimson/25 bg-crimson-wash p-3 text-xs text-crimson-deep">
+          <FormAlert tone="error" className="mb-4">
             {sessionsError}
-          </p>
+          </FormAlert>
         )}
         {sessionsNotice && (
-          <p role="status" className="mb-4 rounded-xl border border-olive/30 bg-olive-wash p-3 text-xs text-olive">
+          <FormAlert tone="success" className="mb-4">
             {sessionsNotice}
-          </p>
+          </FormAlert>
         )}
         {loading ? (
           <SectionLoader label="Loading broadcast sessions..." rows={3} />
@@ -570,175 +859,232 @@ export default function AdminLivestreamsPage() {
         )}
       </Card>
 
-      {editingStream && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={() => {
-            if (!editBusy) setEditingStream(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-stream-title"
-            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-chiseled bg-paper p-6 shadow-xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2 id="edit-stream-title" className="font-serif text-xl font-normal text-ink">
-              Edit Livestream Session
-            </h2>
-            <form onSubmit={submitEdit} className="mt-5 grid gap-3 text-sm sm:grid-cols-2">
-              <div className="sm:col-span-2">
-                <label htmlFor="edit-stream-title-input" className="mb-1 block text-xs font-medium text-ink">
-                  Mass Title
-                </label>
-                <input
-                  id="edit-stream-title-input"
-                  type="text"
-                  required
-                  minLength={2}
-                  value={editTitle}
-                  onChange={(e) => setEditTitle(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-stream-platform" className="mb-1 block text-xs font-medium text-ink">
-                  Platform
-                </label>
-                <select
-                  id="edit-stream-platform"
-                  value={editPlatform}
-                  onChange={(e) => setEditPlatform(e.target.value as "YOUTUBE" | "FACEBOOK")}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                >
-                  <option value="YOUTUBE">YouTube Live</option>
-                  <option value="FACEBOOK">Facebook Live</option>
-                </select>
-              </div>
-              <div>
-                <label htmlFor="edit-stream-status" className="mb-1 block text-xs font-medium text-ink">
-                  Status
-                </label>
-                <select
-                  id="edit-stream-status"
-                  value={editStatus}
-                  onChange={(e) => setEditStatus(e.target.value as "LIVE" | "SCHEDULED" | "ARCHIVED")}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                >
-                  <option value="LIVE">LIVE</option>
-                  <option value="SCHEDULED">Scheduled</option>
-                  <option value="ARCHIVED">Archived</option>
-                </select>
-              </div>
-              <div className="sm:col-span-2">
-                <label htmlFor="edit-stream-url" className="mb-1 block text-xs font-medium text-ink">
-                  Source URL
-                </label>
-                <input
-                  id="edit-stream-url"
-                  type="url"
-                  required
-                  value={editSourceUrl}
-                  onChange={(e) => setEditSourceUrl(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-stream-date" className="mb-1 block text-xs font-medium text-ink">
-                  Scheduled Date (PHT)
-                </label>
-                <input
-                  id="edit-stream-date"
-                  type="date"
-                  required
-                  value={editDate}
-                  onChange={(e) => setEditDate(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-stream-time" className="mb-1 block text-xs font-medium text-ink">
-                  Scheduled Time (PHT)
-                </label>
-                <input
-                  id="edit-stream-time"
-                  type="time"
-                  required
-                  value={editTime}
-                  onChange={(e) => setEditTime(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-stream-celebrant" className="mb-1 block text-xs font-medium text-ink">
-                  Celebrant Name (optional)
-                </label>
-                <input
-                  id="edit-stream-celebrant"
-                  type="text"
-                  value={editCelebrant}
-                  onChange={(e) => setEditCelebrant(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-stream-schedule" className="mb-1 block text-xs font-medium text-ink">
-                  Mass Schedule (optional)
-                </label>
-                <select
-                  id="edit-stream-schedule"
-                  value={editScheduleId}
-                  onChange={(e) => setEditScheduleId(e.target.value)}
-                  className="w-full rounded-xl border px-3.5 py-2"
-                >
-                  <option value="">Standalone broadcast</option>
-                  {schedules.map((sch) => (
-                    <option key={sch.id} value={sch.id}>
-                      {sch.title} ({sch.startTimePht.slice(0, 5)})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {editError && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-crimson/25 bg-crimson-wash px-3.5 py-2.5 text-xs text-crimson-deep sm:col-span-2"
-                >
-                  {editError}
-                </p>
+      <FormModal
+        open={editingStream !== null}
+        title="Edit Livestream Session"
+        onClose={() => {
+          setEditFieldErrors({});
+          setEditError(null);
+          setEditingStream(null);
+        }}
+        busy={editBusy}
+        size="lg"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={editBusy}
+              onClick={() => {
+                setEditFieldErrors({});
+                setEditError(null);
+                setEditingStream(null);
+              }}
+              className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="edit-stream-form"
+              disabled={editBusy}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
+            >
+              {editBusy ? (
+                <>
+                  <Spinner className="h-3.5 w-3.5" />
+                  <span>Saving...</span>
+                </>
+              ) : (
+                "Save Broadcast"
               )}
+            </button>
+          </>
+        }
+      >
+        <form
+          id="edit-stream-form"
+          onSubmit={submitEdit}
+          noValidate
+          className="grid gap-4 text-sm sm:grid-cols-2"
+        >
+          <FormField
+            id="edit-stream-title-input"
+            label="Mass Title"
+            required
+            className="sm:col-span-2"
+            error={editFieldErrors.title}
+          >
+            <Input
+              id="edit-stream-title-input"
+              type="text"
+              required
+              minLength={2}
+              maxLength={160}
+              value={editTitle}
+              onChange={(e) => {
+                setEditTitle(e.target.value);
+                setEditFieldErrors((prev) => omitFieldError(prev, "title"));
+              }}
+              invalid={Boolean(editFieldErrors.title)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-stream-title-input",
+                editFieldErrors.title
+              )}
+            />
+          </FormField>
 
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2 sm:col-span-2">
-                <button
-                  type="button"
-                  disabled={editBusy}
-                  onClick={() => setEditingStream(null)}
-                  className="rounded-xl border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-travertine"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={editBusy}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover disabled:opacity-60"
-                >
-                  {editBusy ? (
-                    <>
-                      <Spinner className="h-3.5 w-3.5" />
-                      <span>Saving...</span>
-                    </>
-                  ) : (
-                    "Save Broadcast"
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+          <FormField id="edit-stream-platform" label="Platform">
+            <Select
+              id="edit-stream-platform"
+              value={editPlatform}
+              onChange={(e) => {
+                setEditPlatform(e.target.value as "YOUTUBE" | "FACEBOOK");
+                setEditFieldErrors((prev) => omitFieldError(prev, "sourceUrl"));
+              }}
+            >
+              <option value="YOUTUBE">YouTube</option>
+              <option value="FACEBOOK">Facebook</option>
+            </Select>
+          </FormField>
+
+          <FormField id="edit-stream-status" label="Status">
+            <Select
+              id="edit-stream-status"
+              value={editStatus}
+              onChange={(e) =>
+                setEditStatus(e.target.value as "LIVE" | "SCHEDULED" | "ARCHIVED")
+              }
+            >
+              <option value="LIVE">Live</option>
+              <option value="SCHEDULED">Scheduled</option>
+              <option value="ARCHIVED">Archived</option>
+            </Select>
+          </FormField>
+
+          <FormField
+            id="edit-stream-url"
+            label="Source URL"
+            required
+            className="sm:col-span-2"
+            error={editFieldErrors.sourceUrl}
+          >
+            <Input
+              id="edit-stream-url"
+              type="url"
+              required
+              placeholder={
+                editPlatform === "YOUTUBE"
+                  ? "https://www.youtube.com/watch?v=..."
+                  : "https://www.facebook.com/.../videos/..."
+              }
+              value={editSourceUrl}
+              onChange={(e) => {
+                setEditSourceUrl(e.target.value);
+                setEditFieldErrors((prev) => omitFieldError(prev, "sourceUrl"));
+              }}
+              invalid={Boolean(editFieldErrors.sourceUrl)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-stream-url",
+                editFieldErrors.sourceUrl
+              )}
+            />
+          </FormField>
+
+          <FormField
+            id="edit-stream-date"
+            label="Scheduled Date (PHT)"
+            required
+            error={editFieldErrors.schedDate}
+          >
+            <Input
+              id="edit-stream-date"
+              type="date"
+              required
+              value={editDate}
+              onChange={(e) => {
+                setEditDate(e.target.value);
+                setEditFieldErrors((prev) => omitFieldError(prev, "schedDate"));
+              }}
+              invalid={Boolean(editFieldErrors.schedDate)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-stream-date",
+                editFieldErrors.schedDate
+              )}
+            />
+          </FormField>
+
+          <FormField
+            id="edit-stream-time"
+            label="Scheduled Time (PHT)"
+            required
+            error={editFieldErrors.schedTime}
+          >
+            <Input
+              id="edit-stream-time"
+              type="time"
+              required
+              value={editTime}
+              onChange={(e) => {
+                setEditTime(e.target.value);
+                setEditFieldErrors((prev) => omitFieldError(prev, "schedTime"));
+              }}
+              invalid={Boolean(editFieldErrors.schedTime)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-stream-time",
+                editFieldErrors.schedTime
+              )}
+            />
+          </FormField>
+
+          <FormField
+            id="edit-stream-celebrant"
+            label="Celebrant Name"
+            optionalLabel="optional"
+            error={editFieldErrors.celebrantName}
+          >
+            <Input
+              id="edit-stream-celebrant"
+              type="text"
+              maxLength={160}
+              value={editCelebrant}
+              onChange={(e) => {
+                setEditCelebrant(e.target.value);
+                setEditFieldErrors((prev) => omitFieldError(prev, "celebrantName"));
+              }}
+              invalid={Boolean(editFieldErrors.celebrantName)}
+              aria-describedby={getFieldDescribedBy(
+                "edit-stream-celebrant",
+                editFieldErrors.celebrantName
+              )}
+            />
+          </FormField>
+
+          <FormField
+            id="edit-stream-schedule"
+            label="Mass Schedule"
+            optionalLabel="optional"
+          >
+            <Select
+              id="edit-stream-schedule"
+              value={editScheduleId}
+              onChange={(e) => setEditScheduleId(e.target.value)}
+            >
+              <option value="">Standalone broadcast</option>
+              {schedules.map((sch) => (
+                <option key={sch.id} value={sch.id}>
+                  {sch.title} ({sch.startTimePht.slice(0, 5)})
+                </option>
+              ))}
+            </Select>
+          </FormField>
+
+          {editError && (
+            <div className="sm:col-span-2">
+              <FormAlert tone="error">{editError}</FormAlert>
+            </div>
+          )}
+        </form>
+      </FormModal>
 
       <ConfirmDialog
         open={confirmState !== null}

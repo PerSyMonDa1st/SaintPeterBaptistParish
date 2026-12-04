@@ -26,7 +26,20 @@ const TIME_HH_MM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const BANK_REF_RE = /^[A-Za-z0-9\s-]{4,128}$/;
 const TRACKING_CODE_RE = /^[A-Za-z0-9-]{6,40}$/;
 const YEAR_4_DIGIT_RE = /^\d{4}$/;
+const FLEXIBLE_PHONE_RE = /^[\d\s+().-]+$/;
 const MAX_PESO_AMOUNT = 1_000_000_000;
+
+export function omitFieldError<K extends string>(
+  prev: FieldErrors<K>,
+  ...fields: K[]
+): FieldErrors<K> {
+  if (!fields.some((field) => Boolean(prev[field]))) return prev;
+  const next = { ...prev };
+  for (const field of fields) {
+    delete next[field];
+  }
+  return next;
+}
 
 export function sanitizePhMobileInput(value: string): string {
   return value.replace(/\D/g, "").slice(0, 11);
@@ -39,6 +52,31 @@ export function isValidEmail(value: string): boolean {
 
 export function isValidPhone(value: string): boolean {
   return PH_MOBILE_REGEX.test(value.trim());
+}
+
+export function isValidFlexiblePhone(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length < 5 || trimmed.length > 40) return false;
+  if (!FLEXIBLE_PHONE_RE.test(trimmed)) return false;
+  const digitCount = (trimmed.match(/\d/g) ?? []).length;
+  return digitCount >= 5;
+}
+
+export function isValidPortraitUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 255) return false;
+  if (trimmed.startsWith("/images/")) {
+    return (
+      !trimmed.includes("..") &&
+      !trimmed.includes("\\") &&
+      !/%2e|%2f|%5c/i.test(trimmed)
+    );
+  }
+  try {
+    return new URL(trimmed).protocol === "https:";
+  } catch {
+    return false;
+  }
 }
 
 export function isValidPersonName(

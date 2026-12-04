@@ -7,18 +7,28 @@ import { livestreamSessions, massIntentions, massSchedules } from "@/db/schema/m
 import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
-import { HttpError, jsonError, jsonOk } from "@/lib/http";
+import { extractPgCode, HttpError, jsonError, jsonOk } from "@/lib/http";
 import { safeRevalidatePaths } from "@/lib/revalidate";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
-import { isValidUuid } from "@/lib/time-slots";
+import { isValidCalendarDate, isValidClockTime, isValidUuid } from "@/lib/time-slots";
 import "@/lib/masses/sync-applier";
 
 const patchScheduleSchema = z
   .object({
     title: z.string().trim().min(2).max(120).optional(),
     dayOfWeek: z.number().int().min(0).max(6).nullable().optional(),
-    specialDate: z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal(""), z.null()]).optional(),
-    startTimePht: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/).optional(),
+    specialDate: z
+      .union([
+        z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isValidCalendarDate, "Invalid calendar date"),
+        z.literal(""),
+        z.null(),
+      ])
+      .optional(),
+    startTimePht: z
+      .string()
+      .regex(/^\d{2}:\d{2}(:\d{2})?$/)
+      .refine(isValidClockTime, "Invalid clock time")
+      .optional(),
     language: z.string().trim().min(2).max(40).optional(),
     isLivestreamed: z.boolean().optional(),
     isActive: z.boolean().optional(),
@@ -74,6 +84,15 @@ export async function PATCH(
             : null
           : existing.specialDate;
 
+      const nextDayOfWeek = body.dayOfWeek !== undefined ? body.dayOfWeek : existing.dayOfWeek;
+
+      if ((nextDayOfWeek !== null) === (nextSpecialDate !== null)) {
+        throw new HttpError(
+          400,
+          "Mass schedule must set either Day of Week or Special Date, not both or neither."
+        );
+      }
+
       const nextStartTime = body.startTimePht
         ? body.startTimePht.length === 5
           ? `${body.startTimePht}:00`
@@ -86,7 +105,7 @@ export async function PATCH(
         .update(massSchedules)
         .set({
           title: body.title ?? existing.title,
-          dayOfWeek: body.dayOfWeek !== undefined ? body.dayOfWeek : existing.dayOfWeek,
+          dayOfWeek: nextDayOfWeek,
           specialDate: nextSpecialDate,
           startTimePht: nextStartTime,
           language: body.language ?? existing.language,
@@ -143,7 +162,7 @@ export async function PATCH(
       return rows[0];
     });
 
-    safeRevalidatePaths(["/"]);
+    safeRevalidatePaths(["/", "/masses"]);
     return jsonOk({ schedule: updated });
   } catch (err) {
     return jsonError(err);
@@ -197,14 +216,24 @@ export async function DELETE(
         );
       }
 
-      await tx.delete(massSchedules).where(eq(massSchedules.id, id));
+      try {
+        await tx.delete(massSchedules).where(eq(massSchedules.id, id));
+      } catch (err) {
+        if (extractPgCode(err) === "23503") {
+          throw new HttpError(
+            409,
+            "Cannot delete Mass schedule because it is referenced by offertory counts, intentions, or livestreams. Disable the schedule instead."
+          );
+        }
+        throw err;
+      }
 
       await emitOutboxEvent(tx, {
         entityType: "mass_schedules",
         entityId: id,
         operation: "UPSERT",
         originNode,
-        payload: { ...existing, isActive: false, updatedAt: now.toISOString() },
+        payload: { id, _deleted: true, updatedAt: now.toISOString() },
       });
 
       await writeAuditLog(tx, {
@@ -222,7 +251,7 @@ export async function DELETE(
       });
     });
 
-    safeRevalidatePaths(["/"]);
+    safeRevalidatePaths(["/", "/masses"]);
     return jsonOk({ deleted: true, id });
   } catch (err) {
     return jsonError(err);
