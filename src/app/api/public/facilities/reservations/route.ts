@@ -17,7 +17,10 @@ const reservationSchema = z.object({
   ministryId: z.string().uuid().nullable().optional(),
   requesterName: z.string().trim().min(2).max(160),
   requesterEmail: z.string().email().nullable().optional(),
-  requesterPhone: z.string().trim().min(5).max(40),
+  requesterPhone: z
+    .string()
+    .trim()
+    .regex(/^09\d{9}$/, "Mobile number must start with 09 and have 11 digits"),
   purpose: z.string().trim().min(3).max(500),
   startIso: z.string().datetime(),
   endIso: z.string().datetime(),
@@ -26,6 +29,9 @@ const reservationSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const body = reservationSchema.parse(await req.json());
+    if (new Date(body.endIso) <= new Date(body.startIso)) {
+      throw new HttpError(400, "End time must be after start time.");
+    }
     const db = getDb();
     const env = getEnv();
 

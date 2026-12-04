@@ -3,7 +3,7 @@
 import { ArrowUpRight, CalendarClock, ChevronDown, Play, Radio, Video } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GiveForms } from "@/components/giving/give-forms";
 import { PublicPageHero } from "@/components/layout/public-page-hero";
 import {
@@ -14,12 +14,27 @@ import {
   Magnetic,
 } from "@/components/motion-primitives";
 import { Card, StatusBadge } from "@/components/ui/card";
+import {
+  FormAlert,
+  FormField,
+  Input,
+  Select,
+  Textarea,
+  getFieldDescribedBy,
+} from "@/components/ui/form";
 import { InlineRefreshBadge, SectionLoader, Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
 import { localizeBroadcastPlatform } from "@/i18n/content-overlays";
 import { useLocale } from "@/i18n/context";
 import { formatLocalizedDate, formatStatusLabel, interpolate } from "@/i18n/format";
 import { getCached, setCached } from "@/lib/client-cache";
+import {
+  type FieldErrors,
+  focusFirstInvalidField,
+  isValidPersonName,
+  parseApiFormError,
+} from "@/lib/form-validation";
+import { todayPhtDateString } from "@/lib/time-slots";
 
 interface StreamSession {
   id: string;
@@ -36,11 +51,14 @@ interface LivestreamCacheData {
   archived: StreamSession[];
 }
 
+type LivePrayerField = "requestedByName" | "offeredFor";
+
 const LIVESTREAM_CACHE_KEY = "public:livestream";
 
 export default function LiveStreamHubPage() {
   const { locale, t } = useLocale();
   const toast = useToast();
+  const formRef = useRef<HTMLFormElement | null>(null);
   const initialCached = getCached<LivestreamCacheData>(LIVESTREAM_CACHE_KEY);
 
   const [liveNow, setLiveNow] = useState<StreamSession | null>(() => initialCached?.liveNow ?? null);
@@ -52,7 +70,9 @@ export default function LiveStreamHubPage() {
   const [offeredFor, setOfferedFor] = useState("");
   const [requestedByName, setRequestedByName] = useState("");
   const [intentionType, setIntentionType] = useState("THANKSGIVING");
-  const [intentionStatus, setIntentionStatus] = useState<string | null>(null);
+  const [prayerSuccess, setPrayerSuccess] = useState<string | null>(null);
+  const [prayerError, setPrayerError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors<LivePrayerField>>({});
   const [submittingPrayer, setSubmittingPrayer] = useState(false);
 
   useEffect(() => {
@@ -81,14 +101,73 @@ export default function LiveStreamHubPage() {
       });
   }, []);
 
+  function setFieldError(field: LivePrayerField, msg: string | null) {
+    setFieldErrors((prev) => {
+      if (!msg && !prev[field]) return prev;
+      if (msg && prev[field] === msg) return prev;
+      const next = { ...prev };
+      if (msg) {
+        next[field] = msg;
+      } else {
+        delete next[field];
+      }
+      return next;
+    });
+  }
+
+  function clearFieldError(field: LivePrayerField) {
+    setFieldError(field, null);
+  }
+
+  function validateField(field: LivePrayerField): string | null {
+    if (field === "requestedByName") {
+      const trimmed = requestedByName.trim();
+      if (!trimmed) return t.common.forms.validation.required;
+      if (trimmed.length < 2) {
+        return interpolate(t.common.forms.validation.minChars, { min: 2 });
+      }
+      if (trimmed.length > 160) {
+        return interpolate(t.common.forms.validation.maxChars, { max: 160 });
+      }
+      if (!isValidPersonName(trimmed)) {
+        return t.common.forms.validation.invalidName;
+      }
+      return null;
+    }
+
+    const trimmedOffered = offeredFor.trim();
+    if (!trimmedOffered) return t.common.forms.validation.required;
+    if (trimmedOffered.length < 2) {
+      return interpolate(t.common.forms.validation.minChars, { min: 2 });
+    }
+    if (trimmedOffered.length > 500) {
+      return interpolate(t.common.forms.validation.maxChars, { max: 500 });
+    }
+    return null;
+  }
+
   async function submitLivePrayer(e: React.FormEvent) {
     e.preventDefault();
-    setIntentionStatus(null);
+    setPrayerSuccess(null);
+    setPrayerError(null);
+
+    const nextErrors: FieldErrors<LivePrayerField> = {};
+    const nameErr = validateField("requestedByName");
+    if (nameErr) nextErrors.requestedByName = nameErr;
+    const offeredErr = validateField("offeredFor");
+    if (offeredErr) nextErrors.offeredFor = offeredErr;
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      setPrayerError(t.common.forms.reviewErrors);
+      focusFirstInvalidField(formRef.current);
+      return;
+    }
+
+    setFieldErrors({});
     setSubmittingPrayer(true);
     try {
-      const todayPht = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(
-        new Date()
-      );
+      const todayPht = todayPhtDateString();
       const res = await fetch("/api/public/mass-intentions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -96,27 +175,46 @@ export default function LiveStreamHubPage() {
           targetMassDate: todayPht,
           targetMassTime: "09:00",
           intentionType,
-          offeredFor,
-          requestedByName,
+          offeredFor: offeredFor.trim(),
+          requestedByName: requestedByName.trim(),
           stipendCentavos: 0,
         }),
       });
-      const data = (await res.json()) as { trackingCode?: string; error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        trackingCode?: string;
+        error?: string;
+        details?: Record<string, string[]>;
+      };
       if (res.ok) {
         const msg = interpolate(t.live.prayerForm.submittedStatus, {
           code: data.trackingCode ?? "",
         });
-        setIntentionStatus(msg);
+        setPrayerSuccess(msg);
         setOfferedFor("");
         toast.success(msg);
       } else {
-        const errMsg = data.error ?? t.live.prayerForm.submitFailed;
-        setIntentionStatus(errMsg);
-        toast.error(errMsg);
+        const parsed = parseApiFormError<LivePrayerField>(data, {
+          fallback: t.live.prayerForm.submitFailed,
+          validationFallback: t.common.forms.reviewErrors,
+          fieldMap: {
+            requestedByName: "requestedByName",
+            offeredFor: "offeredFor",
+          },
+          fieldMessages: {
+            requestedByName: t.common.forms.validation.invalidName,
+            offeredFor: interpolate(t.common.forms.validation.minChars, { min: 2 }),
+          },
+        });
+        setFieldErrors(parsed.fieldErrors);
+        setPrayerError(parsed.formError);
+        toast.error(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formRef.current);
+        }
       }
     } catch {
       const errMsg = t.live.prayerForm.networkError;
-      setIntentionStatus(errMsg);
+      setPrayerError(errMsg);
       toast.error(errMsg);
     } finally {
       setSubmittingPrayer(false);
@@ -246,60 +344,84 @@ export default function LiveStreamHubPage() {
               title={t.live.prayerForm.title}
               subtitle={t.live.prayerForm.subtitle}
             >
-              <form onSubmit={submitLivePrayer} className="space-y-5 text-sm">
+              <form ref={formRef} noValidate onSubmit={submitLivePrayer} className="space-y-5 text-sm">
                 <div className="grid gap-5 sm:grid-cols-2">
-                  <div>
-                    <label htmlFor="live-intention-type" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                      {t.live.prayerForm.typeLabel}
-                    </label>
-                    <select
+                  <FormField
+                    id="live-intention-type"
+                    label={t.live.prayerForm.typeLabel}
+                    required
+                  >
+                    <Select
                       id="live-intention-type"
                       value={intentionType}
                       onChange={(e) => setIntentionType(e.target.value)}
-                      className="w-full rounded-xl border px-4 py-3"
                     >
                       <option value="THANKSGIVING">{t.live.prayerForm.types.THANKSGIVING}</option>
                       <option value="SOUL">{t.live.prayerForm.types.SOUL}</option>
                       <option value="PETITION">{t.live.prayerForm.types.PETITION}</option>
                       <option value="HEALING">{t.live.prayerForm.types.HEALING}</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="live-requester-name" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                      {t.live.prayerForm.yourNameLabel}
-                    </label>
-                    <input
+                    </Select>
+                  </FormField>
+
+                  <FormField
+                    id="live-requester-name"
+                    label={t.live.prayerForm.yourNameLabel}
+                    required
+                    error={fieldErrors.requestedByName}
+                  >
+                    <Input
                       id="live-requester-name"
                       type="text"
+                      autoComplete="name"
                       required
                       placeholder={t.live.prayerForm.yourNamePlaceholder}
                       value={requestedByName}
-                      onChange={(e) => setRequestedByName(e.target.value)}
-                      className="w-full rounded-xl border px-4 py-3"
+                      onChange={(e) => {
+                        setRequestedByName(e.target.value);
+                        clearFieldError("requestedByName");
+                      }}
+                      onBlur={() =>
+                        setFieldError("requestedByName", validateField("requestedByName"))
+                      }
+                      invalid={Boolean(fieldErrors.requestedByName)}
+                      aria-describedby={getFieldDescribedBy(
+                        "live-requester-name",
+                        fieldErrors.requestedByName
+                      )}
                     />
-                  </div>
+                  </FormField>
                 </div>
 
-                <div>
-                  <label htmlFor="live-offered-for" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                    {t.live.prayerForm.offeredForLabel}
-                  </label>
-                  <textarea
+                <FormField
+                  id="live-offered-for"
+                  label={t.live.prayerForm.offeredForLabel}
+                  required
+                  charCount={{ current: offeredFor.length, max: 500 }}
+                  error={fieldErrors.offeredFor}
+                >
+                  <Textarea
                     id="live-offered-for"
                     required
                     rows={3}
+                    maxLength={500}
                     placeholder={t.live.prayerForm.offeredForPlaceholder}
                     value={offeredFor}
-                    onChange={(e) => setOfferedFor(e.target.value)}
-                    className="w-full rounded-xl border px-4 py-3"
+                    onChange={(e) => {
+                      setOfferedFor(e.target.value);
+                      clearFieldError("offeredFor");
+                    }}
+                    onBlur={() => setFieldError("offeredFor", validateField("offeredFor"))}
+                    invalid={Boolean(fieldErrors.offeredFor)}
+                    aria-describedby={getFieldDescribedBy(
+                      "live-offered-for",
+                      fieldErrors.offeredFor
+                    )}
                   />
-                </div>
+                </FormField>
 
-                {intentionStatus && (
-                  <p className="rounded-2xl border border-olive/25 bg-olive-wash px-4 py-3 text-xs font-medium text-olive">
-                    {intentionStatus}
-                  </p>
-                )}
+                {prayerError && <FormAlert tone="error">{prayerError}</FormAlert>}
+
+                {prayerSuccess && <FormAlert tone="success">{prayerSuccess}</FormAlert>}
 
                 <Magnetic intensity={0.14} range={80}>
                   <button

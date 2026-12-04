@@ -44,6 +44,7 @@
   --aura-brass: rgba(182, 131, 58, 0.22);
   --aura-warm: rgba(158, 110, 43, 0.18);
   --focus-tint: rgba(78, 42, 27, 0.08);
+  --focus-error-tint: rgba(168, 36, 44, 0.14);
   --scrim-hero-left: rgba(20, 15, 11, 0.84);
   --scrim-hero-mid: rgba(20, 15, 11, 0.44);
   --scrim-hero-right: rgba(20, 15, 11, 0.14);
@@ -149,35 +150,61 @@ body {
   }
 }
 
-:where(a, button, input, select, textarea, summary):focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+@layer base {
+  :where(a, button, input, select, textarea, summary):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  :where(a, button, summary):active:not(:disabled) {
+    transform: translateY(1px);
+  }
+
+  :where(button, input, select, textarea):disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  select,
+  textarea {
+    background-color: var(--paper);
+    color: var(--fg);
+    border-color: var(--border);
+    transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus,
+  select:focus,
+  textarea:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--focus-tint);
+    outline: none;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"])[aria-invalid="true"],
+  select[aria-invalid="true"],
+  textarea[aria-invalid="true"] {
+    border-color: var(--color-crimson);
+    background-color: color-mix(in srgb, var(--color-crimson-wash) 45%, var(--paper));
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"])[aria-invalid="true"]:focus,
+  select[aria-invalid="true"]:focus,
+  textarea[aria-invalid="true"]:focus {
+    border-color: var(--color-crimson);
+    box-shadow: 0 0 0 3px var(--focus-error-tint);
+  }
 }
 
-:where(a, button, summary):active:not(:disabled) {
-  transform: translateY(1px);
+.no-number-spinners::-webkit-outer-spin-button,
+.no-number-spinners::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
-:where(button, input, select, textarea):disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
-input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
-select,
-textarea {
-  background-color: var(--paper);
-  color: var(--fg);
-  border-color: var(--border);
-  transition: border-color 150ms ease, box-shadow 150ms ease;
-}
-
-input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus,
-select:focus,
-textarea:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--focus-tint);
-  outline: none;
+.no-number-spinners {
+  -moz-appearance: textfield;
 }
 
 .tabular-nums {

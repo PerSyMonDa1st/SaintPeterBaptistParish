@@ -14,9 +14,14 @@ const manualBankSchema = z.object({
   fundId: z.string().uuid(),
   donorName: z.string().trim().min(1).max(160),
   donorEmail: z.string().email().nullable().optional(),
-  donorPhone: z.string().trim().max(40).nullable().optional(),
+  donorPhone: z
+    .string()
+    .trim()
+    .regex(/^09\d{9}$/, "Mobile number must start with 09 and have 11 digits")
+    .nullable()
+    .optional(),
   isAnonymous: z.coerce.boolean().optional().default(false),
-  amountCentavos: z.coerce.number().int().positive(),
+  amountCentavos: z.coerce.number().int().min(100),
   externalPaymentRef: z.string().trim().max(128).nullable().optional(),
   notes: z.string().max(500).nullable().optional(),
 });

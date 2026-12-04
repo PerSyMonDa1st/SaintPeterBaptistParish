@@ -10,16 +10,40 @@ import { enqueueNotification } from "@/lib/notifications/enqueue";
 import { validateAndStoreAttachment } from "@/lib/storage/attachments";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 
-const reqSchema = z.object({
-  requestKind: z.enum(["BOOKING", "CERTIFICATE_COPY"]).default("BOOKING"),
-  sacramentType: z.enum(["BAPTISM", "MARRIAGE", "CONFIRMATION", "FUNERAL", "ANOINTING"]),
-  applicantName: z.string().trim().min(2).max(160),
-  applicantEmail: z.string().email().nullable().optional(),
-  applicantPhone: z.string().trim().min(5).max(40),
-  subjectDetails: z.record(z.unknown()),
-  preferredStartIso: z.string().datetime().nullable().optional(),
-  preferredEndIso: z.string().datetime().nullable().optional(),
-});
+const reqSchema = z
+  .object({
+    requestKind: z.enum(["BOOKING", "CERTIFICATE_COPY"]).default("BOOKING"),
+    sacramentType: z.enum(["BAPTISM", "MARRIAGE", "CONFIRMATION", "FUNERAL", "ANOINTING"]),
+    applicantName: z.string().trim().min(2).max(160),
+    applicantEmail: z.string().email().nullable().optional(),
+    applicantPhone: z
+      .string()
+      .trim()
+      .regex(/^09\d{9}$/, "Mobile number must start with 09 and have 11 digits"),
+    subjectDetails: z.record(z.unknown()),
+    preferredStartIso: z.string().datetime().nullable().optional(),
+    preferredEndIso: z.string().datetime().nullable().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.requestKind === "CERTIFICATE_COPY") {
+      if (data.sacramentType === "ANOINTING") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["sacramentType"],
+          message:
+            "Certificates are only issued for Baptism, Confirmation, Marriage, and Funeral registers.",
+        });
+      }
+      const purpose = data.subjectDetails?.purpose;
+      if (typeof purpose !== "string" || purpose.trim().length < 3) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["purpose"],
+          message: "Certificate purpose is required (at least 3 characters).",
+        });
+      }
+    }
+  });
 
 export async function POST(req: NextRequest) {
   try {

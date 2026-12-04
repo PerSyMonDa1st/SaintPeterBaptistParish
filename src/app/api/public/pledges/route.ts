@@ -13,8 +13,13 @@ const pledgeSchema = z.object({
   fundId: z.string().uuid(),
   donorName: z.string().trim().min(1).max(160),
   donorEmail: z.string().email().nullable().optional(),
-  donorPhone: z.string().trim().max(40).nullable().optional(),
-  amountCentavos: z.number().int().positive(),
+  donorPhone: z
+    .string()
+    .trim()
+    .regex(/^09\d{9}$/, "Mobile number must start with 09 and have 11 digits")
+    .nullable()
+    .optional(),
+  amountCentavos: z.number().int().min(100),
   frequency: z.enum(["WEEKLY", "MONTHLY", "QUARTERLY", "ANNUAL"]),
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),

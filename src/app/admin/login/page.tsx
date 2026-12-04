@@ -3,31 +3,95 @@
 import { ArrowRight, Lock } from "lucide-react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ParishEmblem } from "@/components/layout/parish-emblem";
 import { InView, Magnetic } from "@/components/motion-primitives";
+import {
+  FormAlert,
+  FormField,
+  Input,
+  PasswordInput,
+  getFieldDescribedBy,
+} from "@/components/ui/form";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  type FieldErrors,
+  focusFirstInvalidField,
+  isValidEmail,
+  parseApiFormError,
+} from "@/lib/form-validation";
+
+type LoginField = "email" | "password";
 
 export default function AdminLoginPage() {
   const router = useRouter();
+  const formRef = useRef<HTMLFormElement | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors<LoginField>>({});
   const [loading, setLoading] = useState(false);
+
+  function clearFieldError(field: LoginField) {
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+
+    const nextErrors: FieldErrors<LoginField> = {};
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      nextErrors.email = "Email is required.";
+    } else if (!isValidEmail(trimmedEmail)) {
+      nextErrors.email = "Please enter a valid email address.";
+    }
+
+    if (!password) {
+      nextErrors.password = "Password is required.";
+    } else if (password.length < 6) {
+      nextErrors.password = "Password must be at least 6 characters.";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      setError("Please review the highlighted fields below.");
+      focusFirstInvalidField(formRef.current);
+      return;
+    }
+
+    setFieldErrors({});
     setLoading(true);
     try {
       const res = await fetch("/api/admin/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email: trimmedEmail, password }),
       });
-      const data = (await res.json()) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        details?: Record<string, string[]>;
+      };
       if (!res.ok) {
-        setError(data.error ?? "Login failed");
+        const parsed = parseApiFormError<LoginField>(data, {
+          fallback: "Login failed",
+          validationFallback: "Please review the highlighted fields below.",
+          fieldMap: {
+            email: "email",
+            password: "password",
+          },
+        });
+        setFieldErrors(parsed.fieldErrors);
+        setError(parsed.formError);
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          focusFirstInvalidField(formRef.current);
+        }
         return;
       }
       const nextParam = new URLSearchParams(window.location.search).get("next");
@@ -93,45 +157,47 @@ export default function AdminLoginPage() {
             Sign in with your parish staff account. Works both online and offline at the parish office.
           </p>
 
-          <form onSubmit={handleSubmit} className="mt-7 space-y-5">
-            <div>
-              <label htmlFor="email" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                Email
-              </label>
-              <input
+          <form ref={formRef} noValidate onSubmit={handleSubmit} className="mt-7 space-y-5">
+            <FormField id="email" label="Email" required error={fieldErrors.email}>
+              <Input
                 id="email"
                 type="email"
+                autoComplete="email"
                 required
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full rounded-xl border px-4 py-3 text-sm"
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  clearFieldError("email");
+                }}
+                invalid={Boolean(fieldErrors.email)}
+                aria-describedby={getFieldDescribedBy("email", fieldErrors.email)}
                 placeholder="staff@spbp.local"
               />
-            </div>
-            <div>
-              <label htmlFor="password" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                Password
-              </label>
-              <input
+            </FormField>
+
+            <FormField id="password" label="Password" required error={fieldErrors.password}>
+              <PasswordInput
                 id="password"
-                type="password"
+                autoComplete="current-password"
                 required
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full rounded-xl border px-4 py-3 text-sm"
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  clearFieldError("password");
+                }}
+                invalid={Boolean(fieldErrors.password)}
+                aria-describedby={getFieldDescribedBy("password", fieldErrors.password)}
               />
-            </div>
-            {error && (
-              <p role="alert" className="rounded-2xl border border-crimson/25 bg-crimson-wash px-4 py-3 text-sm text-crimson-deep">
-                {error}
-              </p>
-            )}
+            </FormField>
+
+            {error && <FormAlert tone="error">{error}</FormAlert>}
+
             <div className="pt-2">
               <Magnetic intensity={0.12} range={80}>
                 <button
                   type="submit"
                   disabled={loading}
-                  className="inline-flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-full bg-umber px-6 py-3.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
+                  className="inline-flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-full bg-umber px-6 py-3.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60"
                 >
                   {loading ? (
                     <>

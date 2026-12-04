@@ -1,14 +1,16 @@
 "use client";
 
-import { ArrowRight, Download, Search, ShieldCheck } from "lucide-react";
+import { AlertCircle, ArrowRight, Download, Search, ShieldCheck } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { PublicPageHero } from "@/components/layout/public-page-hero";
 import { InView, Magnetic } from "@/components/motion-primitives";
 import { Card, StatusBadge } from "@/components/ui/card";
+import { FormAlert } from "@/components/ui/form";
 import { SectionLoader, Spinner } from "@/components/ui/spinner";
 import { useLocale } from "@/i18n/context";
 import { formatLocalizedDateTime, formatStatusLabel, interpolate } from "@/i18n/format";
+import { focusFirstInvalidField, isValidTrackingCode } from "@/lib/form-validation";
 
 interface TrackResult {
   entityType: string;
@@ -23,15 +25,37 @@ interface TrackResult {
 
 export default function TrackRequestPage() {
   const { locale, t } = useLocale();
+  const formRef = useRef<HTMLFormElement | null>(null);
   const [code, setCode] = useState("");
   const [result, setResult] = useState<TrackResult | null>(null);
+  const [fieldError, setFieldError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const validateCode = useCallback(
+    (value: string): string | null => {
+      const clean = value.trim();
+      if (!clean) {
+        return t.common.forms.validation.trackingCodeRequired;
+      }
+      if (!isValidTrackingCode(clean)) {
+        return t.common.forms.validation.invalidTrackingCode;
+      }
+      return null;
+    },
+    [t.common.forms.validation.invalidTrackingCode, t.common.forms.validation.trackingCodeRequired]
+  );
+
   const lookup = useCallback(
     async (targetCode: string) => {
+      const validationMsg = validateCode(targetCode);
+      if (validationMsg) {
+        setFieldError(validationMsg);
+        focusFirstInvalidField(formRef.current);
+        return;
+      }
       const clean = targetCode.trim();
-      if (!clean) return;
+      setFieldError(null);
       setLoading(true);
       setError(null);
       setResult(null);
@@ -49,7 +73,7 @@ export default function TrackRequestPage() {
         setLoading(false);
       }
     },
-    [t.track.lookupCard.lookupError, t.track.lookupCard.notFound]
+    [t.track.lookupCard.lookupError, t.track.lookupCard.notFound, validateCode]
   );
 
   useEffect(() => {
@@ -89,46 +113,71 @@ export default function TrackRequestPage() {
                 subtitle={t.track.lookupCard.subtitle}
               >
                 <form
+                  ref={formRef}
+                  noValidate
                   onSubmit={(e) => {
                     e.preventDefault();
                     void lookup(code);
                   }}
-                  className="flex flex-col gap-3 sm:flex-row"
+                  className="space-y-2"
                 >
-                  <div className="relative flex-1">
-                    <Search
-                      className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ash-stone"
-                      aria-hidden="true"
-                    />
-                    <input
-                      type="text"
-                      value={code}
-                      onChange={(e) => setCode(e.target.value)}
-                      placeholder={t.track.lookupCard.placeholder}
-                      aria-label={t.track.lookupCard.inputAria}
-                      className="w-full rounded-full border border-chiseled bg-limestone py-3.5 pl-11 pr-5 text-sm text-ink placeholder:text-ash-stone focus:bg-paper"
-                      required
-                    />
+                  <div className="flex flex-col gap-3 sm:flex-row">
+                    <div className="relative flex-1">
+                      <Search
+                        className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ash-stone"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="text"
+                        value={code}
+                        onChange={(e) => {
+                          setCode(e.target.value);
+                          if (fieldError) setFieldError(null);
+                        }}
+                        onBlur={() => {
+                          if (code.trim()) {
+                            setFieldError(validateCode(code));
+                          }
+                        }}
+                        placeholder={t.track.lookupCard.placeholder}
+                        aria-label={t.track.lookupCard.inputAria}
+                        aria-invalid={fieldError ? "true" : undefined}
+                        aria-describedby={fieldError ? "track-code-error" : undefined}
+                        className="w-full rounded-full border border-chiseled bg-limestone py-3.5 pl-11 pr-5 text-sm text-ink placeholder:text-ash-stone focus:bg-paper"
+                        required
+                      />
+                    </div>
+                    <Magnetic intensity={0.12} range={72}>
+                      <button
+                        type="submit"
+                        disabled={loading}
+                        className="inline-flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-full bg-umber px-7 py-3.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60 sm:w-auto"
+                      >
+                        {loading && <Spinner className="h-4 w-4" />}
+                        <span>
+                          {loading ? t.track.lookupCard.checking : t.track.lookupCard.submit}
+                        </span>
+                        {!loading && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
+                      </button>
+                    </Magnetic>
                   </div>
-                  <Magnetic intensity={0.12} range={72}>
-                    <button
-                      type="submit"
-                      disabled={loading}
-                      className="inline-flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-full bg-umber px-7 py-3.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover disabled:opacity-60 sm:w-auto"
+
+                  {fieldError && (
+                    <p
+                      id="track-code-error"
+                      role="alert"
+                      className="flex items-start gap-1.5 pl-2 text-xs font-medium text-crimson-deep"
                     >
-                      {loading && <Spinner className="h-4 w-4" />}
-                      <span>
-                        {loading ? t.track.lookupCard.checking : t.track.lookupCard.submit}
-                      </span>
-                      {!loading && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
-                    </button>
-                  </Magnetic>
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{fieldError}</span>
+                    </p>
+                  )}
                 </form>
 
                 {error && (
-                  <p role="alert" className="mt-5 rounded-2xl border border-crimson/25 bg-crimson-wash px-4 py-3 text-sm text-crimson-deep">
+                  <FormAlert tone="error" className="mt-5">
                     {error}
-                  </p>
+                  </FormAlert>
                 )}
               </Card>
             </InView>

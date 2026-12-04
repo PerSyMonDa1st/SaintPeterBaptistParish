@@ -3,14 +3,14 @@
 import {
   ArrowUpRight,
   Check,
-  CheckCircle2,
   Copy,
   Download,
   HeartHandshake,
   Smartphone,
 } from "lucide-react";
 import Image from "next/image";
-import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
 import {
   AnimatedBackground,
   AnimatedNumber,
@@ -18,17 +18,43 @@ import {
   TransitionPanel,
 } from "@/components/motion-primitives";
 import { Card } from "@/components/ui/card";
+import {
+  CheckboxCard,
+  FileDropzone,
+  FormAlert,
+  FormField,
+  FormSection,
+  Input,
+  Select,
+  getFieldDescribedBy,
+} from "@/components/ui/form";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
 import { localizeFund } from "@/i18n/content-overlays";
 import { useLocale } from "@/i18n/context";
 import { formatStatusLabel, interpolate } from "@/i18n/format";
 import { getCached, setCached } from "@/lib/client-cache";
+import {
+  type FieldErrors,
+  focusFirstInvalidField,
+  isDateNotInPast,
+  isValidBankRef,
+  isValidEmail,
+  isValidIsoDate,
+  isValidPersonName,
+  isValidPhone,
+  parseApiFormError,
+  parsePositiveCentavos,
+  sanitizePhMobileInput,
+  validateAttachmentFile,
+} from "@/lib/form-validation";
 import { DIRECT_GIVING_CHANNELS } from "@/lib/giving-channels";
+import { todayPhtDateString } from "@/lib/time-slots";
 import { cn } from "@/lib/utils";
 
 const MAX_ATTACHMENT_MB = Number(process.env.NEXT_PUBLIC_MAX_ATTACHMENT_MB) || 10;
 const MAX_ATTACHMENT_BYTES = MAX_ATTACHMENT_MB * 1024 * 1024;
+const QUICK_AMOUNTS = [100, 500, 1000, 2500] as const;
 
 interface FundOption {
   id: string;
@@ -37,12 +63,25 @@ interface FundOption {
   description: string | null;
 }
 
+type GiveField =
+  | "fundId"
+  | "amountPesos"
+  | "donorName"
+  | "donorEmail"
+  | "donorPhone"
+  | "bankRef"
+  | "proofFile"
+  | "startDate"
+  | "notes";
+
 const FUNDS_CACHE_KEY = "public:funds";
 
 export function GiveForms() {
   const { locale, t } = useLocale();
   const toast = useToast();
+  const formRef = useRef<HTMLFormElement | null>(null);
   const initialFunds = getCached<FundOption[]>(FUNDS_CACHE_KEY);
+  const todayPht = todayPhtDateString();
 
   const modeOptions = [
     { key: "BANK", label: t.give.form.modes.BANK },
@@ -61,11 +100,14 @@ export function GiveForms() {
   const [bankRef, setBankRef] = useState("");
   const [proofFile, setProofFile] = useState<File | null>(null);
   const [copiedGcash, setCopiedGcash] = useState(false);
-  const [frequency, setFrequency] = useState<"WEEKLY" | "MONTHLY" | "QUARTERLY" | "ANNUAL">("MONTHLY");
-  const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [frequency, setFrequency] = useState<"WEEKLY" | "MONTHLY" | "QUARTERLY" | "ANNUAL">(
+    "MONTHLY"
+  );
+  const [startDate, setStartDate] = useState(() => todayPhtDateString());
   const [notes, setNotes] = useState("");
   const [result, setResult] = useState<{ trackingCode: string; status: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors<GiveField>>({});
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -83,6 +125,138 @@ export function GiveForms() {
       });
   }, []);
 
+  function setFieldError(field: GiveField, msg: string | null) {
+    setFieldErrors((prev) => {
+      if (!msg && !prev[field]) return prev;
+      if (msg && prev[field] === msg) return prev;
+      const next = { ...prev };
+      if (msg) {
+        next[field] = msg;
+      } else {
+        delete next[field];
+      }
+      return next;
+    });
+  }
+
+  function clearFieldError(field: GiveField) {
+    setFieldError(field, null);
+  }
+
+  function handleModeChange(next: "BANK" | "PLEDGE") {
+    if (next === mode) return;
+    setMode(next);
+    setFieldErrors({});
+    setError(null);
+    setResult(null);
+  }
+
+  function handleProofChange(nextFile: File | null) {
+    setProofFile(nextFile);
+    if (!nextFile) {
+      clearFieldError("proofFile");
+      return;
+    }
+    const fileErr = validateAttachmentFile(nextFile, {
+      required: false,
+      maxBytes: MAX_ATTACHMENT_BYTES,
+      messages: {
+        empty: t.common.forms.validation.fileEmpty,
+        tooLarge: interpolate(t.common.forms.validation.fileTooLarge, {
+          maxMb: MAX_ATTACHMENT_MB,
+        }),
+        invalidType: t.common.forms.validation.fileInvalidType,
+      },
+    });
+    setFieldError("proofFile", fileErr);
+  }
+
+  function validateField(field: GiveField): string | null {
+    switch (field) {
+      case "fundId":
+        return fundId ? null : t.common.forms.validation.selectFund;
+      case "amountPesos": {
+        const trimmed = amountPesos.trim();
+        if (!trimmed) return t.common.forms.validation.required;
+        const rawNum = Number(trimmed);
+        if (Number.isFinite(rawNum) && rawNum > 0 && rawNum < 1) {
+          return interpolate(t.common.forms.validation.minAmountPhp, { min: 1 });
+        }
+        if (parsePositiveCentavos(trimmed, 100) === null) {
+          return t.common.forms.validation.positiveAmount;
+        }
+        return null;
+      }
+      case "donorName": {
+        if (mode === "BANK" && isAnonymous) return null;
+        const trimmed = donorName.trim();
+        if (!trimmed) return t.common.forms.validation.required;
+        if (trimmed.length < 2) {
+          return interpolate(t.common.forms.validation.minChars, { min: 2 });
+        }
+        if (trimmed.length > 160) {
+          return interpolate(t.common.forms.validation.maxChars, { max: 160 });
+        }
+        if (!isValidPersonName(trimmed)) {
+          return t.common.forms.validation.invalidName;
+        }
+        return null;
+      }
+      case "donorEmail": {
+        const trimmed = donorEmail.trim();
+        if (trimmed && !isValidEmail(trimmed)) {
+          return t.common.forms.validation.invalidEmail;
+        }
+        return null;
+      }
+      case "donorPhone": {
+        const trimmed = donorPhone.trim();
+        if (trimmed && !isValidPhone(trimmed)) {
+          return t.common.forms.validation.invalidPhone;
+        }
+        return null;
+      }
+      case "bankRef": {
+        if (mode !== "BANK") return null;
+        const trimmed = bankRef.trim();
+        if (trimmed && !isValidBankRef(trimmed)) {
+          return t.common.forms.validation.invalidBankRef;
+        }
+        return null;
+      }
+      case "notes": {
+        if (mode !== "BANK") return null;
+        if (notes.trim().length > 500) {
+          return interpolate(t.common.forms.validation.maxChars, { max: 500 });
+        }
+        return null;
+      }
+      case "proofFile": {
+        if (mode !== "BANK") return null;
+        return validateAttachmentFile(proofFile, {
+          required: true,
+          maxBytes: MAX_ATTACHMENT_BYTES,
+          messages: {
+            required: t.common.forms.validation.fileRequired,
+            empty: t.common.forms.validation.fileEmpty,
+            tooLarge: interpolate(t.common.forms.validation.fileTooLarge, {
+              maxMb: MAX_ATTACHMENT_MB,
+            }),
+            invalidType: t.common.forms.validation.fileInvalidType,
+          },
+        });
+      }
+      case "startDate": {
+        if (mode !== "PLEDGE") return null;
+        if (!isValidIsoDate(startDate)) return t.common.forms.validation.invalidDate;
+        if (!isDateNotInPast(startDate, todayPht)) {
+          return t.common.forms.validation.dateInPast;
+        }
+        return null;
+      }
+    }
+  }
+
   async function copyGcashNumber() {
     try {
       await navigator.clipboard.writeText(DIRECT_GIVING_CHANNELS.gcash.number);
@@ -97,35 +271,80 @@ export function GiveForms() {
     e.preventDefault();
     setError(null);
     setResult(null);
-    const centavos = Math.round(Number(amountPesos) * 100);
-    if (!Number.isFinite(centavos) || centavos <= 0) {
-      setError(t.give.form.errors.invalidAmount);
+
+    const fieldsToCheck: GiveField[] =
+      mode === "BANK"
+        ? ["fundId", "amountPesos", "donorName", "donorEmail", "donorPhone", "bankRef", "notes", "proofFile"]
+        : ["fundId", "amountPesos", "donorName", "donorEmail", "donorPhone", "startDate"];
+
+    const nextErrors: FieldErrors<GiveField> = {};
+    for (const f of fieldsToCheck) {
+      const msg = validateField(f);
+      if (msg) nextErrors[f] = msg;
+    }
+
+    const centavos = parsePositiveCentavos(amountPesos, 100);
+    if (Object.keys(nextErrors).length > 0 || centavos === null) {
+      setFieldErrors(nextErrors);
+      setError(t.common.forms.reviewErrors);
+      focusFirstInvalidField(formRef.current);
       return;
     }
 
+    setFieldErrors({});
     setSubmitting(true);
     try {
       if (mode === "BANK") {
-        if (!proofFile) throw new Error(t.give.form.errors.missingProof);
-        if (proofFile.size > MAX_ATTACHMENT_BYTES) {
-          throw new Error(
-            interpolate(t.give.form.errors.fileTooLarge, { maxMb: MAX_ATTACHMENT_MB })
-          );
-        }
         const fd = new FormData();
         fd.set("fundId", fundId);
-        fd.set("donorName", isAnonymous ? "Anonymous" : donorName);
-        if (donorEmail) fd.set("donorEmail", donorEmail);
-        if (donorPhone) fd.set("donorPhone", donorPhone);
+        fd.set("donorName", isAnonymous ? "Anonymous" : donorName.trim());
+        if (donorEmail.trim()) fd.set("donorEmail", donorEmail.trim());
+        if (donorPhone.trim()) fd.set("donorPhone", donorPhone.trim());
         fd.set("isAnonymous", String(isAnonymous));
         fd.set("amountCentavos", String(centavos));
-        if (bankRef) fd.set("externalPaymentRef", bankRef);
-        if (notes) fd.set("notes", notes);
-        fd.set("proof", proofFile);
+        if (bankRef.trim()) fd.set("externalPaymentRef", bankRef.trim());
+        if (notes.trim()) fd.set("notes", notes.trim());
+        if (proofFile) fd.set("proof", proofFile);
 
-        const res = await fetch("/api/public/donations/manual-bank", { method: "POST", body: fd });
-        const data = (await res.json()) as { trackingCode?: string; status?: string; error?: string };
-        if (!res.ok) throw new Error(data.error ?? t.give.form.errors.submissionFailed);
+        const res = await fetch("/api/public/donations/manual-bank", {
+          method: "POST",
+          body: fd,
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          trackingCode?: string;
+          status?: string;
+          error?: string;
+          details?: Record<string, string[]>;
+        };
+        if (!res.ok) {
+          const parsed = parseApiFormError<GiveField>(data, {
+            fallback: t.give.form.errors.submissionFailed,
+            validationFallback: t.common.forms.reviewErrors,
+            fieldMap: {
+              fundId: "fundId",
+              donorName: "donorName",
+              donorEmail: "donorEmail",
+              donorPhone: "donorPhone",
+              amountCentavos: "amountPesos",
+              externalPaymentRef: "bankRef",
+              notes: "notes",
+            },
+            fieldMessages: {
+              fundId: t.common.forms.validation.selectFund,
+              amountPesos: interpolate(t.common.forms.validation.minAmountPhp, { min: 1 }),
+              donorName: t.common.forms.validation.invalidName,
+              donorEmail: t.common.forms.validation.invalidEmail,
+              donorPhone: t.common.forms.validation.invalidPhone,
+            },
+          });
+          setFieldErrors(parsed.fieldErrors);
+          setError(parsed.formError);
+          toast.error(parsed.formError);
+          if (Object.keys(parsed.fieldErrors).length > 0) {
+            focusFirstInvalidField(formRef.current);
+          }
+          return;
+        }
         setResult({ trackingCode: data.trackingCode!, status: data.status! });
         toast.success(
           interpolate(t.give.form.toasts.donationSuccess, { code: data.trackingCode ?? "" })
@@ -136,23 +355,56 @@ export function GiveForms() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             fundId,
-            donorName,
-            donorEmail: donorEmail || null,
-            donorPhone: donorPhone || null,
+            donorName: donorName.trim(),
+            donorEmail: donorEmail.trim() || null,
+            donorPhone: donorPhone.trim() || null,
             amountCentavos: centavos,
             frequency,
             startDate,
           }),
         });
-        const data = (await res.json()) as { trackingCode?: string; status?: string; error?: string };
-        if (!res.ok) throw new Error(data.error ?? t.give.form.errors.pledgeFailed);
+        const data = (await res.json().catch(() => ({}))) as {
+          trackingCode?: string;
+          status?: string;
+          error?: string;
+          details?: Record<string, string[]>;
+        };
+        if (!res.ok) {
+          const parsed = parseApiFormError<GiveField>(data, {
+            fallback: t.give.form.errors.pledgeFailed,
+            validationFallback: t.common.forms.reviewErrors,
+            fieldMap: {
+              fundId: "fundId",
+              donorName: "donorName",
+              donorEmail: "donorEmail",
+              donorPhone: "donorPhone",
+              amountCentavos: "amountPesos",
+              startDate: "startDate",
+            },
+            fieldMessages: {
+              fundId: t.common.forms.validation.selectFund,
+              amountPesos: interpolate(t.common.forms.validation.minAmountPhp, { min: 1 }),
+              donorName: t.common.forms.validation.invalidName,
+              donorEmail: t.common.forms.validation.invalidEmail,
+              donorPhone: t.common.forms.validation.invalidPhone,
+              startDate: t.common.forms.validation.invalidDate,
+            },
+          });
+          setFieldErrors(parsed.fieldErrors);
+          setError(parsed.formError);
+          toast.error(parsed.formError);
+          if (Object.keys(parsed.fieldErrors).length > 0) {
+            focusFirstInvalidField(formRef.current);
+          }
+          return;
+        }
         setResult({ trackingCode: data.trackingCode!, status: data.status! });
         toast.success(
           interpolate(t.give.form.toasts.pledgeSuccess, { code: data.trackingCode ?? "" })
         );
       }
-    } catch (err) {
-      const errMsg = err instanceof Error ? err.message : t.give.form.errors.genericFailed;
+    } catch {
+      const errMsg = t.give.form.errors.genericFailed;
       setError(errMsg);
       toast.error(errMsg);
     } finally {
@@ -161,7 +413,10 @@ export function GiveForms() {
   }
 
   const modeIndex = modeOptions.findIndex((opt) => opt.key === mode);
-  const numericAmount = Number.isFinite(Number(amountPesos)) && Number(amountPesos) > 0 ? Number(amountPesos) : 0;
+  const numericAmount =
+    Number.isFinite(Number(amountPesos)) && Number(amountPesos) > 0
+      ? Number(amountPesos)
+      : 0;
   const localizedFunds = funds.map((f) => localizeFund(f, locale));
   const selectedFund = localizedFunds.find((f) => f.id === fundId);
 
@@ -180,7 +435,7 @@ export function GiveForms() {
           value={mode}
           onValueChange={(next) => {
             if (next === "BANK" || next === "PLEDGE") {
-              setMode(next);
+              handleModeChange(next);
             }
           }}
           className="rounded-xl bg-umber shadow-xs"
@@ -207,19 +462,26 @@ export function GiveForms() {
         </AnimatedBackground>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-6 text-sm">
+      <form ref={formRef} noValidate onSubmit={handleSubmit} className="space-y-6 text-sm">
         <div className="grid gap-5 sm:grid-cols-2">
-          <div>
-            <label htmlFor="give-fund" className="mb-2 block text-xs font-semibold text-ink-secondary">
-              {t.give.form.fundLabel}
-            </label>
-            <select
+          <FormField
+            id="give-fund"
+            label={t.give.form.fundLabel}
+            required
+            error={fieldErrors.fundId}
+          >
+            <Select
               id="give-fund"
               value={fundId}
-              onChange={(e) => setFundId(e.target.value)}
-              required
+              onChange={(e) => {
+                setFundId(e.target.value);
+                clearFieldError("fundId");
+              }}
+              loading={loadingFunds && funds.length === 0}
               disabled={loadingFunds && funds.length === 0}
-              className="w-full rounded-xl border px-4 py-3"
+              invalid={Boolean(fieldErrors.fundId)}
+              aria-describedby={getFieldDescribedBy("give-fund", fieldErrors.fundId)}
+              required
             >
               {loadingFunds && localizedFunds.length === 0 ? (
                 <option value="">{t.give.form.loadingFunds}</option>
@@ -230,82 +492,131 @@ export function GiveForms() {
                   </option>
                 ))
               )}
-            </select>
-          </div>
+            </Select>
+          </FormField>
 
-          <div>
-            <label htmlFor="give-amount" className="mb-2 block text-xs font-semibold text-ink-secondary">
-              {t.give.form.amountLabel}
-            </label>
-            <input
+          <FormField
+            id="give-amount"
+            label={t.give.form.amountLabel}
+            required
+            error={fieldErrors.amountPesos}
+          >
+            <Input
               id="give-amount"
               type="number"
               inputMode="decimal"
               min="1"
               step="0.01"
               required
+              leftAdornment="₱"
+              hideNumberSpinners
               placeholder={t.give.form.amountPlaceholder}
               value={amountPesos}
-              onChange={(e) => setAmountPesos(e.target.value)}
-              className="tabular-nums w-full rounded-xl border px-4 py-3 font-medium"
+              onChange={(e) => {
+                setAmountPesos(e.target.value);
+                clearFieldError("amountPesos");
+              }}
+              onBlur={() => setFieldError("amountPesos", validateField("amountPesos"))}
+              invalid={Boolean(fieldErrors.amountPesos)}
+              aria-describedby={getFieldDescribedBy("give-amount", fieldErrors.amountPesos)}
+              className="tabular-nums font-medium"
             />
-          </div>
+            <div
+              className="mt-2 flex flex-wrap gap-1.5"
+              role="group"
+              aria-label={t.give.form.quickAmountsLabel}
+            >
+              {QUICK_AMOUNTS.map((amt) => {
+                const selected = amountPesos === String(amt);
+                return (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => {
+                      setAmountPesos(String(amt));
+                      clearFieldError("amountPesos");
+                    }}
+                    className={cn(
+                      "tabular-nums rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+                      selected
+                        ? "border-umber bg-umber text-walnut-ink"
+                        : "border-chiseled bg-limestone text-ink-secondary hover:border-brass hover:bg-travertine"
+                    )}
+                  >
+                    ₱{amt.toLocaleString("en-PH")}
+                  </button>
+                );
+              })}
+            </div>
+          </FormField>
         </div>
 
         <div className="grid gap-5 sm:grid-cols-2">
-          <div>
-            <label htmlFor="give-donor-name" className="mb-2 block text-xs font-semibold text-ink-secondary">
-              {t.give.form.donorNameLabel}
-            </label>
-            <input
+          <FormField
+            id="give-donor-name"
+            label={t.give.form.donorNameLabel}
+            required={mode === "PLEDGE" || !isAnonymous}
+            optionalLabel={isAnonymous && mode !== "PLEDGE" ? t.common.forms.optional : undefined}
+            error={fieldErrors.donorName}
+          >
+            <Input
               id="give-donor-name"
               type="text"
-              required={!isAnonymous}
+              autoComplete="name"
+              required={mode === "PLEDGE" || !isAnonymous}
               disabled={isAnonymous && mode !== "PLEDGE"}
               value={isAnonymous && mode !== "PLEDGE" ? t.give.form.anonymousValueLabel : donorName}
-              onChange={(e) => setDonorName(e.target.value)}
-              className="w-full rounded-xl border px-4 py-3 disabled:bg-travertine disabled:text-muted-stone"
+              onChange={(e) => {
+                setDonorName(e.target.value);
+                clearFieldError("donorName");
+              }}
+              onBlur={() => setFieldError("donorName", validateField("donorName"))}
+              invalid={Boolean(fieldErrors.donorName)}
+              aria-describedby={getFieldDescribedBy("give-donor-name", fieldErrors.donorName)}
               placeholder={t.give.form.donorNamePlaceholder}
             />
-          </div>
-          <div>
-            <label htmlFor="give-donor-email" className="mb-2 block text-xs font-semibold text-ink-secondary">
-              {t.give.form.donorEmailLabel}
-            </label>
-            <input
+          </FormField>
+
+          <FormField
+            id="give-donor-email"
+            label={t.give.form.donorEmailLabel}
+            optionalLabel={t.common.forms.optional}
+            error={fieldErrors.donorEmail}
+          >
+            <Input
               id="give-donor-email"
               type="email"
+              autoComplete="email"
               value={donorEmail}
-              onChange={(e) => setDonorEmail(e.target.value)}
-              className="w-full rounded-xl border px-4 py-3"
+              onChange={(e) => {
+                setDonorEmail(e.target.value);
+                clearFieldError("donorEmail");
+              }}
+              onBlur={() => setFieldError("donorEmail", validateField("donorEmail"))}
+              invalid={Boolean(fieldErrors.donorEmail)}
+              aria-describedby={getFieldDescribedBy("give-donor-email", fieldErrors.donorEmail)}
               placeholder={t.give.form.donorEmailPlaceholder}
             />
-          </div>
+          </FormField>
         </div>
 
         {mode !== "PLEDGE" && (
-          <label className="flex cursor-pointer items-center gap-2.5 rounded-2xl border border-parchment bg-limestone px-4 py-3 text-xs text-ink-secondary">
-            <input
-              type="checkbox"
-              checked={isAnonymous}
-              onChange={(e) => setIsAnonymous(e.target.checked)}
-              className="h-4 w-4 accent-umber"
-            />
-            <span>{t.give.form.anonymousCheckbox}</span>
-          </label>
+          <CheckboxCard
+            checked={isAnonymous}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              setIsAnonymous(checked);
+              if (checked) clearFieldError("donorName");
+            }}
+            label={t.give.form.anonymousCheckbox}
+          />
         )}
 
         <TransitionPanel activeIndex={modeIndex}>
-          <div className="space-y-5 rounded-2xl border border-parchment bg-limestone p-5">
-            <div>
-              <div className="text-xs font-semibold text-ink-secondary">
-                {t.give.form.channelsTitle}
-              </div>
-              <p className="mt-1 text-xs text-muted-stone">
-                {t.give.form.channelsSubtitle}
-              </p>
-            </div>
-
+          <FormSection
+            title={t.give.form.channelsTitle}
+            description={t.give.form.channelsSubtitle}
+          >
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="flex flex-col justify-between gap-3 rounded-2xl border border-chiseled bg-paper p-4">
                 <div className="space-y-2">
@@ -366,122 +677,171 @@ export function GiveForms() {
               </div>
             </div>
 
-            <div className="grid gap-5 border-t border-parchment pt-5 sm:grid-cols-2">
-              <div>
-                <label htmlFor="give-bank-ref" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                  {t.give.form.bankRefLabel}
-                </label>
-                <input
+            <div className="space-y-5 border-t border-parchment pt-5">
+              <FormField
+                id="give-bank-ref"
+                label={t.give.form.bankRefLabel}
+                optionalLabel={t.common.forms.optional}
+                error={fieldErrors.bankRef}
+              >
+                <Input
                   id="give-bank-ref"
                   type="text"
+                  maxLength={128}
                   value={bankRef}
-                  onChange={(e) => setBankRef(e.target.value)}
-                  className="w-full rounded-xl border px-4 py-3"
+                  onChange={(e) => {
+                    setBankRef(e.target.value);
+                    clearFieldError("bankRef");
+                  }}
+                  onBlur={() => setFieldError("bankRef", validateField("bankRef"))}
+                  invalid={Boolean(fieldErrors.bankRef)}
+                  aria-describedby={getFieldDescribedBy("give-bank-ref", fieldErrors.bankRef)}
                   placeholder={t.give.form.bankRefPlaceholder}
                 />
-              </div>
-              <div>
-                <label htmlFor="give-proof" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                  {interpolate(t.give.form.proofLabel, { maxMb: MAX_ATTACHMENT_MB })}
-                </label>
-                <input
-                  id="give-proof"
-                  type="file"
-                  required={mode === "BANK"}
-                  accept="image/jpeg,image/png,image/webp,application/pdf"
-                  onChange={(e) => setProofFile(e.target.files?.[0] ?? null)}
-                  className="mt-1 w-full text-xs text-muted-stone file:mr-3 file:rounded-full file:border file:border-chiseled file:bg-paper file:px-4 file:py-2 file:text-xs file:font-semibold file:text-umber"
-                />
-              </div>
-            </div>
-          </div>
+              </FormField>
 
-          <div className="grid gap-5 rounded-2xl border border-parchment bg-limestone p-5 sm:grid-cols-2">
-            <div>
-              <label htmlFor="give-frequency" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                {t.give.form.frequencyLabel}
-              </label>
-              <select
-                id="give-frequency"
-                value={frequency}
-                onChange={(e) => setFrequency(e.target.value as typeof frequency)}
-                className="w-full rounded-xl border px-4 py-3"
+              <FormField
+                id="give-proof"
+                label={interpolate(t.give.form.proofLabel, { maxMb: MAX_ATTACHMENT_MB })}
+                required
+                error={fieldErrors.proofFile}
               >
-                <option value="WEEKLY">{t.give.form.frequencies.WEEKLY}</option>
-                <option value="MONTHLY">{t.give.form.frequencies.MONTHLY}</option>
-                <option value="QUARTERLY">{t.give.form.frequencies.QUARTERLY}</option>
-                <option value="ANNUAL">{t.give.form.frequencies.ANNUAL}</option>
-              </select>
+                <FileDropzone
+                  id="give-proof"
+                  accept="image/jpeg,image/png,image/webp,application/pdf"
+                  file={proofFile}
+                  onFileChange={handleProofChange}
+                  maxMb={MAX_ATTACHMENT_MB}
+                  invalid={Boolean(fieldErrors.proofFile)}
+                  describedBy={getFieldDescribedBy("give-proof", fieldErrors.proofFile)}
+                  labels={{
+                    chooseFile: t.common.forms.dropzone.chooseFile,
+                    dragHint: t.common.forms.dropzone.dragHint,
+                    acceptedFormats: interpolate(t.common.forms.dropzone.acceptedFormats, {
+                      maxMb: MAX_ATTACHMENT_MB,
+                    }),
+                    replaceFile: t.common.forms.dropzone.replaceFile,
+                    removeFile: t.common.forms.dropzone.removeFile,
+                  }}
+                />
+              </FormField>
             </div>
-            <div>
-              <label htmlFor="give-start-date" className="mb-2 block text-xs font-semibold text-ink-secondary">
-                {t.give.form.startDateLabel}
-              </label>
-              <input
+          </FormSection>
+
+          <FormSection className="space-y-0">
+            <div className="grid gap-5 sm:grid-cols-2">
+              <FormField id="give-frequency" label={t.give.form.frequencyLabel} required>
+                <Select
+                  id="give-frequency"
+                  value={frequency}
+                  onChange={(e) => setFrequency(e.target.value as typeof frequency)}
+                >
+                  <option value="WEEKLY">{t.give.form.frequencies.WEEKLY}</option>
+                  <option value="MONTHLY">{t.give.form.frequencies.MONTHLY}</option>
+                  <option value="QUARTERLY">{t.give.form.frequencies.QUARTERLY}</option>
+                  <option value="ANNUAL">{t.give.form.frequencies.ANNUAL}</option>
+                </Select>
+              </FormField>
+
+              <FormField
                 id="give-start-date"
-                type="date"
-                required={mode === "PLEDGE"}
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="w-full rounded-xl border px-4 py-3"
-              />
+                label={t.give.form.startDateLabel}
+                required
+                error={fieldErrors.startDate}
+              >
+                <Input
+                  id="give-start-date"
+                  type="date"
+                  min={todayPht}
+                  required={mode === "PLEDGE"}
+                  value={startDate}
+                  onChange={(e) => {
+                    setStartDate(e.target.value);
+                    clearFieldError("startDate");
+                  }}
+                  onBlur={() => setFieldError("startDate", validateField("startDate"))}
+                  invalid={Boolean(fieldErrors.startDate)}
+                  aria-describedby={getFieldDescribedBy("give-start-date", fieldErrors.startDate)}
+                />
+              </FormField>
             </div>
-          </div>
+          </FormSection>
         </TransitionPanel>
 
-        <div>
-          <label className="mb-2 block text-xs font-semibold text-ink-secondary">
-            {t.give.form.optionalContactLabel}
-          </label>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <input
-              type="text"
+        <div className={cn("grid gap-5", mode === "BANK" && "sm:grid-cols-2")}>
+          <FormField
+            id="give-donor-phone"
+            label={t.give.form.phoneLabel}
+            optionalLabel={t.common.forms.optional}
+            error={fieldErrors.donorPhone}
+          >
+            <Input
+              id="give-donor-phone"
+              type="tel"
+              inputMode="numeric"
+              autoComplete="tel-national"
+              maxLength={11}
               value={donorPhone}
-              onChange={(e) => setDonorPhone(e.target.value)}
-              className="w-full rounded-xl border px-4 py-3"
+              onChange={(e) => {
+                setDonorPhone(sanitizePhMobileInput(e.target.value));
+                clearFieldError("donorPhone");
+              }}
+              onBlur={() => setFieldError("donorPhone", validateField("donorPhone"))}
+              invalid={Boolean(fieldErrors.donorPhone)}
+              aria-describedby={getFieldDescribedBy("give-donor-phone", fieldErrors.donorPhone)}
               placeholder={t.give.form.phonePlaceholder}
               aria-label={t.give.form.phoneAriaLabel}
             />
-            <input
-              type="text"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              className="w-full rounded-xl border px-4 py-3"
-              placeholder={t.give.form.notesPlaceholder}
-              aria-label={t.give.form.notesAriaLabel}
-            />
-          </div>
+          </FormField>
+
+          {mode === "BANK" && (
+            <FormField
+              id="give-notes"
+              label={t.give.form.notesLabel}
+              optionalLabel={t.common.forms.optional}
+              charCount={{ current: notes.length, max: 500 }}
+              error={fieldErrors.notes}
+            >
+              <Input
+                id="give-notes"
+                type="text"
+                maxLength={500}
+                value={notes}
+                onChange={(e) => {
+                  setNotes(e.target.value);
+                  clearFieldError("notes");
+                }}
+                invalid={Boolean(fieldErrors.notes)}
+                aria-describedby={getFieldDescribedBy("give-notes", fieldErrors.notes)}
+                placeholder={t.give.form.notesPlaceholder}
+                aria-label={t.give.form.notesAriaLabel}
+              />
+            </FormField>
+          )}
         </div>
 
-        {error && (
-          <p role="alert" className="rounded-2xl border border-crimson/25 bg-crimson-wash px-4 py-3 text-sm text-crimson-deep">
-            {error}
-          </p>
-        )}
+        {error && <FormAlert tone="error">{error}</FormAlert>}
 
         {result && (
-          <div className="space-y-3 rounded-2xl border border-olive/25 bg-olive-wash p-5 text-olive">
-            <div className="flex items-center gap-2 font-semibold">
-              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>
-                {interpolate(t.give.form.recordedStatusPrefix, {
-                  status: formatStatusLabel(result.status, locale),
-                })}
-              </span>
-            </div>
-            <p className="text-xs">
+          <FormAlert
+            tone="success"
+            title={interpolate(t.give.form.recordedStatusPrefix, {
+              status: formatStatusLabel(result.status, locale),
+            })}
+          >
+            <p>
               {t.give.form.trackingCodeLabel}{" "}
               <span className="font-mono font-semibold">{result.trackingCode}</span>
             </p>
-            <div className="flex flex-wrap gap-3 pt-1">
-              <a
+            <div className="pt-2">
+              <Link
                 href={`/track?code=${encodeURIComponent(result.trackingCode)}`}
-                className="whitespace-nowrap rounded-full border border-olive bg-paper px-4 py-2 text-xs font-semibold text-olive transition-colors hover:bg-limestone"
+                className="inline-flex items-center whitespace-nowrap rounded-full border border-olive bg-paper px-4 py-2 text-xs font-semibold text-olive transition-colors hover:bg-limestone"
               >
                 {t.give.form.trackAndDownload}
-              </a>
+              </Link>
             </div>
-          </div>
+          </FormAlert>
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-4 border-t border-parchment pt-6">
@@ -496,7 +856,12 @@ export function GiveForms() {
               <div className="font-serif text-2xl font-medium text-ink">
                 <AnimatedNumber
                   value={numericAmount}
-                  format={(v) => `₱${v.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                  format={(v) =>
+                    `₱${v.toLocaleString("en-PH", {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}`
+                  }
                 />
               </div>
             </div>
