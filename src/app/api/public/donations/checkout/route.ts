@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import { donations, funds } from "@/db/schema/finance";
 import { getEnv } from "@/lib/env";
+import { MAX_CENTAVOS } from "@/lib/finance/centavos";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { generateTrackingCode, uuidv7 } from "@/lib/ids";
 import { getPaymentGateway } from "@/lib/payments";
@@ -16,7 +17,7 @@ const checkoutSchema = z.object({
   donorEmail: z.string().email().nullable().optional(),
   donorPhone: z.string().trim().max(40).nullable().optional(),
   isAnonymous: z.boolean().optional().default(false),
-  amountCentavos: z.number().int().positive(),
+  amountCentavos: z.number().int().min(100).max(MAX_CENTAVOS),
   paymentMethod: z.enum(["GCASH", "MAYA", "QRPH", "CARD"]),
   notes: z.string().max(500).nullable().optional(),
 });

@@ -3,6 +3,10 @@
 import { AlertCircle, ArrowUpRight, CalendarDays, Check } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  MariBankPaymentPanel,
+  type MariBankPaymentSession,
+} from "@/components/giving/maribank-payment-panel";
 import { PublicPageHero } from "@/components/layout/public-page-hero";
 import {
   AnimatedBackground,
@@ -38,7 +42,6 @@ import {
   parseApiFormError,
   parseNonNegativeCentavos,
 } from "@/lib/form-validation";
-import { DIRECT_GIVING_CHANNELS } from "@/lib/giving-channels";
 import { todayPhtDateString } from "@/lib/time-slots";
 import { cn } from "@/lib/utils";
 
@@ -99,6 +102,12 @@ export default function PublicMassesPage() {
   const [requestedByName, setRequestedByName] = useState("");
   const [requestedByEmail, setRequestedByEmail] = useState("");
   const [stipendPesos, setStipendPesos] = useState("0");
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `mass-${Date.now()}`
+  );
+  const [paymentSession, setPaymentSession] = useState<MariBankPaymentSession | null>(null);
   const [result, setResult] = useState<{ trackingCode: string; hadStipend: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors<MassIntentionField>>({});
@@ -204,6 +213,7 @@ export default function PublicMassesPage() {
     e.preventDefault();
     setError(null);
     setResult(null);
+    setPaymentSession(null);
 
     const fieldsToCheck: MassIntentionField[] = [
       "targetMassDate",
@@ -242,10 +252,23 @@ export default function PublicMassesPage() {
           requestedByName: requestedByName.trim(),
           requestedByEmail: requestedByEmail.trim() || null,
           stipendCentavos,
+          ...(stipendCentavos > 0
+            ? { paymentMethod: "MARIBANK_QRPH", idempotencyKey }
+            : {}),
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         trackingCode?: string;
+        status?: string;
+        payment?: {
+          baseAmountCentavos: number;
+          amountCentavos: number;
+          expiresAt: string | null;
+          qrDataUrl: string | null;
+          qrImageUrl: string;
+          isDynamicQr: boolean;
+          accountLast4: string;
+        };
         error?: string;
         details?: Record<string, string[]>;
       };
@@ -278,8 +301,27 @@ export default function PublicMassesPage() {
         }
         return;
       }
-      setResult({ trackingCode: data.trackingCode!, hadStipend: stipendCentavos > 0 });
+      if (data.payment && data.trackingCode) {
+        setPaymentSession({
+          trackingCode: data.trackingCode,
+          baseAmountCentavos: data.payment.baseAmountCentavos,
+          amountCentavos: data.payment.amountCentavos,
+          expiresAt: data.payment.expiresAt,
+          qrDataUrl: data.payment.qrDataUrl,
+          qrImageUrl: data.payment.qrImageUrl,
+          isDynamicQr: data.payment.isDynamicQr,
+          accountLast4: data.payment.accountLast4,
+          status: data.status,
+        });
+      } else {
+        setResult({ trackingCode: data.trackingCode!, hadStipend: stipendCentavos > 0 });
+      }
       setOfferedFor("");
+      setIdempotencyKey(
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `mass-${Date.now()}`
+      );
       toast.success(
         interpolate(t.masses.intentionCard.toasts.submitted, { code: data.trackingCode ?? "" })
       );
@@ -412,7 +454,16 @@ export default function PublicMassesPage() {
               title={t.masses.intentionCard.title}
               subtitle={t.masses.intentionCard.subtitle}
             >
-              <form ref={formRef} noValidate onSubmit={submitIntention} className="space-y-6 text-sm">
+              {paymentSession ? (
+                <MariBankPaymentPanel
+                  session={paymentSession}
+                  onReset={() => {
+                    setPaymentSession(null);
+                    setStipendPesos("0");
+                  }}
+                />
+              ) : (
+                <form ref={formRef} noValidate onSubmit={submitIntention} className="space-y-6 text-sm">
                 <div className="grid gap-5 sm:grid-cols-2">
                   <FormField
                     id="mass-date"
@@ -640,30 +691,7 @@ export default function PublicMassesPage() {
                     </DisclosureTrigger>
                     <DisclosureContent>
                       <div className="space-y-2 border-t border-parchment pt-4 text-xs leading-relaxed text-muted-stone">
-                        <p>
-                          {t.masses.intentionCard.stipendBeforeGcash}
-                          <span className="font-semibold text-ink">
-                            {interpolate(t.masses.intentionCard.stipendGcash, {
-                              number: DIRECT_GIVING_CHANNELS.gcash.formattedNumber,
-                            })}
-                          </span>
-                          {t.masses.intentionCard.stipendBetween}
-                          <span className="font-semibold text-ink">
-                            {t.masses.intentionCard.stipendQr}
-                          </span>
-                          {t.masses.intentionCard.stipendBetween2}
-                          <Link
-                            href="/give"
-                            className="font-semibold text-umber underline decoration-brass underline-offset-4"
-                          >
-                            {t.masses.intentionCard.stipendLink}
-                          </Link>
-                          {t.masses.intentionCard.stipendAfterLink}
-                          <span className="font-medium text-ink">
-                            {t.masses.intentionCard.stipendFundName}
-                          </span>
-                          {t.masses.intentionCard.stipendEnd}
-                        </p>
+                        <p>{t.masses.intentionCard.stipendAutoNote}</p>
                       </div>
                     </DisclosureContent>
                   </Disclosure>
@@ -684,15 +712,6 @@ export default function PublicMassesPage() {
                       >
                         {t.masses.intentionCard.trackIntentionLink}
                       </Link>
-                      {result.hadStipend && (
-                        <Link
-                          href="/give"
-                          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-umber px-4 py-1.5 text-xs font-semibold text-walnut-ink"
-                        >
-                          <span>{t.masses.intentionCard.sendStipendCta}</span>
-                          <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                        </Link>
-                      )}
                     </div>
                   </FormAlert>
                 )}
@@ -712,13 +731,16 @@ export default function PublicMassesPage() {
                       <span>
                         {submitting
                           ? t.masses.intentionCard.submitting
-                          : t.masses.intentionCard.submit}
+                          : Number(stipendPesos) > 0
+                            ? t.masses.intentionCard.submitWithStipend
+                            : t.masses.intentionCard.submit}
                       </span>
                       {!submitting && <ArrowUpRight className="h-4 w-4" aria-hidden="true" />}
                     </button>
                   </Magnetic>
                 </div>
-              </form>
+                </form>
+              )}
             </Card>
           </InView>
         </div>

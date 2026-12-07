@@ -58,6 +58,33 @@ const envSchema = z.object({
   XENDIT_SECRET_KEY: z.string().optional(),
   XENDIT_WEBHOOK_TOKEN: z.string().optional(),
 
+  BANK_EMAIL_WEBHOOK_SECRET: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
+  MARIBANK_ALERT_SENDER: z
+    .preprocess(emptyToUndefined, z.string().email().optional())
+    .transform((v) => (v ?? "alerts@maribank.com.ph").toLowerCase()),
+  MARIBANK_DKIM_DOMAINS: z
+    .preprocess(emptyToUndefined, z.string().optional())
+    .transform((v) =>
+      (v ?? "maribank.com.ph")
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean)
+    ),
+  MARIBANK_EMAIL_REQUIRE_DKIM: optionalBooleanEnv.transform((v) => v ?? true),
+  MARIBANK_ACCOUNT_LAST4: z
+    .preprocess(emptyToUndefined, z.string().regex(/^\d{4}$/).optional())
+    .default("2400"),
+  MARIBANK_QRPH_BASE_PAYLOAD: z.preprocess(
+    emptyToUndefined,
+    z.string().min(40).max(512).optional()
+  ),
+  PAYMENT_SESSION_TTL_MINUTES: z
+    .preprocess(emptyToUndefined, z.coerce.number().int().min(5).max(180).optional())
+    .default(30),
+  MASS_INTENTION_CUTOFF_MINUTES: z
+    .preprocess(emptyToUndefined, z.coerce.number().int().min(0).max(1440).optional())
+    .default(120),
+
   EMAIL_PROVIDER: z.enum(["smtp", "resend"]).default("smtp"),
   EMAIL_FROM: z.string().default("SPBP Parish Office <no-reply@spbp.local>"),
   SMTP_HOST: z.string().default("localhost"),
@@ -119,6 +146,12 @@ export function assertProductionEnvSafe(env: AppEnv): void {
   }
   if (env.CRON_SECRET && env.CRON_SECRET.startsWith("replace-with-")) {
     failures.push("CRON_SECRET must be set to a unique production secret");
+  }
+  if (
+    env.BANK_EMAIL_WEBHOOK_SECRET &&
+    env.BANK_EMAIL_WEBHOOK_SECRET.startsWith("replace-with-")
+  ) {
+    failures.push("BANK_EMAIL_WEBHOOK_SECRET must be set to a unique production secret");
   }
 
   if (failures.length > 0) {

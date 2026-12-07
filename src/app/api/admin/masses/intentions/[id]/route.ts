@@ -15,7 +15,9 @@ import "@/lib/masses/sync-applier";
 
 const patchIntentionSchema = z
   .object({
-    status: z.enum(["PENDING_APPROVAL", "CONFIRMED", "OFFERED", "CANCELLED"]).optional(),
+    status: z
+      .enum(["PENDING_APPROVAL", "PENDING_REVIEW", "CONFIRMED", "OFFERED", "CANCELLED"])
+      .optional(),
     massScheduleId: z.string().uuid().nullable().optional(),
     targetMassDate: z
       .string()

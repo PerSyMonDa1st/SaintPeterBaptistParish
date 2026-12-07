@@ -61,13 +61,17 @@ export const donations = pgTable("donations", {
   donorEmail: varchar("donor_email", { length: 255 }),
   donorPhone: varchar("donor_phone", { length: 40 }),
   isAnonymous: boolean("is_anonymous").notNull().default(false),
+  baseAmountCentavos: bigint("base_amount_centavos", { mode: "number" }),
   amountCentavos: bigint("amount_centavos", { mode: "number" }).notNull(),
   channel: varchar("channel", { length: 32 }).notNull(),
   status: varchar("status", { length: 32 }).notNull(),
+  idempotencyKey: varchar("idempotency_key", { length: 64 }),
   externalPaymentRef: varchar("external_payment_ref", { length: 128 }),
   proofAttachmentId: uuid("proof_attachment_id").references(() => documentAttachments.id),
   verifiedBy: uuid("verified_by").references(() => staffUsers.id),
   verifiedAt: timestamp("verified_at", { withTimezone: true }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  paidAt: timestamp("paid_at", { withTimezone: true }),
   notes: text("notes"),
   originNode: nodeOriginEnum("origin_node").notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -167,3 +171,24 @@ export const ledgerEntries = pgTable("ledger_entries", {
   originNode: nodeOriginEnum("origin_node").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const inboundBankCredits = pgTable(
+  "inbound_bank_credits",
+  {
+    id: uuid("id").primaryKey(),
+    provider: varchar("provider", { length: 24 }).notNull(),
+    referenceNo: varchar("reference_no", { length: 128 }).notNull(),
+    emailMessageId: varchar("email_message_id", { length: 255 }).notNull().unique(),
+    amountCentavos: bigint("amount_centavos", { mode: "number" }).notNull(),
+    sourceBank: varchar("source_bank", { length: 120 }),
+    accountLast4: varchar("account_last4", { length: 8 }),
+    transactionAt: timestamp("transaction_at", { withTimezone: true }).notNull(),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+    status: varchar("status", { length: 24 }).notNull().default("UNMATCHED"),
+    matchedDonationId: uuid("matched_donation_id").references(() => donations.id),
+    matchedAt: timestamp("matched_at", { withTimezone: true }),
+    matchMethod: varchar("match_method", { length: 24 }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [unique("uq_inbound_bank_credit_ref").on(t.provider, t.referenceNo)]
+);

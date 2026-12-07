@@ -9,6 +9,7 @@ import { getEnv } from "@/lib/env";
 import { MAX_CENTAVOS } from "@/lib/finance/centavos";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { generateTrackingCode, uuidv7 } from "@/lib/ids";
+import { createWalkInMassStipendReceipt } from "@/lib/payments/settlement";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 import { isValidCalendarDate, isValidClockTime } from "@/lib/time-slots";
 import "@/lib/masses/sync-applier";
@@ -29,6 +30,7 @@ const walkInIntentionSchema = z.object({
   requestedByEmail: z.union([z.string().trim().email().max(255), z.literal(""), z.null()]).optional(),
   stipendCentavos: z.number().int().nonnegative().max(MAX_CENTAVOS).optional().default(0),
   confirmImmediately: z.boolean().optional().default(false),
+  issueCashReceipt: z.boolean().optional().default(false),
 });
 
 export async function POST(req: NextRequest) {
@@ -55,6 +57,9 @@ export async function POST(req: NextRequest) {
       body.targetMassTime.length === 5 ? `${body.targetMassTime}:00` : body.targetMassTime;
     const normalizedEmail = body.requestedByEmail?.trim() ? body.requestedByEmail.trim() : null;
 
+    const shouldIssueReceipt = body.issueCashReceipt && body.stipendCentavos > 0;
+    const donationId = shouldIssueReceipt ? uuidv7() : null;
+
     const row = {
       id,
       trackingCode,
@@ -66,7 +71,8 @@ export async function POST(req: NextRequest) {
       requestedByName: body.requestedByName,
       requestedByEmail: normalizedEmail,
       stipendCentavos: body.stipendCentavos,
-      donationId: null,
+      paymentStatus: shouldIssueReceipt ? "PAID" : "NOT_REQUIRED",
+      donationId,
       status,
       approvedBy: body.confirmImmediately ? user.id : null,
       originNode,
@@ -74,7 +80,22 @@ export async function POST(req: NextRequest) {
       createdAt: now,
     };
 
-    await db.transaction(async (tx) => {
+    const receiptInfo = await db.transaction(async (tx) => {
+      let issued: { id: string; orNumber: string } | null = null;
+      if (shouldIssueReceipt && donationId) {
+        const created = await createWalkInMassStipendReceipt(tx, {
+          donationId,
+          trackingCode: generateTrackingCode("STIP"),
+          donorName: body.requestedByName,
+          donorEmail: normalizedEmail,
+          amountCentavos: body.stipendCentavos,
+          staffUserId: user.id,
+          originNode,
+          now,
+        });
+        issued = { id: created.receipt.id, orNumber: created.receipt.orNumber };
+      }
+
       await tx.insert(massIntentions).values(row);
       await emitOutboxEvent(tx, {
         entityType: "mass_intentions",
@@ -100,12 +121,24 @@ export async function POST(req: NextRequest) {
           status,
           targetMassDate: body.targetMassDate,
           intentionType: body.intentionType,
+          ...(issued ? { orNumber: issued.orNumber } : {}),
         },
         originNode,
       });
+
+      return issued;
     });
 
-    return jsonOk({ intention: row }, 201);
+    return jsonOk(
+      {
+        intention: {
+          ...row,
+          receiptId: receiptInfo?.id ?? null,
+          orNumber: receiptInfo?.orNumber ?? null,
+        },
+      },
+      201
+    );
   } catch (err) {
     return jsonError(err);
   }

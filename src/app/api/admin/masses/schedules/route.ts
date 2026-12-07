@@ -1,7 +1,8 @@
 import { NextRequest } from "next/server";
-import { asc, desc } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
+import { donations, officialReceipts } from "@/db/schema/finance";
 import { massIntentions, massSchedules } from "@/db/schema/masses";
 import { writeAuditLog } from "@/lib/audit";
 import { hasCapability, requireStaffCapability } from "@/lib/auth/rbac";
@@ -44,7 +45,7 @@ export async function GET(req: NextRequest) {
   try {
     const user = await requireStaffCapability(req, "masses:read");
     const db = getDb();
-    const [schedules, intentions] = await Promise.all([
+    const [schedules, intentionRows] = await Promise.all([
       db
         .select()
         .from(massSchedules)
@@ -53,8 +54,35 @@ export async function GET(req: NextRequest) {
           asc(massSchedules.specialDate),
           asc(massSchedules.startTimePht)
         ),
-      db.select().from(massIntentions).orderBy(desc(massIntentions.createdAt)).limit(100),
+      db
+        .select({
+          intention: massIntentions,
+          donationStatus: donations.status,
+          externalPaymentRef: donations.externalPaymentRef,
+          receiptId: officialReceipts.id,
+          orNumber: officialReceipts.orNumber,
+          receiptStatus: officialReceipts.status,
+        })
+        .from(massIntentions)
+        .leftJoin(donations, eq(massIntentions.donationId, donations.id))
+        .leftJoin(
+          officialReceipts,
+          and(
+            eq(officialReceipts.sourceType, "DONATION"),
+            eq(officialReceipts.sourceId, donations.id)
+          )
+        )
+        .orderBy(desc(massIntentions.createdAt))
+        .limit(100),
     ]);
+    const intentions = intentionRows.map((r) => ({
+      ...r.intention,
+      donationStatus: r.donationStatus ?? null,
+      externalPaymentRef: r.externalPaymentRef ?? null,
+      receiptId: r.receiptId ?? null,
+      orNumber: r.orNumber ?? null,
+      receiptStatus: r.receiptStatus ?? null,
+    }));
     return jsonOk({
       schedules,
       intentions,

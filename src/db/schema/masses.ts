@@ -38,6 +38,7 @@ export const massIntentions = pgTable("mass_intentions", {
   requestedByName: varchar("requested_by_name", { length: 160 }).notNull(),
   requestedByEmail: varchar("requested_by_email", { length: 255 }),
   stipendCentavos: bigint("stipend_centavos", { mode: "number" }).notNull().default(0),
+  paymentStatus: varchar("payment_status", { length: 24 }).notNull().default("NOT_REQUIRED"),
   donationId: uuid("donation_id").references(() => donations.id),
   status: varchar("status", { length: 24 }).notNull(),
   approvedBy: uuid("approved_by").references(() => staffUsers.id),

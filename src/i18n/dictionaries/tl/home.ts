@@ -91,9 +91,9 @@ export const tlHome: DeepString<typeof enHome> = {
       dialogTitle: "Mga paraan upang suportahan ang parokya",
       channels: [
         {
-          title: "GCash Express Send (0994 301 6583)",
+          title: "Agarang MariBank QR Ph",
           detail:
-            "Magpadala nang direkta gamit ang GCash at i-upload ang screenshot ng kumpirmasyon para sa Opisyal na Resibo.",
+            "I-scan ang aming QR Ph ng parokya mula sa GCash, Maya, BPI, BDO, LandBank, o MariBank para sa awtomatikong kumpirmasyon ng resibo.",
         },
         {
           title: "MariBank · InstaPay / QR Ph",
@@ -113,7 +113,7 @@ export const tlHome: DeepString<typeof enHome> = {
       ],
       dialogCta: "Pumunta sa Online na Donasyon",
       headline: "Suportahan ang buhay-parokya, pangangalaga sa simbahan, at Caritas",
-      body: "Magbigay sa pamamagitan ng GCash, MariBank QR Ph, bank transfer, o regular na buwanang pangako. Bawat nakumpirmang donasyon ay nakakatanggap ng Opisyal na Resibo sa PHP.",
+      body: "Magbigay sa pamamagitan ng MariBank InstaPay / QR Ph (gumagana sa GCash, Maya, BPI, at BDO), o regular na buwanang pangako. Bawat nakumpirmang donasyon ay nakakatanggap ng Opisyal na Resibo sa PHP.",
       cta: "Magbigay Online",
     },
     sacraments: {

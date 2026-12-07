@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm";
 import type { DbTx } from "@/db";
 import type { NodeOrigin } from "@/db/schema/common";
 import { donations, ledgerEntries, officialReceipts, receiptVoids } from "@/db/schema/finance";
+import { massIntentions } from "@/db/schema/masses";
 import { writeAuditLog } from "@/lib/audit";
 import { getEnv } from "@/lib/env";
 import { postLedgerEntry } from "@/lib/finance/ledger";
@@ -89,6 +90,36 @@ export async function voidOfficialReceipt(
       originNode,
       payload: { id: receipt.sourceId, status: "VOIDED", updatedAt: voidedAt.toISOString() },
     });
+
+    const linkedIntentions = await tx
+      .select()
+      .from(massIntentions)
+      .where(eq(massIntentions.donationId, receipt.sourceId))
+      .for("update");
+    for (const intention of linkedIntentions) {
+      const nextStatus = intention.status === "OFFERED" ? "OFFERED" : "CANCELLED";
+      await tx
+        .update(massIntentions)
+        .set({
+          paymentStatus: "VOIDED",
+          status: nextStatus,
+          updatedAt: voidedAt,
+        })
+        .where(eq(massIntentions.id, intention.id));
+      await emitOutboxEvent(tx, {
+        entityType: "mass_intentions",
+        entityId: intention.id,
+        operation: "UPSERT",
+        originNode,
+        payload: {
+          ...intention,
+          paymentStatus: "VOIDED",
+          status: nextStatus,
+          updatedAt: voidedAt.toISOString(),
+          createdAt: intention.createdAt.toISOString(),
+        },
+      });
+    }
   }
 
   await emitOutboxEvent(tx, {

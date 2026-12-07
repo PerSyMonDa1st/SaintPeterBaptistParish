@@ -46,6 +46,22 @@ export function GiveWorkspace({
     if (initialData === null) {
       void refreshTracker(true);
     }
+
+    const onFocus = () => {
+      void refreshTracker(false);
+    };
+    window.addEventListener("focus", onFocus);
+
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshTracker(false);
+      }
+    }, 30_000);
+
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      window.clearInterval(interval);
+    };
   }, [initialData, refreshTracker]);
 
   function handleSelectFromTracker(fundId: string) {

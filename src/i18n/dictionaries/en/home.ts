@@ -88,9 +88,9 @@ export const enHome = {
       dialogTitle: "Ways to support the parish",
       channels: [
         {
-          title: "GCash Express Send (0994 301 6583)",
+          title: "Instant MariBank QR Ph",
           detail:
-            "Send directly via GCash and upload your confirmation screenshot for Official Receipt issuance.",
+            "Scan our parish QR Ph from GCash, Maya, BPI, BDO, LandBank, or MariBank for automatic receipt confirmation.",
         },
         {
           title: "MariBank · InstaPay / QR Ph",
@@ -110,7 +110,7 @@ export const enHome = {
       ],
       dialogCta: "Go to Online Donations",
       headline: "Support parish life, church upkeep, and Caritas outreach",
-      body: "Donate via GCash, MariBank QR Ph, bank transfer, or a regular monthly pledge. Every confirmed donation receives an Official Receipt in PHP.",
+      body: "Donate via MariBank InstaPay / QR Ph (compatible with GCash, Maya, BPI, and BDO) or set up a regular monthly pledge. Every confirmed donation receives an Official Receipt in PHP.",
       cta: "Donate Online",
     },
     sacraments: {

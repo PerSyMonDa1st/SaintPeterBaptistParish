@@ -537,13 +537,20 @@ export async function applyRemoteSyncEvent(
           donorEmail: (p.donorEmail as string | null) ?? null,
           donorPhone: (p.donorPhone as string | null) ?? null,
           isAnonymous: Boolean(p.isAnonymous ?? false),
+          baseAmountCentavos:
+            p.baseAmountCentavos !== undefined && p.baseAmountCentavos !== null
+              ? Number(p.baseAmountCentavos)
+              : null,
           amountCentavos: Number(p.amountCentavos),
           channel: String(p.channel),
           status: String(p.status),
+          idempotencyKey: (p.idempotencyKey as string | null) ?? null,
           externalPaymentRef: (p.externalPaymentRef as string | null) ?? null,
           proofAttachmentId: (p.proofAttachmentId as string | null) ?? null,
           verifiedBy: (p.verifiedBy as string | null) ?? null,
           verifiedAt: asNullableDate(p.verifiedAt),
+          expiresAt: asNullableDate(p.expiresAt),
+          paidAt: asNullableDate(p.paidAt),
           notes: (p.notes as string | null) ?? null,
           originNode: event.originNode,
           updatedAt: asDate(p.updatedAt),
@@ -555,8 +562,15 @@ export async function applyRemoteSyncEvent(
           .update(donations)
           .set({
             status: nextStatus,
+            amountCentavos:
+              nextStatus === "CONFIRMED" && p.amountCentavos !== undefined
+                ? Number(p.amountCentavos)
+                : existing[0].amountCentavos,
+            externalPaymentRef: (p.externalPaymentRef as string | null) ?? existing[0].externalPaymentRef,
             verifiedBy: (p.verifiedBy as string | null) ?? existing[0].verifiedBy,
             verifiedAt: asNullableDate(p.verifiedAt) ?? existing[0].verifiedAt,
+            paidAt: asNullableDate(p.paidAt) ?? existing[0].paidAt,
+            notes: (p.notes as string | null) ?? existing[0].notes,
             updatedAt: asDate(p.updatedAt),
           })
           .where(eq(donations.id, id));

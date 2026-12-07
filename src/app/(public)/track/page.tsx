@@ -3,6 +3,7 @@
 import { AlertCircle, ArrowRight, Download, Search, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { MariBankPaymentPanel } from "@/components/giving/maribank-payment-panel";
 import { PublicPageHero } from "@/components/layout/public-page-hero";
 import { InView, Magnetic } from "@/components/motion-primitives";
 import { Card, StatusBadge } from "@/components/ui/card";
@@ -17,10 +18,25 @@ interface TrackResult {
   trackingCode: string;
   title: string;
   status: string;
+  paymentStatus?: string;
   publicStatusNote: string;
   submittedAt: string;
   updatedAt: string;
+  orNumber?: string | null;
   receiptPdfUrl: string | null;
+  payment?: {
+    donationId: string;
+    channel: string;
+    status: string;
+    baseAmountCentavos: number;
+    amountCentavos: number;
+    expiresAt: string | null;
+    canClaimByReference: boolean;
+    qrDataUrl: string | null;
+    qrImageUrl: string;
+    isDynamicQr: boolean;
+    accountLast4: string;
+  };
 }
 
 export default function TrackRequestPage() {
@@ -229,6 +245,25 @@ export default function TrackRequestPage() {
                         <Download className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{t.track.resultCard.downloadPdf}</span>
                       </a>
+                    )}
+                    {result.payment && (
+                      <MariBankPaymentPanel
+                        session={{
+                          trackingCode: result.trackingCode,
+                          baseAmountCentavos: result.payment.baseAmountCentavos,
+                          amountCentavos: result.payment.amountCentavos,
+                          expiresAt: result.payment.expiresAt,
+                          qrDataUrl: result.payment.qrDataUrl,
+                          qrImageUrl: result.payment.qrImageUrl,
+                          isDynamicQr: result.payment.isDynamicQr,
+                          accountLast4: result.payment.accountLast4,
+                          status: result.payment.status,
+                        }}
+                        showTrackLink={false}
+                        onConfirmed={() => {
+                          void lookup(result.trackingCode);
+                        }}
+                      />
                     )}
                   </div>
                 </Card>

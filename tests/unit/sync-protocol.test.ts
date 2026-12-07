@@ -41,6 +41,8 @@ describe("US2 Sync Protocol & Conflict Rules", () => {
   it("enforces deterministic terminal status precedence and LWW rules", () => {
     expect(resolveStatusPrecedence("CONFIRMED", "VOIDED")).toBe("VOIDED");
     expect(resolveStatusPrecedence("VOIDED", "CONFIRMED")).toBe("VOIDED");
+    expect(resolveStatusPrecedence("CONFIRMED", "FAILED")).toBe("CONFIRMED");
+    expect(resolveStatusPrecedence("CONFIRMED", "EXPIRED")).toBe("CONFIRMED");
     expect(resolveStatusPrecedence("PENDING_APPROVAL", "APPROVED")).toBe("APPROVED");
 
     const winner = resolveMutableLww(

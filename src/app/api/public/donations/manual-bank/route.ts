@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import { donations, funds } from "@/db/schema/finance";
 import { getEnv } from "@/lib/env";
+import { MAX_CENTAVOS } from "@/lib/finance/centavos";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { generateTrackingCode, uuidv7 } from "@/lib/ids";
 import { enqueueNotification } from "@/lib/notifications/enqueue";
@@ -21,7 +22,7 @@ const manualBankSchema = z.object({
     .nullable()
     .optional(),
   isAnonymous: z.coerce.boolean().optional().default(false),
-  amountCentavos: z.coerce.number().int().min(100),
+  amountCentavos: z.coerce.number().int().min(100).max(MAX_CENTAVOS),
   externalPaymentRef: z.string().trim().max(128).nullable().optional(),
   notes: z.string().max(500).nullable().optional(),
 });

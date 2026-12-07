@@ -19,6 +19,7 @@ import { useToast } from "@/components/ui/toast";
 import { redirectToAdminLogin } from "@/lib/admin-auth-client";
 import { hasCapability } from "@/lib/auth/capabilities";
 import { getCached, invalidateCache, setCached } from "@/lib/client-cache";
+import { formatPhp } from "@/lib/finance/centavos";
 import {
   type FieldErrors,
   focusFirstInvalidField,
@@ -64,7 +65,13 @@ interface IntentionRow {
   requestedByName: string;
   requestedByEmail: string | null;
   stipendCentavos: number;
+  paymentStatus?: string;
   donationId: string | null;
+  donationStatus?: string | null;
+  externalPaymentRef?: string | null;
+  receiptId?: string | null;
+  orNumber?: string | null;
+  receiptStatus?: string | null;
   status: string;
 }
 
@@ -150,6 +157,8 @@ export default function AdminMassesPage() {
   const [intEmail, setIntEmail] = useState("");
   const [intStipendPhp, setIntStipendPhp] = useState("0");
   const [intConfirmNow, setIntConfirmNow] = useState(false);
+  const [intIssueCashReceipt, setIntIssueCashReceipt] = useState(false);
+  const [showAwaitingPayment, setShowAwaitingPayment] = useState(false);
   const [intCreating, setIntCreating] = useState(false);
   const [intFieldErrors, setIntFieldErrors] = useState<FieldErrors<IntentionField>>({});
 
@@ -493,6 +502,7 @@ export default function AdminMassesPage() {
           requestedByEmail: trimmedEmail || null,
           stipendCentavos,
           confirmImmediately: intConfirmNow,
+          issueCashReceipt: intIssueCashReceipt && stipendCentavos > 0,
         }),
       });
       if (res.status === 401) {
@@ -533,6 +543,7 @@ export default function AdminMassesPage() {
       setIntEmail("");
       setIntStipendPhp("0");
       setIntConfirmNow(false);
+      setIntIssueCashReceipt(false);
       const msg = `Mass intention ${data.intention?.trackingCode ?? ""} recorded.`;
       setIntNotice(msg);
       toast.success(msg);
@@ -1348,6 +1359,16 @@ export default function AdminMassesPage() {
               onChange={(e) => setIntConfirmNow(e.target.checked)}
             />
 
+            {Number(intStipendPhp) > 0 && (
+              <CheckboxCard
+                id="int-issue-receipt"
+                label="Issue walk-in Cash Official Receipt"
+                wrapperClassName="sm:col-span-2"
+                checked={intIssueCashReceipt}
+                onChange={(e) => setIntIssueCashReceipt(e.target.checked)}
+              />
+            )}
+
             <div className="flex items-end justify-end sm:col-span-2 lg:col-span-1">
               <button
                 type="submit"
@@ -1374,129 +1395,184 @@ export default function AdminMassesPage() {
           </div>
         )}
 
-        {loading ? (
-          <SectionLoader label="Loading Mass intentions..." rows={3} />
-        ) : (
-          <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-chiseled text-muted-stone">
-              <tr>
-                <th className="py-3 pr-4 font-semibold">Date &amp; Time</th>
-                <th className="py-3 pr-4 font-semibold">Type</th>
-                <th className="py-3 pr-4 font-semibold">Offered For</th>
-                <th className="py-3 pr-4 font-semibold">Status</th>
-                {canManage && <th className="py-3 font-semibold">Actions</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-parchment">
-              {intentions.length === 0 ? (
-                <tr>
-                  <td colSpan={canManage ? 5 : 4} className="py-8 text-center text-muted-stone">
-                    No Mass intentions queued right now.
-                  </td>
-                </tr>
-              ) : (
-                intentions.map((i) => {
-                  const isTerminal = i.status === "OFFERED";
-                  const rowBusy = busyRowId === i.id;
-                  return (
-                    <tr key={i.id} className="transition-colors hover:bg-limestone">
-                      <td className="tabular-nums py-3 pr-4 whitespace-nowrap text-ink">
-                        <div>
-                          {i.targetMassDate} {i.targetMassTime.slice(0, 5)}
-                        </div>
-                        <div className="font-mono text-[11px] text-muted-stone">{i.trackingCode}</div>
-                      </td>
-                      <td className="py-3 pr-4 font-medium text-umber">{i.intentionType}</td>
-                      <td className="py-3 pr-4 text-ink">
-                        {i.offeredFor}{" "}
-                        <span className="text-muted-stone">({i.requestedByName})</span>
-                      </td>
-                      <td className="py-3 pr-4">
-                        <StatusBadge status={i.status} />
-                      </td>
-                      {canManage && (
-                        <td className="py-3">
-                          {isTerminal ? (
-                            <span className="text-xs font-medium text-muted-stone">Finalized</span>
-                          ) : (
-                            <div className="flex flex-wrap gap-2">
-                              {(i.status === "PENDING_APPROVAL" || i.status === "CANCELLED") && (
-                                <button
-                                  type="button"
-                                  disabled={Boolean(busyRowId)}
-                                  onClick={() => void confirmIntentionDirect(i.id)}
-                                  className="inline-flex min-h-6 items-center gap-1.5 whitespace-nowrap rounded-full bg-olive px-3 py-1 text-xs font-semibold text-walnut-ink transition-opacity hover:opacity-90 disabled:opacity-60"
-                                >
-                                  {rowBusy ? (
-                                    <>
-                                      <Spinner className="h-3 w-3" />
-                                      <span>Confirming...</span>
-                                    </>
-                                  ) : (
-                                    "Confirm"
-                                  )}
-                                </button>
-                              )}
-                              {i.status === "CONFIRMED" && (
-                                <button
-                                  type="button"
-                                  disabled={Boolean(busyRowId)}
-                                  onClick={() => {
-                                    setConfirmError(null);
-                                    setConfirmState({ kind: "OFFER_INTENTION", item: i });
-                                  }}
-                                  className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full bg-olive px-3 py-1 text-xs font-semibold text-walnut-ink transition-opacity hover:opacity-90 disabled:opacity-60"
-                                >
-                                  Mark Offered
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                disabled={Boolean(busyRowId)}
-                                onClick={() => openEditIntention(i)}
-                                className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full border border-chiseled bg-paper px-3 py-1 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
-                              >
-                                Edit
-                              </button>
-                              {i.status !== "CANCELLED" && (
-                                <button
-                                  type="button"
-                                  disabled={Boolean(busyRowId)}
-                                  onClick={() => {
-                                    setConfirmError(null);
-                                    setConfirmState({ kind: "CANCEL_INTENTION", item: i });
-                                  }}
-                                  className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full bg-crimson px-3 py-1 text-xs font-semibold text-walnut-ink transition-opacity hover:opacity-90 disabled:opacity-60"
-                                >
-                                  Cancel
-                                </button>
-                              )}
-                              {i.donationId === null && (
-                                <button
-                                  type="button"
-                                  disabled={Boolean(busyRowId)}
-                                  onClick={() => {
-                                    setConfirmError(null);
-                                    setConfirmState({ kind: "DELETE_INTENTION", item: i });
-                                  }}
-                                  className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full border border-crimson/35 bg-paper px-3 py-1 text-xs font-semibold text-crimson-deep hover:bg-crimson-wash disabled:opacity-60"
-                                >
-                                  Delete
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })
+        {(() => {
+          const awaitingCount = intentions.filter((i) => i.status === "AWAITING_PAYMENT").length;
+          const visibleIntentions = showAwaitingPayment
+            ? intentions
+            : intentions.filter((i) => i.status !== "AWAITING_PAYMENT");
+          return loading ? (
+            <SectionLoader label="Loading Mass intentions..." rows={3} />
+          ) : (
+            <div className="space-y-3">
+              {awaitingCount > 0 && (
+                <div className="flex items-center justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setShowAwaitingPayment((v) => !v)}
+                    className="rounded-full border border-chiseled bg-limestone px-3 py-1 text-xs font-medium text-muted-stone transition-colors hover:text-ink"
+                  >
+                    {showAwaitingPayment
+                      ? `Hide awaiting payment (${awaitingCount})`
+                      : `Show awaiting payment (${awaitingCount})`}
+                  </button>
+                </div>
               )}
-            </tbody>
-          </table>
-          </div>
-        )}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-chiseled text-muted-stone">
+                    <tr>
+                      <th className="py-3 pr-4 font-semibold">Date &amp; Time</th>
+                      <th className="py-3 pr-4 font-semibold">Type</th>
+                      <th className="py-3 pr-4 font-semibold">Offered For</th>
+                      <th className="py-3 pr-4 font-semibold">Stipend / Payment</th>
+                      <th className="py-3 pr-4 font-semibold">Status</th>
+                      {canManage && <th className="py-3 font-semibold">Actions</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-parchment">
+                    {visibleIntentions.length === 0 ? (
+                      <tr>
+                        <td colSpan={canManage ? 6 : 5} className="py-8 text-center text-muted-stone">
+                          No Mass intentions queued right now.
+                        </td>
+                      </tr>
+                    ) : (
+                      visibleIntentions.map((i) => {
+                        const isTerminal = i.status === "OFFERED";
+                        const rowBusy = busyRowId === i.id;
+                        return (
+                          <tr key={i.id} className="transition-colors hover:bg-limestone">
+                            <td className="tabular-nums py-3 pr-4 whitespace-nowrap text-ink">
+                              <div>
+                                {i.targetMassDate} {i.targetMassTime.slice(0, 5)}
+                              </div>
+                              <div className="font-mono text-[11px] text-muted-stone">{i.trackingCode}</div>
+                            </td>
+                            <td className="py-3 pr-4 font-medium text-umber">{i.intentionType}</td>
+                            <td className="py-3 pr-4 text-ink">
+                              {i.offeredFor}{" "}
+                              <span className="text-muted-stone">({i.requestedByName})</span>
+                            </td>
+                            <td className="py-3 pr-4 whitespace-nowrap">
+                              {i.stipendCentavos > 0 ? (
+                                <div className="space-y-1">
+                                  <div className="tabular-nums font-semibold text-ink">
+                                    {formatPhp(i.stipendCentavos)}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {i.paymentStatus && i.paymentStatus !== "NOT_REQUIRED" && (
+                                      <StatusBadge status={i.paymentStatus} />
+                                    )}
+                                    {i.receiptId && i.orNumber && (
+                                      <a
+                                        href={`/api/admin/receipts/${i.receiptId}/pdf`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="font-mono text-[11px] font-semibold text-olive underline decoration-olive/50 underline-offset-2 hover:text-ink"
+                                      >
+                                        {i.orNumber} PDF
+                                      </a>
+                                    )}
+                                  </div>
+                                  {i.externalPaymentRef && (
+                                    <div className="font-mono text-[10px] text-muted-stone">
+                                      Ref: {i.externalPaymentRef}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-muted-stone">Free</span>
+                              )}
+                            </td>
+                            <td className="py-3 pr-4">
+                              <StatusBadge status={i.status} />
+                            </td>
+                            {canManage && (
+                              <td className="py-3">
+                                {isTerminal ? (
+                                  <span className="text-xs font-medium text-muted-stone">Finalized</span>
+                                ) : (
+                                  <div className="flex flex-wrap gap-2">
+                                    {(i.status === "PENDING_APPROVAL" ||
+                                      i.status === "PENDING_REVIEW" ||
+                                      i.status === "CANCELLED") && (
+                                      <button
+                                        type="button"
+                                        disabled={Boolean(busyRowId)}
+                                        onClick={() => void confirmIntentionDirect(i.id)}
+                                        className="inline-flex min-h-6 items-center gap-1.5 whitespace-nowrap rounded-full bg-olive px-3 py-1 text-xs font-semibold text-walnut-ink transition-opacity hover:opacity-90 disabled:opacity-60"
+                                      >
+                                        {rowBusy ? (
+                                          <>
+                                            <Spinner className="h-3 w-3" />
+                                            <span>Confirming...</span>
+                                          </>
+                                        ) : (
+                                          "Confirm"
+                                        )}
+                                      </button>
+                                    )}
+                                    {i.status === "CONFIRMED" && (
+                                      <button
+                                        type="button"
+                                        disabled={Boolean(busyRowId)}
+                                        onClick={() => {
+                                          setConfirmError(null);
+                                          setConfirmState({ kind: "OFFER_INTENTION", item: i });
+                                        }}
+                                        className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full bg-olive px-3 py-1 text-xs font-semibold text-walnut-ink transition-opacity hover:opacity-90 disabled:opacity-60"
+                                      >
+                                        Mark Offered
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(busyRowId)}
+                                      onClick={() => openEditIntention(i)}
+                                      className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full border border-chiseled bg-paper px-3 py-1 text-xs font-semibold text-ink hover:bg-travertine disabled:opacity-60"
+                                    >
+                                      Edit
+                                    </button>
+                                    {i.status !== "CANCELLED" && (
+                                      <button
+                                        type="button"
+                                        disabled={Boolean(busyRowId)}
+                                        onClick={() => {
+                                          setConfirmError(null);
+                                          setConfirmState({ kind: "CANCEL_INTENTION", item: i });
+                                        }}
+                                        className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full bg-crimson px-3 py-1 text-xs font-semibold text-walnut-ink transition-opacity hover:opacity-90 disabled:opacity-60"
+                                      >
+                                        Cancel
+                                      </button>
+                                    )}
+                                    {i.donationId === null && (
+                                      <button
+                                        type="button"
+                                        disabled={Boolean(busyRowId)}
+                                        onClick={() => {
+                                          setConfirmError(null);
+                                          setConfirmState({ kind: "DELETE_INTENTION", item: i });
+                                        }}
+                                        className="inline-flex min-h-6 items-center whitespace-nowrap rounded-full border border-crimson/35 bg-paper px-3 py-1 text-xs font-semibold text-crimson-deep hover:bg-crimson-wash disabled:opacity-60"
+                                      >
+                                        Delete
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          );
+        })()}
       </Card>
 
       <FormModal

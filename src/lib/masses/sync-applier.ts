@@ -103,6 +103,7 @@ registerSyncEntityApplier(async (tx, event) => {
           requestedByName: String(p.requestedByName),
           requestedByEmail: (p.requestedByEmail as string | null) ?? null,
           stipendCentavos: Number(p.stipendCentavos ?? 0),
+          paymentStatus: String(p.paymentStatus ?? "NOT_REQUIRED"),
           donationId: (p.donationId as string | null) ?? null,
           status: String(p.status),
           approvedBy: (p.approvedBy as string | null) ?? null,
@@ -154,6 +155,14 @@ registerSyncEntityApplier(async (tx, event) => {
                 p.stipendCentavos !== undefined
                   ? Number(p.stipendCentavos)
                   : existing[0].stipendCentavos,
+              paymentStatus:
+                p.paymentStatus !== undefined
+                  ? String(p.paymentStatus)
+                  : existing[0].paymentStatus,
+              donationId:
+                p.donationId !== undefined
+                  ? ((p.donationId as string | null) ?? null)
+                  : existing[0].donationId,
               approvedBy:
                 p.approvedBy !== undefined
                   ? ((p.approvedBy as string | null) ?? null)

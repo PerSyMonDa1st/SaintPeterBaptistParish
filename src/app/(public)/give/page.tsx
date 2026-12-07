@@ -47,8 +47,6 @@ export default async function GivePage() {
         <ul className="space-y-3 border-t border-chiseled pt-5 text-xs leading-relaxed text-ink-secondary">
           <li>
             {t.give.sidebar.bullet1Prefix}
-            <span className="font-semibold text-umber">{t.give.sidebar.bullet1Gcash}</span>
-            {t.give.sidebar.bullet1Middle}
             <span className="font-semibold text-umber">{t.give.sidebar.bullet1Qr}</span>
             {t.give.sidebar.bullet1Middle2}
             <span className="font-semibold text-umber">{t.give.sidebar.bullet1Code}</span>
