@@ -75,18 +75,6 @@ jobs:
       - name: Integration tests
         run: npm run test:integration
 
-      - name: Start MinIO container
-        run: |
-          docker run -d --name spbp-minio -p 9000:9000 \
-            -e MINIO_ROOT_USER=spbp_minio \
-            -e MINIO_ROOT_PASSWORD=spbp_minio_password \
-            minio/minio:latest server /data
-          for i in $(seq 1 30); do
-            if curl -sf http://localhost:9000/minio/health/live; then break; fi
-            sleep 1
-          done
-          curl -sf http://localhost:9000/minio/health/live
-
       - name: Build Next.js app
         run: npm run build
 
@@ -96,7 +84,6 @@ jobs:
       - name: Run Playwright E2E tests
         env:
           ALLOW_INSECURE_DEV_DEFAULTS: "true"
-          S3_AUTO_CREATE_BUCKET: "true"
           APP_BASE_URL: "http://localhost:3010"
         run: |
           cp .env.test.example .env.test
