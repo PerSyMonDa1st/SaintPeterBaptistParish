@@ -21,12 +21,55 @@ export const enCommon = {
     ministries: "Ministries",
     bulletins: "Bulletins",
     contact: "Contact",
-    staffPortal: "Staff Portal",
     donate: "Donate",
     menu: "Menu",
     close: "Close",
     watchLiveMass: "Watch Live Mass",
     donateOnline: "Donate Online",
+    groups: {
+      worship: "Worship",
+      community: "Community",
+      services: "Services",
+      about: "About",
+    },
+    items: {
+      masses: {
+        label: "Mass Schedules & Intentions",
+        description: "Daily & Sunday Masses and intention requests",
+      },
+      live: {
+        label: "Live Mass & Archive",
+        description: "Watch live parish broadcasts and past Masses",
+      },
+      facilities: {
+        label: "Events & Facilities",
+        description: "Upcoming parish events and hall reservations",
+      },
+      bulletins: {
+        label: "Parish Bulletins",
+        description: "News, homilies, and parish announcements",
+      },
+      ministries: {
+        label: "Ministries",
+        description: "Liturgical, youth, formation, and outreach groups",
+      },
+      sacraments: {
+        label: "Sacraments & Certificates",
+        description: "Baptism, marriage, funeral, and certificate requests",
+      },
+      track: {
+        label: "Track Request or Receipt",
+        description: "Check status with your parish tracking code",
+      },
+      about: {
+        label: "About the Parish",
+        description: "Parish history, mission, and community life",
+      },
+      priests: {
+        label: "Assigned Priests",
+        description: "Clergy directory and pastoral leadership",
+      },
+    },
   },
   footer: {
     tagline:

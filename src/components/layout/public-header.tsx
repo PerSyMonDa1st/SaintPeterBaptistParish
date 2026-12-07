@@ -1,17 +1,47 @@
 "use client";
 
-import { Menu, X } from "lucide-react";
+import {
+  BookOpen,
+  CalendarClock,
+  CalendarDays,
+  ChevronDown,
+  Church,
+  Menu,
+  Radio,
+  ScrollText,
+  Search,
+  UserRound,
+  Users,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LanguageSwitcher } from "@/components/layout/language-switcher";
 import { ParishEmblem } from "@/components/layout/parish-emblem";
-import { AnimatedBackground } from "@/components/motion-primitives";
 import { useNavigationPending } from "@/components/ui/navigation-progress";
 import { Spinner } from "@/components/ui/spinner";
 import { useTranslations } from "@/i18n/context";
 import { cn } from "@/lib/utils";
+
+type NavDropdownId = "worship" | "community" | "services" | "about";
+type TopLevelNavId = NavDropdownId | "contact";
+
+interface NavDropdownItem {
+  href: string;
+  label: string;
+  description: string;
+  icon: LucideIcon;
+}
+
+interface NavDropdownGroup {
+  id: NavDropdownId;
+  label: string;
+  align: "left" | "right";
+  items: NavDropdownItem[];
+}
 
 export function PublicHeader(props?: { parishName?: string }) {
   void props;
@@ -19,18 +49,162 @@ export function PublicHeader(props?: { parishName?: string }) {
   const { pendingPath } = useNavigationPending();
   const t = useTranslations();
   const isHome = pathname === "/";
+
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
+  const [openMenuId, setOpenMenuId] = useState<NavDropdownId | null>(null);
 
-  const navLinks = [
-    { href: "/about", label: t.common.nav.about },
-    { href: "/priests", label: t.common.nav.priests },
-    { href: "/masses", label: t.common.nav.masses },
-    { href: "/sacraments", label: t.common.nav.sacraments },
-    { href: "/ministries", label: t.common.nav.ministries },
-    { href: "/bulletins", label: t.common.nav.bulletins },
-    { href: "/contact", label: t.common.nav.contact },
-  ];
+  const navRef = useRef<HTMLElement | null>(null);
+  const triggerRefs = useRef<Partial<Record<NavDropdownId, HTMLButtonElement | null>>>({});
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const navGroups: NavDropdownGroup[] = useMemo(
+    () => [
+      {
+        id: "worship",
+        label: t.common.nav.groups.worship,
+        align: "left",
+        items: [
+          {
+            href: "/masses",
+            label: t.common.nav.items.masses.label,
+            description: t.common.nav.items.masses.description,
+            icon: CalendarDays,
+          },
+          {
+            href: "/live",
+            label: t.common.nav.items.live.label,
+            description: t.common.nav.items.live.description,
+            icon: Radio,
+          },
+        ],
+      },
+      {
+        id: "community",
+        label: t.common.nav.groups.community,
+        align: "left",
+        items: [
+          {
+            href: "/facilities",
+            label: t.common.nav.items.facilities.label,
+            description: t.common.nav.items.facilities.description,
+            icon: CalendarClock,
+          },
+          {
+            href: "/bulletins",
+            label: t.common.nav.items.bulletins.label,
+            description: t.common.nav.items.bulletins.description,
+            icon: BookOpen,
+          },
+          {
+            href: "/ministries",
+            label: t.common.nav.items.ministries.label,
+            description: t.common.nav.items.ministries.description,
+            icon: Users,
+          },
+        ],
+      },
+      {
+        id: "services",
+        label: t.common.nav.groups.services,
+        align: "left",
+        items: [
+          {
+            href: "/sacraments",
+            label: t.common.nav.items.sacraments.label,
+            description: t.common.nav.items.sacraments.description,
+            icon: ScrollText,
+          },
+          {
+            href: "/track",
+            label: t.common.nav.items.track.label,
+            description: t.common.nav.items.track.description,
+            icon: Search,
+          },
+        ],
+      },
+      {
+        id: "about",
+        label: t.common.nav.groups.about,
+        align: "right",
+        items: [
+          {
+            href: "/about",
+            label: t.common.nav.items.about.label,
+            description: t.common.nav.items.about.description,
+            icon: Church,
+          },
+          {
+            href: "/priests",
+            label: t.common.nav.items.priests.label,
+            description: t.common.nav.items.priests.description,
+            icon: UserRound,
+          },
+        ],
+      },
+    ],
+    [t]
+  );
+
+  const matchesHref = useCallback(
+    (current: string, href: string) =>
+      current === href ||
+      current.startsWith(`${href}/`) ||
+      (href === "/bulletins" && (current === "/blogs" || current.startsWith("/blogs/"))),
+    []
+  );
+
+  const isActive = useCallback(
+    (href: string) => matchesHref(pathname, href),
+    [matchesHref, pathname]
+  );
+
+  const isPendingLink = useCallback(
+    (href: string) => Boolean(pendingPath && matchesHref(pendingPath, href) && !isActive(href)),
+    [pendingPath, matchesHref, isActive]
+  );
+
+  const findGroupForPath = useCallback(
+    (path: string | null): NavDropdownId | null => {
+      if (!path) return null;
+      const group = navGroups.find((g) => g.items.some((item) => matchesHref(path, item.href)));
+      return group?.id ?? null;
+    },
+    [navGroups, matchesHref]
+  );
+
+  const activeGroupId = findGroupForPath(pathname);
+  const pendingGroupId = findGroupForPath(pendingPath);
+
+  const activeTopLevelId: TopLevelNavId | null = isActive("/contact")
+    ? "contact"
+    : activeGroupId;
+  const pendingTopLevelId: TopLevelNavId | null =
+    pendingPath && matchesHref(pendingPath, "/contact")
+      ? "contact"
+      : pendingGroupId;
+  const effectiveActiveItemId: TopLevelNavId | null = pendingTopLevelId ?? activeTopLevelId;
+
+  const [mobileOpenGroup, setMobileOpenGroup] = useState<NavDropdownId | null>(activeGroupId);
+
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleClose = useCallback(() => {
+    clearCloseTimer();
+    closeTimerRef.current = setTimeout(() => {
+      setOpenMenuId(null);
+      closeTimerRef.current = null;
+    }, 140);
+  }, [clearCloseTimer]);
+
+  useEffect(() => {
+    return () => clearCloseTimer();
+  }, [clearCloseTimer]);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 36);
@@ -41,25 +215,41 @@ export function PublicHeader(props?: { parishName?: string }) {
 
   useEffect(() => {
     setOpen(false);
-  }, [pathname]);
+    setOpenMenuId(null);
+    setMobileOpenGroup(activeGroupId);
+  }, [pathname, activeGroupId]);
+
+  useEffect(() => {
+    if (!openMenuId) return;
+
+    function handlePointerDown(event: PointerEvent) {
+      if (navRef.current && !navRef.current.contains(event.target as Node)) {
+        clearCloseTimer();
+        setOpenMenuId(null);
+      }
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        clearCloseTimer();
+        const currentId = openMenuId;
+        setOpenMenuId(null);
+        if (currentId) {
+          triggerRefs.current[currentId]?.focus();
+        }
+      }
+    }
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [openMenuId, clearCloseTimer]);
 
   const overHero = isHome && !scrolled && !open;
-
-  const matchesHref = (current: string, href: string) =>
-    current === href ||
-    current.startsWith(`${href}/`) ||
-    (href === "/bulletins" && (current === "/blogs" || current.startsWith("/blogs/")));
-
-  const isActive = (href: string) => matchesHref(pathname, href);
-
-  const activeNavHref = navLinks.find((l) => isActive(l.href))?.href ?? "";
-  const pendingNavHref = pendingPath
-    ? (navLinks.find((l) => matchesHref(pendingPath, l.href))?.href ?? null)
-    : null;
-  const effectiveNavHref = pendingNavHref ?? activeNavHref;
-
-  const isPendingLink = (href: string) =>
-    Boolean(pendingPath && matchesHref(pendingPath, href) && !isActive(href));
+  const pillTransition = { type: "spring" as const, bounce: 0.1, duration: 0.16 };
 
   return (
     <header
@@ -101,63 +291,201 @@ export function PublicHeader(props?: { parishName?: string }) {
         </Link>
 
         <nav
+          ref={navRef}
           aria-label={t.common.nav.primaryAriaLabel}
-          className="hidden items-center gap-0.5 lg:flex"
+          className="hidden items-center gap-1 lg:flex"
         >
-          <AnimatedBackground
-            value={effectiveNavHref}
-            className={cn(
-              "rounded-md",
-              overHero ? "bg-walnut-ink/16" : "bg-travertine"
-            )}
-            transition={{ type: "spring", bounce: 0.1, duration: 0.16 }}
-          >
-            {navLinks.map((link) => {
-              const currentActive = isActive(link.href);
-              const active = link.href === effectiveNavHref;
-              const pending = pendingNavHref === link.href && !currentActive;
-              return (
-                <Link
-                  key={link.href}
-                  data-id={link.href}
-                  href={link.href}
-                  prefetch={true}
-                  aria-current={currentActive ? "page" : undefined}
+          {navGroups.map((group) => {
+            const isOpen = openMenuId === group.id;
+            const isActiveGroup = effectiveActiveItemId === group.id;
+            const isPendingGroup = pendingGroupId === group.id && activeGroupId !== group.id;
+            const panelId = `public-nav-menu-${group.id}`;
+
+            return (
+              <div
+                key={group.id}
+                className="relative"
+                onPointerEnter={() => {
+                  clearCloseTimer();
+                  setOpenMenuId(group.id);
+                }}
+                onPointerLeave={scheduleClose}
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                    setOpenMenuId((prev) => (prev === group.id ? null : prev));
+                  }
+                }}
+              >
+                <button
+                  ref={(el) => {
+                    triggerRefs.current[group.id] = el;
+                  }}
+                  type="button"
+                  aria-expanded={isOpen}
+                  aria-controls={panelId}
+                  onClick={() => {
+                    clearCloseTimer();
+                    setOpenMenuId((prev) => (prev === group.id ? null : group.id));
+                  }}
                   className={cn(
-                    "whitespace-nowrap rounded-md px-2.5 py-2 text-[13px] font-medium tracking-[0.01em] transition-colors duration-200 xl:px-3",
+                    "relative inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-2 text-[13px] font-medium tracking-[0.01em] transition-colors duration-200 xl:px-3.5",
                     overHero
-                      ? active
+                      ? isActiveGroup || isOpen
                         ? "text-walnut-ink"
                         : "text-walnut-ink/90 hover:text-walnut-ink"
-                      : active
+                      : isActiveGroup || isOpen
                         ? "text-umber"
                         : "text-muted-stone hover:text-ink"
                   )}
                 >
-                  {pending && <Spinner className="h-3 w-3 shrink-0" />}
-                  <span>{link.label}</span>
-                </Link>
-              );
-            })}
-          </AnimatedBackground>
+                  <AnimatePresence initial={false}>
+                    {isActiveGroup && (
+                      <motion.div
+                        layoutId="public-nav-active-pill"
+                        className={cn(
+                          "pointer-events-none absolute inset-0 rounded-md",
+                          overHero ? "bg-walnut-ink/16" : "bg-travertine"
+                        )}
+                        transition={pillTransition}
+                        initial={{ opacity: 1 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                      />
+                    )}
+                  </AnimatePresence>
+                  <span className="relative z-10 inline-flex items-center gap-1.5">
+                    {isPendingGroup && <Spinner className="h-3 w-3 shrink-0" />}
+                    <span>{group.label}</span>
+                    <ChevronDown
+                      className={cn(
+                        "h-3.5 w-3.5 opacity-75 transition-transform duration-150",
+                        isOpen && "rotate-180"
+                      )}
+                      aria-hidden="true"
+                    />
+                  </span>
+                </button>
+
+                <AnimatePresence>
+                  {isOpen && (
+                    <motion.div
+                      id={panelId}
+                      initial={{ opacity: 0, y: -6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+                      onPointerEnter={clearCloseTimer}
+                      className={cn(
+                        "absolute top-full z-50 mt-2 w-72 rounded-xl border border-chiseled bg-paper p-2 text-ink shadow-lg",
+                        group.align === "right" ? "right-0" : "left-0"
+                      )}
+                    >
+                      <div className="flex flex-col gap-0.5">
+                        {group.items.map((item) => {
+                          const Icon = item.icon;
+                          const active = isActive(item.href);
+                          const pending = isPendingLink(item.href);
+                          return (
+                            <Link
+                              key={item.href}
+                              href={item.href}
+                              prefetch={true}
+                              aria-current={active ? "page" : undefined}
+                              onClick={() => {
+                                clearCloseTimer();
+                                setOpenMenuId(null);
+                              }}
+                              className={cn(
+                                "group/item flex items-start gap-3 rounded-lg px-3 py-2.5 transition-colors duration-150",
+                                active
+                                  ? "bg-travertine/75 text-umber"
+                                  : "text-ink hover:bg-travertine/55 hover:text-umber"
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border transition-colors",
+                                  active
+                                    ? "border-chiseled bg-paper text-umber"
+                                    : "border-parchment bg-limestone text-muted-stone group-hover/item:border-chiseled group-hover/item:text-umber"
+                                )}
+                              >
+                                {pending ? (
+                                  <Spinner className="h-3.5 w-3.5 text-umber" />
+                                ) : (
+                                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                                )}
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="flex items-center justify-between gap-2 text-[13px] font-semibold leading-snug">
+                                  <span>{item.label}</span>
+                                  {active && (
+                                    <span
+                                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-brass"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                </span>
+                                <span className="mt-0.5 block text-xs leading-snug text-muted-stone">
+                                  {item.description}
+                                </span>
+                              </span>
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            );
+          })}
+
+          <div className="relative">
+            <Link
+              href="/contact"
+              prefetch={true}
+              aria-current={isActive("/contact") ? "page" : undefined}
+              onPointerEnter={() => {
+                clearCloseTimer();
+                setOpenMenuId(null);
+              }}
+              className={cn(
+                "relative inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-2 text-[13px] font-medium tracking-[0.01em] transition-colors duration-200 xl:px-3.5",
+                overHero
+                  ? effectiveActiveItemId === "contact"
+                    ? "text-walnut-ink"
+                    : "text-walnut-ink/90 hover:text-walnut-ink"
+                  : effectiveActiveItemId === "contact"
+                    ? "text-umber"
+                    : "text-muted-stone hover:text-ink"
+              )}
+            >
+              <AnimatePresence initial={false}>
+                {effectiveActiveItemId === "contact" && (
+                  <motion.div
+                    layoutId="public-nav-active-pill"
+                    className={cn(
+                      "pointer-events-none absolute inset-0 rounded-md",
+                      overHero ? "bg-walnut-ink/16" : "bg-travertine"
+                    )}
+                    transition={pillTransition}
+                    initial={{ opacity: 1 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                  />
+                )}
+              </AnimatePresence>
+              <span className="relative z-10 inline-flex items-center gap-1.5">
+                {isPendingLink("/contact") && <Spinner className="h-3 w-3 shrink-0" />}
+                <span>{t.common.nav.contact}</span>
+              </span>
+            </Link>
+          </div>
         </nav>
 
         <div className="flex shrink-0 items-center gap-2.5">
           <LanguageSwitcher variant="desktop" overHero={overHero} />
-
-          <Link
-            href="/admin"
-            prefetch={false}
-            className={cn(
-              "hidden items-center gap-1.5 whitespace-nowrap text-xs font-medium tracking-[0.01em] transition-colors lg:inline-flex",
-              overHero
-                ? "text-walnut-ink/85 hover:text-walnut-ink"
-                : "text-muted-stone hover:text-umber"
-            )}
-          >
-            {isPendingLink("/admin") && <Spinner className="h-3 w-3 shrink-0" />}
-            <span>{t.common.nav.staffPortal}</span>
-          </Link>
 
           <Link
             href="/give"
@@ -205,34 +533,155 @@ export function PublicHeader(props?: { parishName?: string }) {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
             transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-            className="border-t border-chiseled bg-paper px-5 pb-6 pt-4 text-ink shadow-xl lg:hidden"
+            className="max-h-[calc(100dvh-4.25rem)] overflow-y-auto border-t border-chiseled bg-paper px-5 pb-6 pt-3 text-ink shadow-xl lg:hidden"
           >
             <nav aria-label={t.common.nav.mobileAriaLabel} className="mx-auto flex max-w-6xl flex-col">
-              {[{ href: "/", label: t.common.nav.home }, ...navLinks].map((link) => {
-                const active = link.href === "/" ? pathname === "/" : isActive(link.href);
-                const pending =
-                  link.href === "/"
-                    ? pendingPath === "/" && pathname !== "/"
-                    : isPendingLink(link.href);
+              <Link
+                href="/"
+                onClick={() => setOpen(false)}
+                aria-current={pathname === "/" ? "page" : undefined}
+                className={cn(
+                  "flex items-center justify-between border-b border-parchment py-3.5 font-serif text-lg transition-colors",
+                  pathname === "/" || (pendingPath === "/" && pathname !== "/")
+                    ? "font-medium text-umber"
+                    : "text-ink hover:text-umber"
+                )}
+              >
+                <span className="inline-flex items-center gap-2">
+                  {pendingPath === "/" && pathname !== "/" && (
+                    <Spinner className="h-3.5 w-3.5 text-umber" />
+                  )}
+                  <span>{t.common.nav.home}</span>
+                </span>
+                {pathname === "/" && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-brass" aria-hidden="true" />
+                )}
+              </Link>
+
+              {navGroups.map((group) => {
+                const isExpanded = mobileOpenGroup === group.id;
+                const isActiveGroup = activeGroupId === group.id;
+                const isPendingGroup = pendingGroupId === group.id && !isActiveGroup;
+                const sectionId = `public-mobile-group-${group.id}`;
+
                 return (
-                  <Link
-                    key={link.href}
-                    href={link.href}
-                    onClick={() => setOpen(false)}
-                    aria-current={active ? "page" : undefined}
-                    className={cn(
-                      "flex items-center justify-between border-b border-parchment py-3.5 font-serif text-lg transition-colors",
-                      active || pending ? "font-medium text-umber" : "text-ink hover:text-umber"
-                    )}
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      {pending && <Spinner className="h-3.5 w-3.5 text-umber" />}
-                      <span>{link.label}</span>
-                    </span>
-                    {active && <span className="h-1.5 w-1.5 rounded-full bg-brass" aria-hidden="true" />}
-                  </Link>
+                  <div key={group.id} className="border-b border-parchment">
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      aria-controls={sectionId}
+                      onClick={() =>
+                        setMobileOpenGroup((prev) => (prev === group.id ? null : group.id))
+                      }
+                      className={cn(
+                        "flex w-full items-center justify-between py-3.5 font-serif text-lg transition-colors",
+                        isActiveGroup || isPendingGroup
+                          ? "font-medium text-umber"
+                          : "text-ink hover:text-umber"
+                      )}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        {isPendingGroup && <Spinner className="h-3.5 w-3.5 text-umber" />}
+                        <span>{group.label}</span>
+                        {isActiveGroup && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-brass" aria-hidden="true" />
+                        )}
+                      </span>
+                      <ChevronDown
+                        className={cn(
+                          "h-4 w-4 text-muted-stone transition-transform duration-150",
+                          isExpanded && "rotate-180 text-umber"
+                        )}
+                        aria-hidden="true"
+                      />
+                    </button>
+
+                    <AnimatePresence initial={false}>
+                      {isExpanded && (
+                        <motion.div
+                          id={sectionId}
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: "auto" }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                          className="overflow-hidden"
+                        >
+                          <div className="flex flex-col gap-1 pb-3 pl-2">
+                            {group.items.map((item) => {
+                              const Icon = item.icon;
+                              const active = isActive(item.href);
+                              const pending = isPendingLink(item.href);
+                              return (
+                                <Link
+                                  key={item.href}
+                                  href={item.href}
+                                  onClick={() => setOpen(false)}
+                                  aria-current={active ? "page" : undefined}
+                                  className={cn(
+                                    "flex items-start gap-3 rounded-lg px-3 py-2.5 transition-colors",
+                                    active
+                                      ? "bg-travertine/75 text-umber"
+                                      : "text-ink hover:bg-travertine/50 hover:text-umber"
+                                  )}
+                                >
+                                  <span
+                                    className={cn(
+                                      "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border",
+                                      active
+                                        ? "border-chiseled bg-paper text-umber"
+                                        : "border-parchment bg-limestone text-muted-stone"
+                                    )}
+                                  >
+                                    {pending ? (
+                                      <Spinner className="h-3.5 w-3.5 text-umber" />
+                                    ) : (
+                                      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                                    )}
+                                  </span>
+                                  <span className="min-w-0 flex-1">
+                                    <span className="flex items-center justify-between gap-2 text-sm font-medium leading-snug">
+                                      <span>{item.label}</span>
+                                      {active && (
+                                        <span
+                                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-brass"
+                                          aria-hidden="true"
+                                        />
+                                      )}
+                                    </span>
+                                    <span className="mt-0.5 block text-xs leading-snug text-muted-stone">
+                                      {item.description}
+                                    </span>
+                                  </span>
+                                </Link>
+                              );
+                            })}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
                 );
               })}
+
+              <Link
+                href="/contact"
+                onClick={() => setOpen(false)}
+                aria-current={isActive("/contact") ? "page" : undefined}
+                className={cn(
+                  "flex items-center justify-between border-b border-parchment py-3.5 font-serif text-lg transition-colors",
+                  isActive("/contact") || isPendingLink("/contact")
+                    ? "font-medium text-umber"
+                    : "text-ink hover:text-umber"
+                )}
+              >
+                <span className="inline-flex items-center gap-2">
+                  {isPendingLink("/contact") && <Spinner className="h-3.5 w-3.5 text-umber" />}
+                  <span>{t.common.nav.contact}</span>
+                </span>
+                {isActive("/contact") && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-brass" aria-hidden="true" />
+                )}
+              </Link>
 
               <LanguageSwitcher
                 variant="mobile"
@@ -257,15 +706,6 @@ export function PublicHeader(props?: { parishName?: string }) {
                   <span>{t.common.nav.donateOnline}</span>
                 </Link>
               </div>
-              <Link
-                href="/admin"
-                prefetch={false}
-                onClick={() => setOpen(false)}
-                className="mt-3 inline-flex items-center justify-center gap-1.5 text-center text-xs font-medium text-muted-stone transition-colors hover:text-umber"
-              >
-                {isPendingLink("/admin") && <Spinner className="h-3 w-3 text-umber" />}
-                <span>{t.common.nav.staffPortal}</span>
-              </Link>
             </nav>
           </motion.div>
         )}

@@ -24,12 +24,55 @@ export const tlCommon: DeepString<typeof enCommon> = {
     ministries: "Ministeryo",
     bulletins: "Buletin",
     contact: "Makipag-ugnayan",
-    staffPortal: "Portal ng Kawani",
     donate: "Magbigay",
     menu: "Menu",
     close: "Isara",
     watchLiveMass: "Manood ng Live na Misa",
     donateOnline: "Magbigay Online",
+    groups: {
+      worship: "Pagsamba",
+      community: "Pamayanan",
+      services: "Serbisyo",
+      about: "Tungkol",
+    },
+    items: {
+      masses: {
+        label: "Iskedyul ng Misa at Intensyon",
+        description: "Araw-araw at Linggong Misa at mga intensyon",
+      },
+      live: {
+        label: "Live na Misa at Arkibo",
+        description: "Manood ng live na Misa at mga nakaraang broadcast",
+      },
+      facilities: {
+        label: "Mga Kaganapan at Bulwagan",
+        description: "Mga paparating na kaganapan at reserbasyon ng bulwagan",
+      },
+      bulletins: {
+        label: "Mga Buletin ng Parokya",
+        description: "Balita, homiliya, at mga anunsiyo ng parokya",
+      },
+      ministries: {
+        label: "Mga Ministeryo",
+        description: "Mga samahang liturhikal, kabataan, at paglilingkod",
+      },
+      sacraments: {
+        label: "Sakramento at Sertipiko",
+        description: "Binyag, kasal, libing, at hiling ng katibayan",
+      },
+      track: {
+        label: "Suriin ang Hiling o Resibo",
+        description: "Tingnan ang katayuan gamit ang iyong tracking code",
+      },
+      about: {
+        label: "Tungkol sa Parokya",
+        description: "Kasaysayan, misyon, at buhay ng parokya",
+      },
+      priests: {
+        label: "Mga Nakatalagang Pari",
+        description: "Direktoryo ng mga pari at pamunuan ng parokya",
+      },
+    },
   },
   footer: {
     tagline:

@@ -24,12 +24,55 @@ export const bclCommon: DeepString<typeof enCommon> = {
     ministries: "Ministeryo",
     bulletins: "Baretang Parokya",
     contact: "Kontak",
-    staffPortal: "Portal nin Kawani",
     donate: "Magdonar",
     menu: "Menu",
     close: "Isara",
     watchLiveMass: "Maghiling nin Live na Misa",
     donateOnline: "Magdonar Online",
+    groups: {
+      worship: "Pagsamba",
+      community: "Komunidad",
+      services: "Serbisyo",
+      about: "Manungod",
+    },
+    items: {
+      masses: {
+        label: "Iskedyul nin Misa asin Intensyon",
+        description: "Aroaldaw asin Domingong Misa asin mga intensyon",
+      },
+      live: {
+        label: "Live na Misa asin Arkibo",
+        description: "Maghiling nin live na Misa asin mga nakaaging broadcast",
+      },
+      facilities: {
+        label: "Mga Okasyon asin Pasilidad",
+        description: "Mga maabot na okasyon asin pagpareserba nin pasilidad",
+      },
+      bulletins: {
+        label: "Mga Bareta kan Parokya",
+        description: "Bareta, homiliya, asin mga anunsiyo kan parokya",
+      },
+      ministries: {
+        label: "Mga Ministeryo",
+        description: "Mga grupong liturhikal, kaakian, asin paglingkod",
+      },
+      sacraments: {
+        label: "Sakramento asin Sertipiko",
+        description: "Bunyag, kasal, lubong, asin kahagadan nin sertipiko",
+      },
+      track: {
+        label: "Susogon an Kahagadan o Resibo",
+        description: "Hilingon an estado gamit an saimong tracking code",
+      },
+      about: {
+        label: "Manungod sa Parokya",
+        description: "Kasaysayan, misyon, asin buhay kan parokya",
+      },
+      priests: {
+        label: "Mga Nakadestinong Padi",
+        description: "Direktoryo kan mga padi asin pamamayo kan parokya",
+      },
+    },
   },
   footer: {
     tagline:
