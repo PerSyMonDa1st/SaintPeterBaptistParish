@@ -56,7 +56,7 @@ test.describe("Giving, Parish Funds, Donations & Pledges (/admin/giving) — Ful
       page.waitForResponse((r) => r.url().includes("/api/admin/funds") && r.request().method() === "POST"),
       page.getByRole("button", { name: "Add Fund" }).click(),
     ]);
-    await expect(page.getByText("Parish fund created.")).toBeVisible();
+    await expect(page.getByRole("main").getByText("Parish fund created.")).toBeVisible();
 
     // Reload -> Read persistence
     await page.reload({ waitUntil: "networkidle" });
@@ -275,7 +275,7 @@ test.describe("Giving, Parish Funds, Donations & Pledges (/admin/giving) — Ful
       page.waitForResponse((r) => r.url().includes("/api/admin/pledges") && r.request().method() === "POST"),
       page.getByRole("button", { name: "Create Pledge" }).click(),
     ]);
-    await expect(page.getByText("Recurring pledge created.")).toBeVisible();
+    await expect(page.getByRole("main").getByText("Recurring pledge created.")).toBeVisible();
 
     // Reload -> Read persistence
     await page.reload({ waitUntil: "networkidle" });

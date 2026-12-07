@@ -70,7 +70,7 @@ test.describe("Global Auth Guard, Role-Aware Shell, Audit Logs, Sync & Notificat
         },
       ]);
       await unauthPage.goto(`${origin}/admin/audit`, { waitUntil: "domcontentloaded" });
-      await expect(unauthPage).toHaveURL(/\/admin\/login$/);
+      await expect(unauthPage).toHaveURL(/\/admin\/login(?:\?next=%2Fadmin%2Faudit)?$/);
       await expect(unauthPage.getByRole("navigation", { name: "Admin navigation" })).toHaveCount(0);
 
       // Safe ?next=/admin/audit login redirect

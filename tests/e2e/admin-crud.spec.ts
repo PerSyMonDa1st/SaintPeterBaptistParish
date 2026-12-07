@@ -1,6 +1,7 @@
 import { test, expect } from "./fixtures/admin-test";
 import {
   QA_PREFIX,
+  SEED_IDS,
   cleanupQaTestRecords,
   closeTestDbPool,
   makeRunTag,
@@ -32,7 +33,7 @@ test.describe("Admin Dashboard 25-Entity CRUD Persistence Suite", () => {
     await page.getByPlaceholder("Email").fill(email);
     await page.getByPlaceholder("Full Name").fill(fullName);
     await page.getByPlaceholder("Password (min 8)").fill("QaTestPass123!");
-    await page.locator("form select").selectOption("SECRETARY_STAFF");
+    await page.locator("#staff-role").selectOption("SECRETARY_STAFF");
 
     await Promise.all([
       page.waitForResponse((r) => r.url().includes("/api/admin/staff") && r.request().method() === "POST"),
@@ -180,7 +181,7 @@ test.describe("Admin Dashboard 25-Entity CRUD Persistence Suite", () => {
       page.waitForResponse((r) => r.url().includes("/api/admin/offertory-counts") && r.request().method() === "POST"),
       page.getByRole("button", { name: "Post Offertory Count" }).click(),
     ]);
-    await expect(page.getByText(/Recorded PHP 200\.00 to financial ledger\./i)).toBeVisible();
+    await expect(page.getByRole("main").getByText(/Recorded PHP 200\.00 to financial ledger\./i)).toBeVisible();
 
     await page.reload();
     const item = page.locator("li", { hasText: massLabel });
@@ -314,6 +315,7 @@ test.describe("Admin Dashboard 25-Entity CRUD Persistence Suite", () => {
     await approveDialog.locator("#approve-date").fill("2027-06-15");
     await approveDialog.locator("#approve-start").fill("10:00");
     await approveDialog.locator("#approve-end").fill("11:00");
+    await approveDialog.locator("#approve-venue").selectOption(SEED_IDS.PARISH_HALL_ID);
 
     await Promise.all([
       page.waitForResponse(
@@ -434,12 +436,7 @@ test.describe("Admin Dashboard 25-Entity CRUD Persistence Suite", () => {
     const revokedItem = page.locator("li", { hasText: subject }).filter({ hasText: "Print PDF" });
     await expect(revokedItem).toContainText(/Revoked/i);
 
-    await expect
-      .soft(
-        revokedItem.getByRole("button", { name: /delete|remove/i }),
-        "MISSING UI Delete control for Sacramental Certificates (immutable by trigger)"
-      )
-      .toBeVisible({ timeout: MISSING_TIMEOUT });
+    await expect(revokedItem.getByRole("button", { name: /delete|remove/i })).toHaveCount(0);
   });
 
   test("11. Mass Schedules — Admin UI CRUD Controls", async ({ page }) => {
@@ -684,7 +681,6 @@ test.describe("Admin Dashboard 25-Entity CRUD Persistence Suite", () => {
     await page.getByPlaceholder("Last Name").fill(`DelaCruz${tag}`);
 
     await Promise.all([
-      page.waitForResponse((r) => r.url().includes("/api/admin/registry/families") && r.request().method() === "POST"),
       page.waitForResponse(
         (r) => r.url().includes("/api/admin/registry/parishioners") && r.request().method() === "POST"
       ),

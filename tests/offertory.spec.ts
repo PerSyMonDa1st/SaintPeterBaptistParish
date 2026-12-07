@@ -68,7 +68,7 @@ test.describe("Mass Offertory Counts (/admin/offertory) — Full Lifecycle, Depo
     ]);
     expect(createRes.status()).toBe(201);
     const createdId = ((await createRes.json()) as { offertoryCount: { id: string } }).offertoryCount.id;
-    await expect(page.getByText(/Recorded PHP 700\.16 to financial ledger\./i)).toBeVisible();
+    await expect(page.getByRole("main").getByText(/Recorded PHP 700\.16 to financial ledger\./i)).toBeVisible();
 
     await page.reload({ waitUntil: "networkidle" });
     const item = page.locator("li", { hasText: massLabel });

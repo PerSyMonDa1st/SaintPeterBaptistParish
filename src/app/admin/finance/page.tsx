@@ -1190,7 +1190,7 @@ export default function AdminFinancePage() {
         {loading ? (
           <SectionLoader label="Loading ledger entries..." rows={4} />
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Ledger entries table">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-chiseled text-muted-stone">
               <tr>
@@ -1302,7 +1302,7 @@ export default function AdminFinancePage() {
         {loading ? (
           <SectionLoader label="Loading official receipts..." rows={4} />
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Official receipts table">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-chiseled text-muted-stone">
               <tr>

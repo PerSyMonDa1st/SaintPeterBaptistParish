@@ -86,7 +86,7 @@ test.describe("Parish Blogs (/admin/blogs) — Full CRUD, Modals, Validation & U
     ]);
     await expect(updatedRow).toContainText(/Published/i);
 
-    const publicRes = await page.request.get(`/blogs/${createdJson.post.slug}`);
+    const publicRes = await page.request.get(`/bulletins/${createdJson.post.slug}`);
     expect(publicRes.status()).toBe(200);
     expect(await publicRes.text()).toContain(updatedTitle);
 
