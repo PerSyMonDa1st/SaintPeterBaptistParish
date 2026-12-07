@@ -153,7 +153,7 @@ test.describe("Admin Dashboard 25-Entity CRUD Persistence Suite", () => {
 
     await expect
       .soft(
-        page.getByRole("heading", { name: /pledges/i }),
+        page.getByRole("heading", { level: 2, name: /pledges/i }),
         "MISSING Admin UI Pledges management section (C/R/U/D all MISSING)"
       )
       .toBeVisible({ timeout: MISSING_TIMEOUT });
@@ -448,7 +448,7 @@ test.describe("Admin Dashboard 25-Entity CRUD Persistence Suite", () => {
 
     await expect
       .soft(
-        page.getByRole("heading", { name: /mass schedules/i }),
+        page.getByRole("heading", { level: 2, name: /mass schedules/i }),
         "MISSING Admin UI Mass Schedules section (AdminMassesPage discards `schedules` from API)"
       )
       .toBeVisible({ timeout: MISSING_TIMEOUT });
@@ -593,7 +593,7 @@ test.describe("Admin Dashboard 25-Entity CRUD Persistence Suite", () => {
 
     await expect
       .soft(
-        page.getByRole("heading", { name: /facilities|venues/i }).filter({ hasNotText: /Queue/i }),
+        page.getByRole("heading", { level: 2, name: /facilities|venues/i }).filter({ hasNotText: /Queue/i }),
         "MISSING Admin UI Facilities/Venues management section (AdminFacilitiesPage discards `facilities`)"
       )
       .toBeVisible({ timeout: MISSING_TIMEOUT });

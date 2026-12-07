@@ -67,6 +67,11 @@ jobs:
       - name: Unit tests
         run: npm run test:unit
 
+      - name: Migrate and seed cloud database
+        run: |
+          npm run db:migrate:cloud
+          npm run db:seed:cloud
+
       - name: Integration tests
         run: npm run test:integration
 
@@ -81,11 +86,6 @@ jobs:
             sleep 1
           done
           curl -sf http://localhost:9000/minio/health/live
-
-      - name: Migrate and seed cloud database
-        run: |
-          npm run db:migrate:cloud
-          npm run db:seed:cloud
 
       - name: Build Next.js app
         run: npm run build
