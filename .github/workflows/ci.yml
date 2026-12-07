@@ -36,9 +36,6 @@ jobs:
           - "1025:1025"
 
     env:
-      ALLOW_INSECURE_DEV_DEFAULTS: "true"
-      S3_AUTO_CREATE_BUCKET: "true"
-      APP_BASE_URL: "http://localhost:3010"
       DATABASE_URL: "postgres://spbp:spbp_dev_password@localhost:5433/spbp_cloud"
       TEST_CLOUD_DATABASE_URL: "postgres://spbp:spbp_dev_password@localhost:5433/spbp_cloud"
       TEST_LOCAL_DATABASE_URL: "postgres://spbp:spbp_dev_password@localhost:5433/spbp_cloud"
@@ -97,6 +94,10 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Run Playwright E2E tests
+        env:
+          ALLOW_INSECURE_DEV_DEFAULTS: "true"
+          S3_AUTO_CREATE_BUCKET: "true"
+          APP_BASE_URL: "http://localhost:3010"
         run: |
           cp .env.test.example .env.test
           npx playwright test --project=setup --project=admin-chromium
