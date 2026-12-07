@@ -34,16 +34,27 @@ declare global {
   var __spbpPool: Pool | undefined;
 }
 
+function attachPoolErrorHandler(pool: Pool): Pool {
+  pool.on("error", (err) => {
+    if ((err as { code?: string }).code !== "57P01") {
+      console.error("[pg-pool] idle client error:", err.message);
+    }
+  });
+  return pool;
+}
+
 export function getPool(): Pool {
   if (!globalThis.__spbpPool) {
     const env = getEnv();
     const isServerless = Boolean(process.env.VERCEL);
     const max = env.PG_POOL_MAX ?? (isServerless ? 3 : 15);
-    globalThis.__spbpPool = new Pool({
-      connectionString: env.DATABASE_URL,
-      max,
-      ...(isServerless ? { idleTimeoutMillis: 10_000, connectionTimeoutMillis: 10_000 } : {}),
-    });
+    globalThis.__spbpPool = attachPoolErrorHandler(
+      new Pool({
+        connectionString: env.DATABASE_URL,
+        max,
+        ...(isServerless ? { idleTimeoutMillis: 10_000, connectionTimeoutMillis: 10_000 } : {}),
+      })
+    );
   }
   return globalThis.__spbpPool;
 }
@@ -53,7 +64,7 @@ export function getDb(): AppDb {
 }
 
 export function createDbFromUrl(connectionString: string): { pool: Pool; db: AppDb } {
-  const pool = new Pool({ connectionString, max: 10 });
+  const pool = attachPoolErrorHandler(new Pool({ connectionString, max: 10 }));
   return { pool, db: drizzle(pool, { schema: fullSchema }) };
 }
 

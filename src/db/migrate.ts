@@ -7,6 +7,7 @@ export async function runMigrations(
   connectionString = getEnv().DATABASE_URL_UNPOOLED ?? getEnv().DATABASE_URL
 ): Promise<string[]> {
   const pool = new Pool({ connectionString });
+  pool.on("error", () => {});
   const client = await pool.connect();
   const applied: string[] = [];
   let lockAcquired = false;
