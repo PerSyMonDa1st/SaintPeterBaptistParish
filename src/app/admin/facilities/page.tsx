@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AccessRestrictedCard } from "@/components/admin/access-restricted-card";
 import { useAdminSession } from "@/components/admin/admin-session-context";
+import { AdminWorkspaceBar, useWorkspaceSection } from "@/components/admin/workspace-bar";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
@@ -41,6 +42,8 @@ import {
   todayPhtDateString,
   tstzRangeToPhtInputs,
 } from "@/lib/time-slots";
+
+const FACILITIES_SECTIONS = ["venues", "events", "reservations"] as const;
 
 interface FacilityRow {
   id: string;
@@ -130,6 +133,7 @@ export default function AdminFacilitiesPage() {
   const [refreshing, setRefreshing] = useState(false);
 
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [activeSection, selectSection] = useWorkspaceSection(FACILITIES_SECTIONS);
   const [facError, setFacError] = useState<string | null>(null);
   const [facNotice, setFacNotice] = useState<string | null>(null);
   const [eventError, setEventError] = useState<string | null>(null);
@@ -1091,10 +1095,31 @@ export default function AdminFacilitiesPage() {
     );
   }
 
+  const pendingReservations = reservations.filter((r) => r.status === "PENDING_APPROVAL").length;
+
   return (
     <div className="space-y-8">
+      <AdminWorkspaceBar
+        eyebrow="Parish Spaces & Calendar"
+        title="Facilities, Events & Reservations"
+        subtitle="Configure parish halls and chapels, publish public calendar events, and approve conflict-protected reservations."
+        activeSection={activeSection}
+        onSelect={selectSection}
+        sections={[
+          { id: "venues", label: "Venues", count: facilities.length },
+          { id: "events", label: "Parish Events", count: events.length },
+          {
+            id: "reservations",
+            label: "Reservations Queue",
+            count: reservations.length,
+            tone: pendingReservations > 0 ? "alert" : "default",
+          },
+        ]}
+      />
+
       {loadError && <FormAlert tone="error">{loadError}</FormAlert>}
 
+      {(activeSection === "all" || activeSection === "venues") && (
       <Card
         eyebrow="Venues & Spaces"
         title="Parish Facilities & Venues"
@@ -1254,7 +1279,9 @@ export default function AdminFacilitiesPage() {
           </ul>
         )}
       </Card>
+      )}
 
+      {(activeSection === "all" || activeSection === "events") && (
       <Card
         eyebrow="Parish Calendar"
         title="Parish Events"
@@ -1492,7 +1519,9 @@ export default function AdminFacilitiesPage() {
           </ul>
         )}
       </Card>
+      )}
 
+      {(activeSection === "all" || activeSection === "reservations") && (
       <Card
         eyebrow="Venue Queue"
         title="Facility Reservations Queue (Conflict-Protected)"
@@ -1855,6 +1884,7 @@ export default function AdminFacilitiesPage() {
           </div>
         )}
       </Card>
+      )}
 
       <FormModal
         open={editingFac !== null}

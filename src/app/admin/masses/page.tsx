@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AccessRestrictedCard } from "@/components/admin/access-restricted-card";
 import { useAdminSession } from "@/components/admin/admin-session-context";
+import { AdminWorkspaceBar, useWorkspaceSection } from "@/components/admin/workspace-bar";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
@@ -94,6 +95,7 @@ interface MassesCacheData {
 }
 
 const MASSES_CACHE_KEY = "admin:masses";
+const MASSES_SECTIONS = ["schedules", "sheet", "intentions"] as const;
 
 export default function AdminMassesPage() {
   const sessionUser = useAdminSession();
@@ -113,6 +115,7 @@ export default function AdminMassesPage() {
   const [refreshing, setRefreshing] = useState(false);
 
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [activeSection, selectSection] = useWorkspaceSection(MASSES_SECTIONS);
   const [schedError, setSchedError] = useState<string | null>(null);
   const [schedNotice, setSchedNotice] = useState<string | null>(null);
   const [intError, setIntError] = useState<string | null>(null);
@@ -829,10 +832,33 @@ export default function AdminMassesPage() {
     );
   }
 
+  const pendingIntentions = intentions.filter(
+    (i) => i.status === "PENDING_APPROVAL" || i.status === "PENDING_REVIEW"
+  ).length;
+
   return (
     <div className="space-y-8">
+      <AdminWorkspaceBar
+        eyebrow="Liturgy & Schedules"
+        title="Mass Schedules & Intentions"
+        subtitle="Manage weekly and special feast Mass times, print celebrant altar sheets, and review Mass intentions."
+        activeSection={activeSection}
+        onSelect={selectSection}
+        sections={[
+          { id: "schedules", label: "Mass Schedules", count: schedules.length },
+          { id: "sheet", label: "Celebrant Sheet" },
+          {
+            id: "intentions",
+            label: "Mass Intentions",
+            count: intentions.length,
+            tone: pendingIntentions > 0 ? "alert" : "default",
+          },
+        ]}
+      />
+
       {loadError && <FormAlert tone="error">{loadError}</FormAlert>}
 
+      {(activeSection === "all" || activeSection === "schedules") && (
       <Card
         eyebrow="Liturgical Timetable"
         title="Mass Schedules"
@@ -1077,7 +1103,9 @@ export default function AdminMassesPage() {
           </ul>
         )}
       </Card>
+      )}
 
+      {(activeSection === "all" || activeSection === "sheet") && (
       <Card
         eyebrow="Sacristy Printout"
         title="Printable Celebrant Mass Intention Sheet"
@@ -1137,7 +1165,9 @@ export default function AdminMassesPage() {
           </div>
         </div>
       </Card>
+      )}
 
+      {(activeSection === "all" || activeSection === "intentions") && (
       <Card
         eyebrow="Liturgical Requests"
         title="Mass Intentions Queue"
@@ -1574,6 +1604,7 @@ export default function AdminMassesPage() {
           );
         })()}
       </Card>
+      )}
 
       <FormModal
         open={editingSched !== null}

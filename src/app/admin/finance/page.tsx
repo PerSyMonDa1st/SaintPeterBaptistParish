@@ -3,6 +3,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { AccessRestrictedCard } from "@/components/admin/access-restricted-card";
 import { useAdminSession } from "@/components/admin/admin-session-context";
+import {
+  AdminWorkspaceBar,
+  type WorkspaceSectionTab,
+  useWorkspaceSection,
+} from "@/components/admin/workspace-bar";
 import { Card, StatusBadge } from "@/components/ui/card";
 import {
   FormAlert,
@@ -26,6 +31,8 @@ import {
   parsePositiveCentavos,
 } from "@/lib/form-validation";
 import { todayPhtDateString } from "@/lib/time-slots";
+
+const FINANCE_SECTIONS = ["summary", "expenses", "ledger", "receipts"] as const;
 
 type ExpenseField = "fundId" | "category" | "paymentChannel" | "amountCentavos" | "description";
 type ReasonField = "reason";
@@ -145,6 +152,7 @@ export default function AdminFinancePage() {
   const [expSubmitting, setExpSubmitting] = useState(false);
 
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [activeSection, selectSection] = useWorkspaceSection(FINANCE_SECTIONS);
   const [expError, setExpError] = useState<string | null>(null);
   const [expFieldErrors, setExpFieldErrors] = useState<FieldErrors<ExpenseField>>({});
   const [expNotice, setExpNotice] = useState<string | null>(null);
@@ -823,11 +831,29 @@ export default function AdminFinancePage() {
     );
   }
 
+  const financeSections: WorkspaceSectionTab[] = [
+    ...(canViewReports ? [{ id: "summary", label: "Summary Report" }] : []),
+    ...(canRecordExpense ? [{ id: "expenses", label: "Record Expense" }] : []),
+    ...(canViewLedger ? [{ id: "ledger", label: "Ledger & Expenses", count: entries.length }] : []),
+    ...(canViewReceipts || canViewLedger
+      ? [{ id: "receipts", label: "Official Receipts", count: receipts.length }]
+      : []),
+  ];
+
   return (
     <div className="space-y-6">
+      <AdminWorkspaceBar
+        eyebrow="Parish Accounting"
+        title="Financial Reports, Ledger & Receipts"
+        subtitle="Review Philippine-time fund summaries, record parish disbursements, audit ledger entries, and manage Official Receipts."
+        activeSection={activeSection}
+        onSelect={selectSection}
+        sections={financeSections}
+      />
+
       {loadError && <FormAlert tone="error">{loadError}</FormAlert>}
 
-      {canViewReports && (
+      {canViewReports && (activeSection === "all" || activeSection === "summary") && (
       <Card
         title="Financial Summary Report (Philippine Time)"
         action={
@@ -964,7 +990,7 @@ export default function AdminFinancePage() {
       </Card>
       )}
 
-      {canRecordExpense && (
+      {canRecordExpense && (activeSection === "all" || activeSection === "expenses") && (
         <Card title="Record Parish Expense">
           <form
             onSubmit={recordExpense}
@@ -1136,7 +1162,7 @@ export default function AdminFinancePage() {
         </Card>
       )}
 
-      {canViewLedger && (
+      {canViewLedger && (activeSection === "all" || activeSection === "ledger") && (
       <Card
         eyebrow="Append-Only Ledger"
         title="Ledger Entries & Expenses"
@@ -1239,7 +1265,8 @@ export default function AdminFinancePage() {
       </Card>
       )}
 
-      {(canViewReceipts || canViewLedger) && (
+      {(canViewReceipts || canViewLedger) &&
+        (activeSection === "all" || activeSection === "receipts") && (
       <Card
         title="Official Receipts (Append-Only; Void Only)"
         action={

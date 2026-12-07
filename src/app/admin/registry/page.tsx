@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AccessRestrictedCard } from "@/components/admin/access-restricted-card";
 import { useAdminSession } from "@/components/admin/admin-session-context";
+import { AdminWorkspaceBar, useWorkspaceSection } from "@/components/admin/workspace-bar";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
@@ -29,6 +30,8 @@ import {
   parseApiFormError,
 } from "@/lib/form-validation";
 import { todayPhtDateString } from "@/lib/time-slots";
+
+const REGISTRY_SECTIONS = ["add", "families", "parishioners", "memberships"] as const;
 
 interface FamilyRow {
   id: string;
@@ -123,6 +126,7 @@ export default function AdminRegistryPage() {
   const [searching, setSearching] = useState(false);
 
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [activeSection, selectSection] = useWorkspaceSection(REGISTRY_SECTIONS);
   const [parishionerError, setParishionerError] = useState<string | null>(null);
   const [parishionerNotice, setParishionerNotice] = useState<string | null>(null);
   const [ministryError, setMinistryError] = useState<string | null>(null);
@@ -1165,8 +1169,23 @@ export default function AdminRegistryPage() {
 
   return (
     <div className="space-y-8">
+      <AdminWorkspaceBar
+        eyebrow="Community Directory"
+        title="Parishioners, Families & Ministries"
+        subtitle="Register parishioners and household records, manage parish ministries, and maintain active volunteer rosters."
+        activeSection={activeSection}
+        onSelect={selectSection}
+        sections={[
+          { id: "add", label: "Quick Add", count: ministries.length },
+          { id: "families", label: "Families", count: families.length },
+          { id: "parishioners", label: "Parishioners", count: parishioners.length },
+          { id: "memberships", label: "Ministry Roster", count: memberships.length },
+        ]}
+      />
+
       {loadError && <FormAlert tone="error">{loadError}</FormAlert>}
 
+      {(activeSection === "all" || activeSection === "add") && (
       <div className="grid gap-8 lg:grid-cols-2">
         <Card eyebrow="Community Directory" title="Add Parishioner / Family">
           {canManage ? (
@@ -1471,7 +1490,9 @@ export default function AdminRegistryPage() {
           )}
         </Card>
       </div>
+      )}
 
+      {(activeSection === "all" || activeSection === "families") && (
       <Card eyebrow="Households" title="Registered Families">
         {canManage && (
           <form noValidate onSubmit={addStandaloneFamily} className="mb-5 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
@@ -1613,7 +1634,9 @@ export default function AdminRegistryPage() {
         </ul>
         )}
       </Card>
+      )}
 
+      {(activeSection === "all" || activeSection === "parishioners") && (
       <Card eyebrow="Registered Households" title="Parishioner Directory">
         <form
           onSubmit={(e) => {
@@ -1741,7 +1764,9 @@ export default function AdminRegistryPage() {
         </ul>
         )}
       </Card>
+      )}
 
+      {(activeSection === "all" || activeSection === "memberships") && (
       <Card eyebrow="Volunteer Roster" title="Ministry Memberships & Roster">
         {(canManage || canManageOwn) && (
           <form noValidate onSubmit={assignMembership} className="mb-5 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
@@ -1910,6 +1935,7 @@ export default function AdminRegistryPage() {
         </ul>
         )}
       </Card>
+      )}
 
       <FormModal
         open={editingFam !== null}

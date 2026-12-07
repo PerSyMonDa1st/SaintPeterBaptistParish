@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AccessRestrictedCard } from "@/components/admin/access-restricted-card";
 import { useAdminSession } from "@/components/admin/admin-session-context";
+import { AdminWorkspaceBar, useWorkspaceSection } from "@/components/admin/workspace-bar";
 import { Card, StatusBadge } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
@@ -120,6 +121,7 @@ interface GivingCacheData {
 }
 
 const GIVING_CACHE_KEY = "admin:giving";
+const GIVING_SECTIONS = ["walkin", "donations", "pledges"] as const;
 
 export default function AdminGivingPage() {
   const toast = useToast();
@@ -142,6 +144,7 @@ export default function AdminGivingPage() {
   const [loading, setLoading] = useState(canRead && !initialCached);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [activeSection, selectSection] = useWorkspaceSection(GIVING_SECTIONS);
 
   // Walk-in Cash Donation form state
   const [fundId, setFundId] = useState(
@@ -1184,10 +1187,31 @@ export default function AdminGivingPage() {
     );
   }
 
+  const pendingBankCount = donations.filter((d) => d.status === "PENDING_VERIFICATION").length;
+
   return (
     <div className="space-y-6">
+      <AdminWorkspaceBar
+        eyebrow="Parish Stewardship"
+        title="Giving, Funds & Pledges"
+        subtitle="Record walk-in cash offerings, configure parish funds, verify transfer proofs, and manage recurring pledges."
+        activeSection={activeSection}
+        onSelect={selectSection}
+        sections={[
+          { id: "walkin", label: "Walk-In & Funds", count: funds.length },
+          {
+            id: "donations",
+            label: "Donations Queue",
+            count: donations.length,
+            tone: pendingBankCount > 0 ? "alert" : "default",
+          },
+          { id: "pledges", label: "Recurring Pledges", count: pledges.length },
+        ]}
+      />
+
       {loadError && <FormAlert tone="error">{loadError}</FormAlert>}
 
+      {(activeSection === "all" || activeSection === "walkin") && (
       <div className="grid gap-6 lg:grid-cols-2">
         <Card
           title="Walk-In Cash Donation & Instant Official Receipt"
@@ -1621,7 +1645,9 @@ export default function AdminGivingPage() {
           )}
         </Card>
       </div>
+      )}
 
+      {(activeSection === "all" || activeSection === "donations") && (
       <Card
         title="Recent Donations & Bank Proof Verification Queue"
         action={<InlineRefreshBadge visible={refreshing} />}
@@ -1750,7 +1776,9 @@ export default function AdminGivingPage() {
           </div>
         )}
       </Card>
+      )}
 
+      {(activeSection === "all" || activeSection === "pledges") && (
       <Card
         eyebrow="Sustaining Stewardship"
         title="Recurring Pledges"
@@ -2049,6 +2077,7 @@ export default function AdminGivingPage() {
           </div>
         )}
       </Card>
+      )}
 
       <FormModal
         open={editingFund !== null}

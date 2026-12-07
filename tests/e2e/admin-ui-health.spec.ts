@@ -13,6 +13,7 @@ const AUTHENTICATED_ADMIN_ROUTES = [
   "/admin/blogs",
   "/admin/facilities",
   "/admin/registry",
+  "/admin/priests",
   "/admin/staff",
   "/admin/audit",
   "/admin/sync",
@@ -82,6 +83,32 @@ test.describe("Admin UI Health — Authenticated Routes", () => {
       });
     }
   }
+
+  test("Workspace section pills filter sections, update ?view=, and pass WCAG 2.2 AA — /admin/giving", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/admin/giving", { waitUntil: "networkidle" });
+
+    await expect(
+      page.getByRole("heading", { name: "Walk-In Cash Donation & Instant Official Receipt" })
+    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Recurring Pledges" })).toBeVisible();
+
+    await page.getByRole("button", { name: /Recurring Pledges/i }).click();
+    await expect(page).toHaveURL(/\?view=pledges$/);
+    await expect(page.getByRole("heading", { name: "Recurring Pledges" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Walk-In Cash Donation & Instant Official Receipt" })
+    ).toHaveCount(0);
+    await assertNoBlockingA11yViolations(page, "/admin/giving?view=pledges");
+
+    await page.getByRole("button", { name: "All Sections" }).click();
+    await expect(page).toHaveURL(/\/admin\/giving$/);
+    await expect(
+      page.getByRole("heading", { name: "Walk-In Cash Donation & Instant Official Receipt" })
+    ).toBeVisible();
+  });
 });
 
 test.describe("Admin UI Health — Unauthenticated Login Route", () => {

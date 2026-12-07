@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: spbp
+          POSTGRES_PASSWORD: spbp_dev_password
+          POSTGRES_DB: spbp_cloud
+        ports:
+          - "5433:5432"
+        options: >-
+          --health-cmd "pg_isready -U spbp -d spbp_cloud"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      mailpit:
+        image: axllent/mailpit:latest
+        ports:
+          - "1025:1025"
+
+    env:
+      ALLOW_INSECURE_DEV_DEFAULTS: "true"
+      S3_AUTO_CREATE_BUCKET: "true"
+      APP_BASE_URL: "http://localhost:3010"
+      DATABASE_URL: "postgres://spbp:spbp_dev_password@localhost:5433/spbp_cloud"
+      TEST_CLOUD_DATABASE_URL: "postgres://spbp:spbp_dev_password@localhost:5433/spbp_cloud"
+      TEST_LOCAL_DATABASE_URL: "postgres://spbp:spbp_dev_password@localhost:5433/spbp_cloud"
+      TEST_ADMIN_EMAIL: "admin@spbp.local"
+      TEST_ADMIN_PASSWORD: "ChangeMe123!"
+      E2E_CLOUD_URL: "http://localhost:3010"
+      E2E_LOCAL_URL: "http://localhost:3001"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Integration tests
+        run: npm run test:integration
+
+      - name: Start MinIO container
+        run: |
+          docker run -d --name spbp-minio -p 9000:9000 \
+            -e MINIO_ROOT_USER=spbp_minio \
+            -e MINIO_ROOT_PASSWORD=spbp_minio_password \
+            minio/minio:latest server /data
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:9000/minio/health/live; then break; fi
+            sleep 1
+          done
+          curl -sf http://localhost:9000/minio/health/live
+
+      - name: Migrate and seed cloud database
+        run: |
+          npm run db:migrate:cloud
+          npm run db:seed:cloud
+
+      - name: Build Next.js app
+        run: npm run build
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E tests
+        run: |
+          cp .env.test.example .env.test
+          npx playwright test --project=setup --project=admin-chromium
+          npx playwright test tests/e2e/i18n.spec.ts --project=chromium
+
+      - name: Upload Playwright test artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
