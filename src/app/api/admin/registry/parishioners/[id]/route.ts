@@ -65,11 +65,23 @@ export async function GET(
         .where(
           and(
             eq(ministryMemberships.ministryId, user.ministryId),
-            eq(ministryMemberships.parishionerId, id)
+            eq(ministryMemberships.parishionerId, id),
+            eq(ministryMemberships.status, "ACTIVE")
           )
         )
         .limit(1);
-      if (mem[0]) return jsonOk({ parishioner: existing });
+      if (mem[0]) {
+        return jsonOk({
+          parishioner: {
+            ...existing,
+            birthDate: null,
+            email: null,
+            phone: null,
+            familyId: null,
+            householdRole: null,
+          },
+        });
+      }
     }
 
     throw new HttpError(403, "Forbidden for this parishioner profile");

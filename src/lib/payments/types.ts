@@ -24,6 +24,7 @@ export interface VerifiedWebhookEvent {
   eventType: string;
   donationId?: string;
   externalPaymentRef?: string;
+  amountCentavos?: number;
   paid: boolean;
   rawPayload: Record<string, unknown>;
 }

@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { DbTx } from "@/db";
 import { auditLogs, staffSessions, staffUsers } from "@/db/schema/auth";
 import { facilities, ministries } from "@/db/schema/base-lookup";
@@ -15,10 +15,11 @@ import {
   pledges,
   receiptVoids,
 } from "@/db/schema/finance";
-import { syncConflicts, syncInboxApplied } from "@/db/schema/sync";
-import { extractPgCode } from "@/lib/http";
+import { syncConflicts, syncInboxApplied, syncTombstones } from "@/db/schema/sync";
+import { extractPgCode, HttpError } from "@/lib/http";
 import { uuidv7 } from "@/lib/ids";
 import { resolveMutableLww, resolveStatusPrecedence } from "./conflicts";
+import { SYNC_SCHEMA_VERSION } from "./hmac";
 
 const NOTIF_STATUS_RANK: Record<string, number> = {
   PENDING: 1,
@@ -103,11 +104,102 @@ export async function recordSyncConflict(
   });
 }
 
+export function computeDonationSyncUpdate(
+  existing: {
+    status: string;
+    amountCentavos: number;
+    externalPaymentRef: string | null;
+    verifiedBy: string | null;
+    verifiedAt: Date | null;
+    paidAt: Date | null;
+    notes: string | null;
+    originNode: NodeOrigin;
+    updatedAt: Date;
+  },
+  incoming: {
+    status?: unknown;
+    amountCentavos?: unknown;
+    externalPaymentRef?: unknown;
+    verifiedBy?: unknown;
+    verifiedAt?: unknown;
+    paidAt?: unknown;
+    notes?: unknown;
+    originNode: NodeOrigin;
+    updatedAt: Date;
+  }
+): null | {
+  status: string;
+  amountCentavos: number;
+  externalPaymentRef: string | null;
+  verifiedBy: string | null;
+  verifiedAt: Date | null;
+  paidAt: Date | null;
+  notes: string | null;
+  updatedAt: Date;
+} {
+  const incomingStatus = String(incoming.status ?? existing.status);
+  const nextStatus = resolveStatusPrecedence(existing.status, incomingStatus, {
+    localUpdatedAt: existing.updatedAt,
+    remoteUpdatedAt: incoming.updatedAt,
+  });
+  const statusAdvanced = nextStatus !== existing.status;
+  const sameStatusRemoteWins =
+    incomingStatus === existing.status &&
+    resolveMutableLww(
+      { version: 1, updatedAt: existing.updatedAt, originNode: existing.originNode },
+      { version: 1, updatedAt: incoming.updatedAt, originNode: incoming.originNode }
+    ) === "remote";
+
+  if (!statusAdvanced && !sameStatusRemoteWins) {
+    return null;
+  }
+
+  const nextUpdatedAt =
+    incoming.updatedAt > existing.updatedAt ? incoming.updatedAt : existing.updatedAt;
+
+  if (incomingStatus === "VOIDED" || incomingStatus === "REFUNDED") {
+    return {
+      status: nextStatus,
+      amountCentavos: existing.amountCentavos,
+      externalPaymentRef: existing.externalPaymentRef,
+      verifiedBy: existing.verifiedBy,
+      verifiedAt: existing.verifiedAt,
+      paidAt: existing.paidAt,
+      notes: (incoming.notes as string | null) ?? existing.notes,
+      updatedAt: nextUpdatedAt,
+    };
+  }
+
+  const canOverwriteAmount =
+    incoming.amountCentavos !== undefined &&
+    (incomingStatus === "CONFIRMED" ||
+      !["CONFIRMED", "VOIDED", "REFUNDED"].includes(existing.status));
+
+  return {
+    status: nextStatus,
+    amountCentavos: canOverwriteAmount ? Number(incoming.amountCentavos) : existing.amountCentavos,
+    externalPaymentRef:
+      (incoming.externalPaymentRef as string | null) ?? existing.externalPaymentRef,
+    verifiedBy: (incoming.verifiedBy as string | null) ?? existing.verifiedBy,
+    verifiedAt: asNullableDate(incoming.verifiedAt) ?? existing.verifiedAt,
+    paidAt: asNullableDate(incoming.paidAt) ?? existing.paidAt,
+    notes: (incoming.notes as string | null) ?? existing.notes,
+    updatedAt: nextUpdatedAt,
+  };
+}
+
 /** Applies a single remote outbox event idempotently without re-emitting to sync_outbox. */
 export async function applyRemoteSyncEvent(
   tx: DbTx,
   event: SyncEventEnvelope
 ): Promise<{ status: "APPLIED" | "DUPLICATE_SKIPPED"; conflict: boolean }> {
+  if (event.schemaVersion !== SYNC_SCHEMA_VERSION) {
+    throw new HttpError(400, "Unsupported sync event schema version");
+  }
+  if (event.payload.id !== undefined && String(event.payload.id) !== event.entityId) {
+    throw new HttpError(400, "Sync payload id does not match event entityId");
+  }
+
   const applied = await tx
     .insert(syncInboxApplied)
     .values({
@@ -122,6 +214,38 @@ export async function applyRemoteSyncEvent(
   }
 
   const p = event.payload;
+  const targetId = String(p.id ?? event.entityId);
+  if (p._deleted === true) {
+    await tx
+      .insert(syncTombstones)
+      .values({
+        entityType: event.entityType,
+        entityId: targetId,
+        deletedAt: asDate(p.updatedAt, asDate(event.createdAt)),
+        originNode: event.originNode,
+      })
+      .onConflictDoUpdate({
+        target: [syncTombstones.entityType, syncTombstones.entityId],
+        set: {
+          deletedAt: sql`GREATEST(${syncTombstones.deletedAt}, excluded.deleted_at)`,
+        },
+      });
+  } else {
+    const [tombstone] = await tx
+      .select({ entityId: syncTombstones.entityId })
+      .from(syncTombstones)
+      .where(
+        and(
+          eq(syncTombstones.entityType, event.entityType),
+          eq(syncTombstones.entityId, targetId)
+        )
+      )
+      .limit(1);
+    if (tombstone) {
+      return { status: "APPLIED", conflict: false };
+    }
+  }
+
   let conflict = false;
 
   switch (event.entityType) {
@@ -557,23 +681,20 @@ export async function applyRemoteSyncEvent(
           createdAt: asDate(p.createdAt),
         });
       } else {
-        const nextStatus = resolveStatusPrecedence(existing[0].status, String(p.status ?? existing[0].status));
-        await tx
-          .update(donations)
-          .set({
-            status: nextStatus,
-            amountCentavos:
-              nextStatus === "CONFIRMED" && p.amountCentavos !== undefined
-                ? Number(p.amountCentavos)
-                : existing[0].amountCentavos,
-            externalPaymentRef: (p.externalPaymentRef as string | null) ?? existing[0].externalPaymentRef,
-            verifiedBy: (p.verifiedBy as string | null) ?? existing[0].verifiedBy,
-            verifiedAt: asNullableDate(p.verifiedAt) ?? existing[0].verifiedAt,
-            paidAt: asNullableDate(p.paidAt) ?? existing[0].paidAt,
-            notes: (p.notes as string | null) ?? existing[0].notes,
-            updatedAt: asDate(p.updatedAt),
-          })
-          .where(eq(donations.id, id));
+        const patch = computeDonationSyncUpdate(existing[0], {
+          status: p.status,
+          amountCentavos: p.amountCentavos,
+          externalPaymentRef: p.externalPaymentRef,
+          verifiedBy: p.verifiedBy,
+          verifiedAt: p.verifiedAt,
+          paidAt: p.paidAt,
+          notes: p.notes,
+          originNode: event.originNode,
+          updatedAt: asDate(p.updatedAt),
+        });
+        if (patch) {
+          await tx.update(donations).set(patch).where(eq(donations.id, id));
+        }
       }
       break;
     }

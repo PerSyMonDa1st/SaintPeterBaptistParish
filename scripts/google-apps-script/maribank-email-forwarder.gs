@@ -36,18 +36,21 @@ function extractHeadersFromRaw_(rawContent) {
   var lines = unfolded.split(/\r?\n/);
 
   var messageId = "";
-  var authResults = [];
+  var authResults = "";
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i];
-    if (/^message-id:/i.test(line)) {
+    if (!messageId && /^message-id:/i.test(line)) {
       messageId = line.replace(/^message-id:\s*/i, "").trim();
-    } else if (/^authentication-results:/i.test(line)) {
-      authResults.push(line.replace(/^authentication-results:\s*/i, "").trim());
+    } else if (!authResults && /^authentication-results:/i.test(line)) {
+      var candidate = line.replace(/^authentication-results:\s*/i, "").trim();
+      if (/^(?:mx\.)?google\.com(?:\s|;|$)/i.test(candidate)) {
+        authResults = candidate;
+      }
     }
   }
   return {
     messageId: messageId,
-    authResults: authResults.join("; "),
+    authResults: authResults,
   };
 }
 

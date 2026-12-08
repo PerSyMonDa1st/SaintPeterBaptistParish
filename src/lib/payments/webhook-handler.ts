@@ -6,6 +6,15 @@ import { uuidv7 } from "@/lib/ids";
 import type { VerifiedWebhookEvent } from "@/lib/payments";
 import { confirmPaidDonation, mapChannelToPaymentMethod } from "@/lib/payments/settlement";
 
+export function channelMatchesPaymentProvider(
+  channel: string,
+  provider: VerifiedWebhookEvent["provider"]
+): boolean {
+  if (provider === "paymongo") return channel.startsWith("PAYMONGO_");
+  if (provider === "xendit") return channel === "XENDIT";
+  return false;
+}
+
 export async function processVerifiedPaymentWebhook(
   tx: DbTx,
   event: VerifiedWebhookEvent
@@ -33,10 +42,22 @@ export async function processVerifiedPaymentWebhook(
   }
 
   const donationRows = event.donationId
-    ? await tx.select({ id: donations.id, channel: donations.channel }).from(donations).where(eq(donations.id, event.donationId)).limit(1)
+    ? await tx
+        .select({
+          id: donations.id,
+          channel: donations.channel,
+          amountCentavos: donations.amountCentavos,
+        })
+        .from(donations)
+        .where(eq(donations.id, event.donationId))
+        .limit(1)
     : event.externalPaymentRef
       ? await tx
-          .select({ id: donations.id, channel: donations.channel })
+          .select({
+            id: donations.id,
+            channel: donations.channel,
+            amountCentavos: donations.amountCentavos,
+          })
           .from(donations)
           .where(eq(donations.externalPaymentRef, event.externalPaymentRef))
           .limit(1)
@@ -44,6 +65,12 @@ export async function processVerifiedPaymentWebhook(
 
   const target = donationRows[0];
   if (!target) {
+    return { duplicate: false };
+  }
+  if (!channelMatchesPaymentProvider(target.channel, event.provider)) {
+    return { duplicate: false };
+  }
+  if (event.amountCentavos !== undefined && event.amountCentavos !== target.amountCentavos) {
     return { duplicate: false };
   }
 

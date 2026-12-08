@@ -45,16 +45,17 @@ const parishionerSchema = z.object({
   householdRole: z.string().trim().max(40).nullable().optional(),
 });
 
-function buildSearchCondition(q: string) {
+function buildSearchCondition(q: string, includePii = true) {
   const pattern = `%${escapeLike(q)}%`;
-  return or(
+  const nameConds = [
     ilike(parishioners.lastName, pattern),
     ilike(parishioners.firstName, pattern),
     sql`(${parishioners.firstName} || ' ' || ${parishioners.lastName}) ILIKE ${pattern}`,
     sql`(${parishioners.lastName} || ', ' || ${parishioners.firstName}) ILIKE ${pattern}`,
-    ilike(parishioners.email, pattern),
-    ilike(parishioners.phone, pattern)
-  );
+  ];
+  return includePii
+    ? or(...nameConds, ilike(parishioners.email, pattern), ilike(parishioners.phone, pattern))
+    : or(...nameConds);
 }
 
 export async function GET(req: NextRequest) {
@@ -82,10 +83,12 @@ export async function GET(req: NextRequest) {
     }
 
     if (hasCapability(user.role, "registry:own_ministry") && user.ministryId) {
-      const searchCond = q ? buildSearchCondition(q) : undefined;
-      const whereClause = searchCond
-        ? and(eq(ministryMemberships.ministryId, user.ministryId), searchCond)
-        : eq(ministryMemberships.ministryId, user.ministryId);
+      const searchCond = q ? buildSearchCondition(q, false) : undefined;
+      const baseCond = and(
+        eq(ministryMemberships.ministryId, user.ministryId),
+        eq(ministryMemberships.status, "ACTIVE")
+      );
+      const whereClause = searchCond ? and(baseCond, searchCond) : baseCond;
       const rows = await db
         .select({ parishioner: parishioners })
         .from(ministryMemberships)
@@ -93,7 +96,17 @@ export async function GET(req: NextRequest) {
         .where(whereClause)
         .orderBy(asc(parishioners.lastName), asc(parishioners.firstName))
         .limit(200);
-      return jsonOk({ parishioners: rows.map((r) => r.parishioner), canManage });
+      return jsonOk({
+        parishioners: rows.map(({ parishioner }) => ({
+          ...parishioner,
+          birthDate: null,
+          email: null,
+          phone: null,
+          familyId: null,
+          householdRole: null,
+        })),
+        canManage,
+      });
     }
 
     throw new HttpError(403, "Role not permitted to access parishioner directory");

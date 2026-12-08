@@ -6,6 +6,7 @@ import { staffUsers } from "@/db/schema/auth";
 import { verifyPassword } from "@/lib/auth/password";
 import { assertSameOrigin, buildSessionCookieOptions, createStaffSession } from "@/lib/auth/session";
 import { HttpError, jsonError } from "@/lib/http";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -17,6 +18,14 @@ export async function POST(req: NextRequest) {
     assertSameOrigin(req);
     const body = loginSchema.parse(await req.json());
     const normalizedEmail = body.email.trim().toLowerCase();
+
+    const accountRate = checkRateLimit(`login-email:${normalizedEmail}`, 10, 5 * 60_000);
+    if (!accountRate.allowed) {
+      return NextResponse.json(
+        { error: "Too many login attempts for this account. Please try again later." },
+        { status: 429, headers: { "Retry-After": String(accountRate.retryAfterSec) } }
+      );
+    }
 
     const rows = await getDb()
       .select()

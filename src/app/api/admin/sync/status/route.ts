@@ -14,8 +14,19 @@ export async function GET(req: NextRequest) {
     const db = getDb();
     const env = getEnv();
 
-    const checkpoints = await db.select().from(syncCheckpoints).limit(1);
-    const checkpoint = checkpoints[0] ?? null;
+    const checkpoints =
+      env.NODE_ORIGIN === "local"
+        ? await db.select().from(syncCheckpoints).where(eq(syncCheckpoints.peerId, "cloud-primary")).limit(1)
+        : [];
+    const fallbackCheckpoints =
+      checkpoints.length === 0
+        ? await db
+            .select()
+            .from(syncCheckpoints)
+            .orderBy(sql`${syncCheckpoints.lastSyncedAt} DESC NULLS LAST`)
+            .limit(1)
+        : checkpoints;
+    const checkpoint = fallbackCheckpoints[0] ?? null;
     const lastPushedSeqId = checkpoint?.lastPushedSeqId ?? 0;
 
     const [

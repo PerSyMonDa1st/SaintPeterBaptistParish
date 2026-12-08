@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import QRCode from "qrcode";
 import { parsePesosToCentavos } from "@/lib/finance/centavos";
 import { HttpError } from "@/lib/http";
@@ -73,9 +73,21 @@ export function verifyBankEmailWebhookHmac(
 }
 
 function extractEmailAddress(fromHeader: string): string {
-  const bracketMatch = /<([^<>]+)>/.exec(fromHeader);
-  const candidate = (bracketMatch ? bracketMatch[1] : fromHeader).trim().toLowerCase();
-  return candidate;
+  if (/[\r\n]/.test(fromHeader)) return "";
+  const brackets = fromHeader.match(/<[^<>]+>/g);
+  let candidate = "";
+  if (brackets && brackets.length > 1) {
+    return "";
+  } else if (brackets && brackets.length === 1) {
+    const outside = fromHeader.replace(brackets[0], "");
+    if (outside.includes("@") || outside.includes(",")) return "";
+    candidate = brackets[0].slice(1, -1).trim().toLowerCase();
+  } else {
+    const trimmed = fromHeader.trim();
+    if (/[;,\s]/.test(trimmed)) return "";
+    candidate = trimmed.toLowerCase();
+  }
+  return /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(candidate) ? candidate : "";
 }
 
 function domainMatchesAllowlist(domain: string, allowedDomains: string[]): boolean {
@@ -93,6 +105,7 @@ export function verifyBankEmailAuth(input: {
   allowedSender: string;
   allowedDkimDomains: string[];
   requireDkim: boolean;
+  trustedAuthServIds?: string[];
 }): { ok: true } | { ok: false; reason: string } {
   const sender = extractEmailAddress(input.from);
   if (!sender || sender !== input.allowedSender.trim().toLowerCase()) {
@@ -104,18 +117,50 @@ export function verifyBankEmailAuth(input: {
   }
 
   const unfolded = (input.authResults ?? "").replace(/\r?\n[ \t]+/g, " ");
-  if (!unfolded.trim()) {
+  const tokens = unfolded
+    .split(";")
+    .map((t) => t.trim())
+    .filter(Boolean);
+  if (tokens.length < 2) {
     return { ok: false, reason: "missing_auth_results" };
   }
 
-  const tokens = unfolded.split(";").map((t) => t.trim());
-  const hasSpfPass = tokens.some((t) => /\bspf=pass\b/i.test(t));
-  if (!hasSpfPass) {
+  const trustedIds = (input.trustedAuthServIds ?? ["mx.google.com", "google.com"])
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const authServId = tokens[0].split(/\s+/)[0].toLowerCase();
+  if (!trustedIds.includes(authServId)) {
+    return { ok: false, reason: "untrusted_authserv_id" };
+  }
+
+  const clauses = tokens.slice(1);
+  if (clauses.some((c) => !/^[a-z0-9-]+(?:\/\d+)?\s*=\s*[a-z0-9-]+/i.test(c))) {
+    return { ok: false, reason: "malformed_or_multiple_auth_results" };
+  }
+
+  if (clauses.some((c) => /^dmarc=(fail|permerror|temperror)\b/i.test(c))) {
+    return { ok: false, reason: "dmarc_failed" };
+  }
+  if (clauses.some((c) => /^spf=(fail|softfail|permerror|temperror|neutral)\b/i.test(c))) {
     return { ok: false, reason: "spf_not_passed" };
   }
 
-  const hasValidDkim = tokens.some((token) => {
-    if (!/\bdkim=pass\b/i.test(token)) return false;
+  const spfPassClauses = clauses.filter((t) => /^spf=pass\b/i.test(t));
+  if (spfPassClauses.length === 0) {
+    return { ok: false, reason: "spf_not_passed" };
+  }
+  const hasAlignedSpf = spfPassClauses.some((clause) => {
+    const mailfromDomain =
+      /\bsmtp\.mailfrom=(?:[^\s;@<>]*@)?([^\s;)>]+)/i.exec(clause)?.[1] ??
+      /\bdomain of\s+(?:[^\s;@<>]*@)?([^\s;)>]+)/i.exec(clause)?.[1];
+    return mailfromDomain ? domainMatchesAllowlist(mailfromDomain, input.allowedDkimDomains) : true;
+  });
+  if (!hasAlignedSpf) {
+    return { ok: false, reason: "spf_domain_not_verified" };
+  }
+
+  const hasValidDkim = clauses.some((token) => {
+    if (!/^dkim=pass\b/i.test(token)) return false;
     const dMatch = /\bheader\.d=([^\s;]+)/i.exec(token);
     const iMatch = /\bheader\.i=[^\s;@]*@([^\s;]+)/i.exec(token);
     const dkimDomain = dMatch?.[1] ?? iMatch?.[1] ?? "";
@@ -342,8 +387,22 @@ export async function generateMariBankQrPresentation(
   }
 }
 
+export function deriveScopedIdempotencyKey(
+  scope: "donation:maribank" | "mass:maribank" | "mass:gateway",
+  rawKey: string,
+  payloadFields: readonly (string | number | boolean | null | undefined)[]
+): string {
+  return createHash("sha256")
+    .update(JSON.stringify([scope, rawKey.trim(), ...payloadFields]), "utf8")
+    .digest("hex");
+}
+
 export function screenIntentionContent(text: string): { flagged: boolean; reason?: string } {
-  const normalized = text.trim();
+  const normalized = text
+    .replace(/[\u200B-\u200D\uFEFF\u00AD\u2060]/g, "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
   if (!normalized) return { flagged: false };
 
   if (/(?:https?:\/\/|www\.)\S+/i.test(normalized)) {

@@ -3,9 +3,10 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { syncCheckpoints } from "@/db/schema/sync";
-import { jsonError, jsonOk } from "@/lib/http";
+import { getEnv } from "@/lib/env";
+import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { applyRemoteSyncEvent, type SyncEventEnvelope } from "@/lib/sync/applier";
-import { verifySyncRequestHeaders } from "@/lib/sync/hmac";
+import { SYNC_SCHEMA_VERSION, verifySyncRequestHeaders } from "@/lib/sync/hmac";
 import "@/lib/sacraments/service";
 import "@/lib/masses/sync-applier";
 import "@/lib/facilities/sync-applier";
@@ -32,8 +33,33 @@ const pushSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const rawBody = await req.text();
-    verifySyncRequestHeaders(req.headers, "POST", req.nextUrl.pathname, rawBody);
+    const { nodeId: verifiedNodeId, schemaVersion } = verifySyncRequestHeaders(
+      req.headers,
+      "POST",
+      req.nextUrl.pathname,
+      rawBody
+    );
+    if (schemaVersion !== SYNC_SCHEMA_VERSION) {
+      throw new HttpError(400, "Unsupported sync schema version");
+    }
+
     const body = pushSchema.parse(JSON.parse(rawBody));
+    if (body.nodeId !== verifiedNodeId) {
+      throw new HttpError(403, "Sync body nodeId does not match authenticated X-Sync-Node-Id");
+    }
+
+    const expectedPeerOrigin = getEnv().NODE_ORIGIN === "cloud" ? "local" : "cloud";
+    for (const ev of body.events) {
+      if (ev.originNode !== expectedPeerOrigin) {
+        throw new HttpError(403, "Sync event originNode does not match peer origin");
+      }
+      if (ev.schemaVersion !== SYNC_SCHEMA_VERSION) {
+        throw new HttpError(400, "Unsupported sync event schema version");
+      }
+      if (ev.payload.id !== undefined && String(ev.payload.id) !== ev.entityId) {
+        throw new HttpError(400, "Sync payload id does not match event entityId");
+      }
+    }
 
     let appliedCount = 0;
     let duplicateCount = 0;
@@ -55,7 +81,7 @@ export async function POST(req: NextRequest) {
       await tx
         .insert(syncCheckpoints)
         .values({
-          peerId: body.nodeId,
+          peerId: verifiedNodeId,
           lastPushedSeqId: 0,
           lastPulledSeqId: ackedSeqId,
           lastSyncedAt: now,

@@ -14,7 +14,6 @@ import "@/lib/facilities/sync-applier";
 
 const reservationSchema = z.object({
   facilityId: z.string().uuid(),
-  ministryId: z.string().uuid().nullable().optional(),
   requesterName: z.string().trim().min(2).max(160),
   requesterEmail: z.string().email().nullable().optional(),
   requesterPhone: z
@@ -38,7 +37,13 @@ export async function POST(req: NextRequest) {
     const facRows = await db
       .select()
       .from(facilities)
-      .where(and(eq(facilities.id, body.facilityId), eq(facilities.isActive, true)))
+      .where(
+        and(
+          eq(facilities.id, body.facilityId),
+          eq(facilities.isActive, true),
+          eq(facilities.isPublicBookable, true)
+        )
+      )
       .limit(1);
     if (!facRows[0]) throw new HttpError(404, "Facility not found or inactive");
 
@@ -51,7 +56,7 @@ export async function POST(req: NextRequest) {
       id,
       trackingCode,
       facilityId: body.facilityId,
-      ministryId: body.ministryId ?? null,
+      ministryId: null,
       requesterName: body.requesterName,
       requesterEmail: body.requesterEmail ?? null,
       requesterPhone: body.requesterPhone,

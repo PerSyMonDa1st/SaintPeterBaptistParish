@@ -117,9 +117,16 @@ export class PayMongoAdapter implements PaymentGateway {
   verifyAndParseWebhook(rawBody: string, headers: Headers): VerifiedWebhookEvent {
     const sigHeader = headers.get("paymongo-signature");
     const env = getEnv();
-    const secret = env.PAYMONGO_WEBHOOK_SECRET;
+    const secret = env.PAYMONGO_WEBHOOK_SECRET?.trim();
     if (!secret || !sigHeader) {
       throw new HttpError(401, "Missing PayMongo webhook signature or secret");
+    }
+    if (
+      env.NODE_ENV === "production" &&
+      process.env.ALLOW_INSECURE_DEV_DEFAULTS !== "true" &&
+      /replace/i.test(secret)
+    ) {
+      throw new HttpError(503, "PayMongo webhook secret is not configured for production.");
     }
 
     const parts = Object.fromEntries(
@@ -153,12 +160,22 @@ export class PayMongoAdapter implements PaymentGateway {
           data?: {
             id?: string;
             attributes?: {
+              amount?: number;
+              payments?: Array<{ attributes?: { amount?: number } }>;
               metadata?: { donationId?: string };
             };
           };
         };
       };
     };
+
+    const rawAmount =
+      parsed.data.attributes.data?.attributes?.amount ??
+      parsed.data.attributes.data?.attributes?.payments?.[0]?.attributes?.amount;
+    const amountCentavos =
+      typeof rawAmount === "number" && Number.isSafeInteger(rawAmount) && rawAmount > 0
+        ? rawAmount
+        : undefined;
 
     const eventType = parsed.data.attributes.type;
     return {
@@ -167,6 +184,7 @@ export class PayMongoAdapter implements PaymentGateway {
       eventType,
       donationId: parsed.data.attributes.data?.attributes?.metadata?.donationId,
       externalPaymentRef: parsed.data.attributes.data?.id,
+      ...(amountCentavos !== undefined ? { amountCentavos } : {}),
       paid: eventType === "checkout_session.payment.paid" || eventType === "payment.paid",
       rawPayload: parsed as unknown as Record<string, unknown>,
     };

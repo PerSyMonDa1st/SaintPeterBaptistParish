@@ -100,6 +100,55 @@ describe.skipIf(!dbUrl)("US1 Giving & Finance PostgreSQL Integration", () => {
       // Verify append-only DELETE trigger blocks deletion
       await expect(db.delete(officialReceipts).where(eq(officialReceipts.id, receipts[0].id))).rejects.toThrow();
 
+      // Verify payment webhook refuses cross-channel settlement and amount mismatch
+      const manualId = uuidv7();
+      await db.insert(donations).values({
+        id: manualId,
+        trackingCode: generateTrackingCode(),
+        fundId,
+        donorName: "Manual Transfer Donor",
+        amountCentavos: 50000,
+        channel: "MANUAL_BANK_TRANSFER",
+        status: "PENDING_VERIFICATION",
+        originNode: "cloud",
+      });
+      const crossChannel = await db.transaction((tx) =>
+        processVerifiedPaymentWebhook(tx, {
+          provider: "paymongo",
+          providerEventId: `evt_${uuidv7()}`,
+          eventType: "payment.paid",
+          donationId: manualId,
+          amountCentavos: 50000,
+          paid: true,
+          rawPayload: { test: true },
+        })
+      );
+      expect(crossChannel.orNumber).toBeUndefined();
+
+      const amountMismatchDonationId = uuidv7();
+      await db.insert(donations).values({
+        id: amountMismatchDonationId,
+        trackingCode: generateTrackingCode(),
+        fundId,
+        donorName: "PayMongo Donor",
+        amountCentavos: 50000,
+        channel: "PAYMONGO_GCASH",
+        status: "PENDING_PAYMENT",
+        originNode: "cloud",
+      });
+      const mismatchRes = await db.transaction((tx) =>
+        processVerifiedPaymentWebhook(tx, {
+          provider: "paymongo",
+          providerEventId: `evt_${uuidv7()}`,
+          eventType: "payment.paid",
+          donationId: amountMismatchDonationId,
+          amountCentavos: 100,
+          paid: true,
+          rawPayload: { test: true },
+        })
+      );
+      expect(mismatchRes.orNumber).toBeUndefined();
+
       // Keep HMAC helper import exercised
       expect(createHmac("sha256", "k").update("v").digest("hex")).toHaveLength(64);
     });

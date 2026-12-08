@@ -144,6 +144,17 @@ export function assertProductionEnvSafe(env: AppEnv): void {
   if (env.NODE_ORIGIN === "cloud" && !env.APP_BASE_URL.startsWith("https://")) {
     failures.push("APP_BASE_URL must use https:// when NODE_ORIGIN=cloud in production");
   }
+  if (env.NODE_ORIGIN === "local" && !env.APP_BASE_URL.startsWith("https://")) {
+    const hostname = new URL(env.APP_BASE_URL).hostname.toLowerCase();
+    if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(hostname)) {
+      failures.push(
+        "APP_BASE_URL must use https:// for non-loopback local-office deployments in production"
+      );
+    }
+  }
+  if (env.CLOUD_SYNC_BASE_URL && !env.CLOUD_SYNC_BASE_URL.startsWith("https://")) {
+    failures.push("CLOUD_SYNC_BASE_URL must use https:// in production");
+  }
   if (env.CRON_SECRET && env.CRON_SECRET.startsWith("replace-with-")) {
     failures.push("CRON_SECRET must be set to a unique production secret");
   }
@@ -152,6 +163,12 @@ export function assertProductionEnvSafe(env: AppEnv): void {
     env.BANK_EMAIL_WEBHOOK_SECRET.startsWith("replace-with-")
   ) {
     failures.push("BANK_EMAIL_WEBHOOK_SECRET must be set to a unique production secret");
+  }
+  if (env.PAYMONGO_WEBHOOK_SECRET && /replace/i.test(env.PAYMONGO_WEBHOOK_SECRET)) {
+    failures.push("PAYMONGO_WEBHOOK_SECRET must not use a placeholder value in production");
+  }
+  if (env.XENDIT_WEBHOOK_TOKEN && /replace/i.test(env.XENDIT_WEBHOOK_TOKEN)) {
+    failures.push("XENDIT_WEBHOOK_TOKEN must not use a placeholder value in production");
   }
 
   if (failures.length > 0) {

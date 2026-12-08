@@ -57,9 +57,17 @@ export class XenditAdapter implements PaymentGateway {
 
   verifyAndParseWebhook(rawBody: string, headers: Headers): VerifiedWebhookEvent {
     const token = headers.get("x-callback-token");
-    const expected = getEnv().XENDIT_WEBHOOK_TOKEN;
+    const env = getEnv();
+    const expected = env.XENDIT_WEBHOOK_TOKEN?.trim();
     if (!expected || !token) {
       throw new HttpError(401, "Missing Xendit webhook callback token");
+    }
+    if (
+      env.NODE_ENV === "production" &&
+      process.env.ALLOW_INSECURE_DEV_DEFAULTS !== "true" &&
+      /replace/i.test(expected)
+    ) {
+      throw new HttpError(503, "Xendit webhook token is not configured for production.");
     }
     const a = Buffer.from(token);
     const b = Buffer.from(expected);
@@ -71,13 +79,21 @@ export class XenditAdapter implements PaymentGateway {
       id: string;
       external_id?: string;
       status?: string;
+      paid_amount?: number;
+      amount?: number;
     };
+    const rawPesos = parsed.paid_amount ?? parsed.amount;
+    const amountCentavos =
+      typeof rawPesos === "number" && Number.isFinite(rawPesos) && rawPesos > 0
+        ? Math.round(rawPesos * 100)
+        : undefined;
     return {
       provider: "xendit",
       providerEventId: parsed.id,
       eventType: `invoice.${String(parsed.status ?? "unknown").toLowerCase()}`,
       donationId: parsed.external_id,
       externalPaymentRef: parsed.id,
+      ...(amountCentavos !== undefined ? { amountCentavos } : {}),
       paid: parsed.status === "PAID" || parsed.status === "SETTLED",
       rawPayload: parsed as unknown as Record<string, unknown>,
     };

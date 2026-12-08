@@ -1,8 +1,8 @@
 import { NextRequest } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { donations, funds } from "@/db/schema/finance";
+import { donations, funds, inboundBankCredits } from "@/db/schema/finance";
 import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
@@ -11,6 +11,7 @@ import { postLedgerEntry } from "@/lib/finance/ledger";
 import { issueOfficialReceipt } from "@/lib/finance/receipts";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { enqueueNotification } from "@/lib/notifications/enqueue";
+import { normalizeBankReference } from "@/lib/payments/maribank-email";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 
 const idParamSchema = z.string().uuid("Invalid donation ID");
@@ -51,6 +52,45 @@ export async function POST(
       if (!donation) throw new HttpError(404, "Donation not found");
       if (donation.status !== "PENDING_VERIFICATION") {
         throw new HttpError(409, `Donation is already in status ${donation.status}`);
+      }
+
+      if (body.decision === "CONFIRMED" && donation.externalPaymentRef?.trim()) {
+        const normalizedRef = normalizeBankReference(donation.externalPaymentRef);
+        const [duplicateConfirmed] = await tx
+          .select({ id: donations.id })
+          .from(donations)
+          .where(
+            and(
+              eq(donations.status, "CONFIRMED"),
+              ne(donations.id, donation.id),
+              sql`upper(regexp_replace(coalesce(${donations.externalPaymentRef}, ''), '[[:space:]]+', '', 'g')) = ${normalizedRef}`
+            )
+          )
+          .limit(1);
+        if (duplicateConfirmed) {
+          throw new HttpError(409, "That bank transfer reference has already been confirmed on another donation.");
+        }
+
+        const [credit] = await tx
+          .select()
+          .from(inboundBankCredits)
+          .where(eq(inboundBankCredits.referenceNo, normalizedRef))
+          .for("update")
+          .limit(1);
+        if (credit && credit.status === "MATCHED" && credit.matchedDonationId !== donation.id) {
+          throw new HttpError(409, "That bank transfer reference was already matched to another donation.");
+        }
+        if (credit && credit.status === "UNMATCHED") {
+          await tx
+            .update(inboundBankCredits)
+            .set({
+              status: "MATCHED",
+              matchedDonationId: donation.id,
+              matchedAt: now,
+              matchMethod: "MANUAL",
+            })
+            .where(eq(inboundBankCredits.id, credit.id));
+        }
       }
 
       const nextNotes = body.reason

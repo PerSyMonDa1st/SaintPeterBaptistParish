@@ -4,11 +4,11 @@ const STATUS_PRECEDENCE: Record<string, number> = {
   VOIDED: 100,
   REVOKED: 100,
   REFUNDED: 95,
+  COMPLETED: 92,
+  OFFERED: 92,
   CANCELLED: 90,
   DECLINED: 90,
   REJECTED: 90,
-  COMPLETED: 85,
-  OFFERED: 85,
   DEPOSITED: 80,
   CONFIRMED: 75,
   APPROVED: 70,
@@ -22,6 +22,18 @@ const STATUS_PRECEDENCE: Record<string, number> = {
   PENDING_APPROVAL: 20,
   AWAITING_PAYMENT: 15,
 };
+
+const PAYMENT_STATUS_RANK: Record<string, number> = {
+  NOT_REQUIRED: 0,
+  PENDING_PAYMENT: 10,
+  EXPIRED: 20,
+  PAID: 30,
+  REFUNDED: 40,
+  VOIDED: 50,
+};
+
+const SLOT_LOCKED_STATUSES = new Set(["APPROVED", "COMPLETED"]);
+const SLOT_CLEARED_STATUSES = new Set(["CANCELLED", "DECLINED"]);
 
 export function resolveStatusPrecedence(
   localStatus: string,
@@ -67,4 +79,33 @@ export function resolveMutableLww(
     return remoteMs > localMs ? "remote" : "local";
   }
   return local.originNode === "local" ? "local" : "remote";
+}
+
+export function resolvePaymentStatusPrecedence(
+  localPaymentStatus: string,
+  remotePaymentStatus: string
+): string {
+  const localRank = PAYMENT_STATUS_RANK[localPaymentStatus] ?? 0;
+  const remoteRank = PAYMENT_STATUS_RANK[remotePaymentStatus] ?? 0;
+  return remoteRank > localRank ? remotePaymentStatus : localPaymentStatus;
+}
+
+export function resolveBookingSlotSide(input: {
+  localStatus: string;
+  remoteStatus: string;
+  nextStatus: string;
+  lwwWinner: "local" | "remote";
+}): "clear" | "local" | "remote" {
+  if (SLOT_CLEARED_STATUSES.has(input.nextStatus)) {
+    return "clear";
+  }
+  if (SLOT_LOCKED_STATUSES.has(input.nextStatus)) {
+    if (input.localStatus === "COMPLETED") return "local";
+    const localLocked = SLOT_LOCKED_STATUSES.has(input.localStatus);
+    const remoteLocked = SLOT_LOCKED_STATUSES.has(input.remoteStatus);
+    if (remoteLocked && !localLocked) return "remote";
+    if (localLocked && !remoteLocked) return "local";
+    return input.lwwWinner;
+  }
+  return input.lwwWinner;
 }

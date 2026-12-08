@@ -45,9 +45,32 @@ const SEED_IDS = {
   superAdmin: "01900000-0000-7000-8000-000000000099",
 } as const;
 
+export function resolveSeedAdminPassword(
+  nodeEnv: string,
+  rawPassword: string | undefined,
+  allowInsecureDefaults = false
+): string {
+  const trimmed = rawPassword?.trim() ?? "";
+  if (nodeEnv === "production" && !allowInsecureDefaults) {
+    if (
+      !trimmed ||
+      trimmed === "ChangeMe123!" ||
+      /replace/i.test(trimmed) ||
+      trimmed.length < 12
+    ) {
+      throw new Error(
+        "SEED_ADMIN_PASSWORD must be set to a strong non-default password (>= 12 chars) in production."
+      );
+    }
+    return trimmed;
+  }
+  return trimmed || "ChangeMe123!";
+}
+
 async function seed() {
+  const env = getEnv();
   const db = getDb();
-  const originNode = getEnv().NODE_ORIGIN;
+  const originNode = env.NODE_ORIGIN;
 
   const defaultFunds = [
     { id: SEED_IDS.funds.GEN, code: "GEN", name: "General Parish Fund", description: "Day-to-day parish operations" },
@@ -155,7 +178,11 @@ async function seed() {
     ])
     .onConflictDoNothing({ target: massSchedules.id });
 
-  const adminPass = process.env.SEED_ADMIN_PASSWORD || "ChangeMe123!";
+  const adminPass = resolveSeedAdminPassword(
+    env.NODE_ENV,
+    process.env.SEED_ADMIN_PASSWORD,
+    process.env.ALLOW_INSECURE_DEV_DEFAULTS === "true"
+  );
   await db
     .insert(staffUsers)
     .values({
@@ -277,7 +304,9 @@ async function seed() {
   await getPool().end();
 }
 
-seed().catch((err) => {
-  console.error("Seed failed:", err);
-  process.exit(1);
-});
+if (require.main === module) {
+  seed().catch((err) => {
+    console.error("Seed failed:", err);
+    process.exit(1);
+  });
+}

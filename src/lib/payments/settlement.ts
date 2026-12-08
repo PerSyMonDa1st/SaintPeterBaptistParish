@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
 import type { DbTx } from "@/db";
 import type { NodeOrigin } from "@/db/schema/common";
 import { donations, funds, inboundBankCredits, officialReceipts } from "@/db/schema/finance";
@@ -11,6 +11,9 @@ import { extractPgCode, HttpError } from "@/lib/http";
 import { enqueueNotification } from "@/lib/notifications/enqueue";
 import { normalizeBankReference, screenIntentionContent } from "@/lib/payments/maribank-email";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
+
+export const RECENTLY_EXPIRED_GRACE_MS = 15 * 60_000;
+export const MAX_ACTIVE_MARIBANK_SESSIONS_PER_EMAIL = 3;
 
 export function mapChannelToPaymentMethod(channel: string): ReceiptPaymentMethod {
   if (channel === "MARIBANK_QRPH" || channel.includes("QRPH")) return "QRPH";
@@ -144,13 +147,38 @@ export async function insertUniqueMariBankDonation(
     throw new HttpError(400, "Amount is outside allowed limits for QR Ph verification");
   }
 
+  const normalizedEmail = params.donorEmail?.trim().toLowerCase();
+  if (normalizedEmail) {
+    const activeForEmail = await tx
+      .select({ id: donations.id })
+      .from(donations)
+      .where(
+        and(
+          eq(donations.channel, "MARIBANK_QRPH"),
+          eq(donations.status, "PENDING_PAYMENT"),
+          sql`lower(${donations.donorEmail}) = ${normalizedEmail}`
+        )
+      )
+      .limit(MAX_ACTIVE_MARIBANK_SESSIONS_PER_EMAIL);
+    if (activeForEmail.length >= MAX_ACTIVE_MARIBANK_SESSIONS_PER_EMAIL) {
+      throw new HttpError(
+        429,
+        "You already have several pending payment sessions. Please complete or wait for an existing session to expire."
+      );
+    }
+  }
+
+  const recentlyExpiredCutoff = new Date(now.getTime() - RECENTLY_EXPIRED_GRACE_MS);
   const occupiedRows = await tx
     .select({ amountCentavos: donations.amountCentavos })
     .from(donations)
     .where(
       and(
         eq(donations.channel, "MARIBANK_QRPH"),
-        eq(donations.status, "PENDING_PAYMENT"),
+        or(
+          eq(donations.status, "PENDING_PAYMENT"),
+          and(eq(donations.status, "EXPIRED"), gte(donations.expiresAt, recentlyExpiredCutoff))
+        ),
         gte(donations.amountCentavos, params.baseAmountCentavos + 1),
         lte(donations.amountCentavos, params.baseAmountCentavos + 199)
       )
@@ -473,58 +501,62 @@ export async function reconcileInboundCredit(
   }
 
   const now = new Date();
+  const normalizedRef = normalizeBankReference(credit.referenceNo);
+
+  // 0. Consume credits whose reference was already manually confirmed
+  const [alreadyConfirmed] = await tx
+    .select({ id: donations.id, trackingCode: donations.trackingCode })
+    .from(donations)
+    .where(
+      and(
+        eq(donations.status, "CONFIRMED"),
+        sql`upper(regexp_replace(coalesce(${donations.externalPaymentRef}, ''), '[[:space:]]+', '', 'g')) = ${normalizedRef}`
+      )
+    )
+    .limit(1);
+  if (alreadyConfirmed) {
+    await tx
+      .update(inboundBankCredits)
+      .set({
+        status: "MATCHED",
+        matchedDonationId: alreadyConfirmed.id,
+        matchedAt: now,
+        matchMethod: "MANUAL",
+      })
+      .where(eq(inboundBankCredits.id, credit.id));
+    return {
+      matched: true,
+      donationId: alreadyConfirmed.id,
+      trackingCode: alreadyConfirmed.trackingCode,
+    };
+  }
+
   const minCreatedSlackMs = 2 * 60_000;
   const maxCreatedBeforeTx = new Date(credit.transactionAt.getTime() + minCreatedSlackMs);
   const minExpiresAfterTx = new Date(credit.transactionAt.getTime() - 10 * 60_000);
+  const recentlyExpiredCutoff = new Date(now.getTime() - RECENTLY_EXPIRED_GRACE_MS);
+  const expiredMinCutoff = new Date(credit.transactionAt.getTime() - 5 * 60_000);
 
   let targetDonationId: string | null = null;
   let matchMethod: "EXACT_AMOUNT" | "REFERENCE_CLAIM" = "EXACT_AMOUNT";
   let allowExpired = false;
 
-  // 1. Active MARIBANK_QRPH PENDING_PAYMENT matching unique amountCentavos within window
-  const activeMatches = await tx
-    .select({ id: donations.id })
-    .from(donations)
-    .where(
-      and(
-        eq(donations.channel, "MARIBANK_QRPH"),
-        eq(donations.status, "PENDING_PAYMENT"),
-        eq(donations.amountCentavos, credit.amountCentavos),
-        lte(donations.createdAt, maxCreatedBeforeTx),
-        gte(donations.expiresAt, minExpiresAfterTx)
-      )
-    )
-    .limit(2);
-
-  if (activeMatches.length === 1) {
-    targetDonationId = activeMatches[0].id;
-    matchMethod = "EXACT_AMOUNT";
-  }
-
-  // 2. Fallback: PENDING_VERIFICATION donation with matching normalized externalPaymentRef
-  if (!targetDonationId) {
-    const normalizedRef = normalizeBankReference(credit.referenceNo);
-    const refMatches = await tx
+  // 1. Active vs recently-EXPIRED MARIBANK_QRPH matching unique amountCentavos within window
+  const [activeMatches, expiredMatches] = await Promise.all([
+    tx
       .select({ id: donations.id })
       .from(donations)
       .where(
         and(
-          eq(donations.status, "PENDING_VERIFICATION"),
-          sql`upper(regexp_replace(coalesce(${donations.externalPaymentRef}, ''), '\s+', '', 'g')) = ${normalizedRef}`
+          eq(donations.channel, "MARIBANK_QRPH"),
+          eq(donations.status, "PENDING_PAYMENT"),
+          eq(donations.amountCentavos, credit.amountCentavos),
+          lte(donations.createdAt, maxCreatedBeforeTx),
+          gte(donations.expiresAt, minExpiresAfterTx)
         )
       )
-      .limit(2);
-    if (refMatches.length === 1) {
-      targetDonationId = refMatches[0].id;
-      matchMethod = "REFERENCE_CLAIM";
-    }
-  }
-
-  // 3. Single unambiguous recently-EXPIRED MARIBANK_QRPH donation (expired <= 15m ago)
-  if (!targetDonationId) {
-    const recentlyExpiredCutoff = new Date(now.getTime() - 15 * 60_000);
-    const expiredMinCutoff = new Date(credit.transactionAt.getTime() - 5 * 60_000);
-    const expiredMatches = await tx
+      .limit(2),
+    tx
       .select({ id: donations.id })
       .from(donations)
       .where(
@@ -538,13 +570,39 @@ export async function reconcileInboundCredit(
         )
       )
       .orderBy(desc(donations.createdAt))
-      .limit(2);
+      .limit(2),
+  ]);
 
-    if (expiredMatches.length === 1) {
-      targetDonationId = expiredMatches[0].id;
-      matchMethod = "EXACT_AMOUNT";
-      allowExpired = true;
+  if (activeMatches.length === 1 && expiredMatches.length === 0) {
+    targetDonationId = activeMatches[0].id;
+    matchMethod = "EXACT_AMOUNT";
+  }
+
+  // 2. Fallback: MANUAL_BANK_TRANSFER PENDING_VERIFICATION donation with matching normalized externalPaymentRef & exact amount
+  if (!targetDonationId) {
+    const refMatches = await tx
+      .select({ id: donations.id })
+      .from(donations)
+      .where(
+        and(
+          eq(donations.channel, "MANUAL_BANK_TRANSFER"),
+          eq(donations.status, "PENDING_VERIFICATION"),
+          eq(donations.amountCentavos, credit.amountCentavos),
+          sql`upper(regexp_replace(coalesce(${donations.externalPaymentRef}, ''), '[[:space:]]+', '', 'g')) = ${normalizedRef}`
+        )
+      )
+      .limit(2);
+    if (refMatches.length === 1) {
+      targetDonationId = refMatches[0].id;
+      matchMethod = "REFERENCE_CLAIM";
     }
+  }
+
+  // 3. Single unambiguous recently-EXPIRED MARIBANK_QRPH donation (expired <= 15m ago)
+  if (!targetDonationId && activeMatches.length === 0 && expiredMatches.length === 1) {
+    targetDonationId = expiredMatches[0].id;
+    matchMethod = "EXACT_AMOUNT";
+    allowExpired = true;
   }
 
   if (!targetDonationId) {
@@ -709,6 +767,20 @@ export async function claimPaymentByReference(
 
   if (credit.status !== "UNMATCHED") {
     throw new HttpError(409, "That transfer reference is not eligible for automatic claim.");
+  }
+
+  const [confirmedWithRef] = await tx
+    .select({ id: donations.id })
+    .from(donations)
+    .where(
+      and(
+        eq(donations.status, "CONFIRMED"),
+        sql`upper(regexp_replace(coalesce(${donations.externalPaymentRef}, ''), '[[:space:]]+', '', 'g')) = ${normalizedRef}`
+      )
+    )
+    .limit(1);
+  if (confirmedWithRef && confirmedWithRef.id !== donation.id) {
+    throw new HttpError(409, "That reference number has already been claimed by another transaction.");
   }
 
   const now = new Date();

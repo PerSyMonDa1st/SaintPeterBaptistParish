@@ -6,6 +6,7 @@ import { emitOutboxEvent } from "@/lib/sync/outbox";
 import { createEmailProvider, renderEmailTemplate } from "./providers";
 
 const MAX_ATTEMPTS = 5;
+export const NOTIFICATION_BACKOFF_BASE_SECONDS = 30;
 
 interface ClaimedNotificationRow {
   id: string;
@@ -31,7 +32,14 @@ export async function processNotificationOutboxOnce(
         WHERE channel = 'EMAIL'
           AND attempt_count < $1
           AND (
-            status = 'PENDING'
+            (
+              status = 'PENDING'
+              AND (
+                attempt_count = 0
+                OR claimed_at IS NULL
+                OR claimed_at <= now() - (power(2, LEAST(attempt_count, 5)) * interval '30 seconds')
+              )
+            )
             OR (status = 'SENDING' AND (claimed_at IS NULL OR claimed_at < now() - interval '5 minutes'))
           )
         ORDER BY created_at ASC
@@ -113,7 +121,7 @@ export async function processNotificationOutboxOnce(
             .set({
               attemptCount: nextAttempts,
               status: nextStatus,
-              claimedAt: null,
+              claimedAt: nextStatus === "PENDING" ? new Date() : null,
               lastError: errorMsg,
             })
             .where(eq(notificationOutbox.id, item.id))

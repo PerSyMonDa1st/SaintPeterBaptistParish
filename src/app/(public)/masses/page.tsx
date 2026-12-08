@@ -102,11 +102,16 @@ export default function PublicMassesPage() {
   const [requestedByName, setRequestedByName] = useState("");
   const [requestedByEmail, setRequestedByEmail] = useState("");
   const [stipendPesos, setStipendPesos] = useState("0");
-  const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
-    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID()
-      : `mass-${Date.now()}`
-  );
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(() => {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
+    }
+    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    }
+    return `mass-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`.slice(0, 32);
+  });
   const [paymentSession, setPaymentSession] = useState<MariBankPaymentSession | null>(null);
   const [result, setResult] = useState<{ trackingCode: string; hadStipend: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);

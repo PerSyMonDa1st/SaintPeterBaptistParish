@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
     const fundRows = await db
       .select()
       .from(funds)
-      .where(and(eq(funds.id, body.fundId), eq(funds.isActive, true)))
+      .where(and(eq(funds.id, body.fundId), eq(funds.isActive, true), eq(funds.isPublicGivingEnabled, true)))
       .limit(1);
     const fund = fundRows[0];
     if (!fund) {

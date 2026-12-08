@@ -1,5 +1,6 @@
 import {
   CreateBucketCommand,
+  DeleteObjectCommand,
   GetObjectCommand,
   HeadBucketCommand,
   HeadObjectCommand,
@@ -81,6 +82,15 @@ export async function getObjectBytes(key: string): Promise<Buffer> {
   if (!res.Body) throw new Error(`Missing object body for key ${key}`);
   const bytes = await res.Body.transformToByteArray();
   return Buffer.from(bytes);
+}
+
+export async function deleteObjectBytes(key: string): Promise<void> {
+  await getS3Client().send(
+    new DeleteObjectCommand({
+      Bucket: getEnv().S3_BUCKET,
+      Key: key,
+    })
+  );
 }
 
 export async function headObjectExists(key: string): Promise<boolean> {

@@ -155,7 +155,7 @@ export async function getPublicFundsWithProgress(db: AppDb): Promise<PublicFunds
       .select({
         fundId: donations.fundId,
         status: donations.status,
-        totalCentavos: sql<number>`COALESCE(SUM(${donations.amountCentavos}), 0)::bigint`,
+        totalCentavos: sql<number>`LEAST(COALESCE(SUM(${donations.amountCentavos}), 0), 9007199254740991)::bigint`,
         count: sql<number>`COUNT(*)::int`,
       })
       .from(donations)
@@ -165,7 +165,7 @@ export async function getPublicFundsWithProgress(db: AppDb): Promise<PublicFunds
       .select({
         fundId: pledges.fundId,
         count: sql<number>`COUNT(*)::int`,
-        totalCentavos: sql<number>`COALESCE(SUM(${pledges.amountCentavos}), 0)::bigint`,
+        totalCentavos: sql<number>`LEAST(COALESCE(SUM(${pledges.amountCentavos}), 0), 9007199254740991)::bigint`,
       })
       .from(pledges)
       .where(eq(pledges.status, "ACTIVE"))

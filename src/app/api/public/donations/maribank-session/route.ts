@@ -7,8 +7,14 @@ import { getEnv } from "@/lib/env";
 import { MAX_CENTAVOS } from "@/lib/finance/centavos";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { generateTrackingCode, uuidv7 } from "@/lib/ids";
-import { generateMariBankQrPresentation } from "@/lib/payments/maribank-email";
-import { insertUniqueMariBankDonation } from "@/lib/payments/settlement";
+import {
+  deriveScopedIdempotencyKey,
+  generateMariBankQrPresentation,
+} from "@/lib/payments/maribank-email";
+import {
+  expireStaleMariBankSessions,
+  insertUniqueMariBankDonation,
+} from "@/lib/payments/settlement";
 
 const sessionSchema = z.object({
   fundId: z.string().uuid(),
@@ -27,7 +33,7 @@ const sessionSchema = z.object({
     .min(100)
     .max(MAX_CENTAVOS - 200),
   notes: z.string().trim().max(500).nullable().optional(),
-  idempotencyKey: z.string().trim().min(8).max(64).nullable().optional(),
+  idempotencyKey: z.string().trim().min(16).max(64).nullable().optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -39,22 +45,44 @@ export async function POST(req: NextRequest) {
     const fundRows = await db
       .select()
       .from(funds)
-      .where(and(eq(funds.id, body.fundId), eq(funds.isActive, true)))
+      .where(and(eq(funds.id, body.fundId), eq(funds.isActive, true), eq(funds.isPublicGivingEnabled, true)))
       .limit(1);
     if (!fundRows[0]) {
       throw new HttpError(404, "Selected parish fund was not found or is inactive");
     }
 
-    if (body.idempotencyKey) {
+    const normalizedDonorName = body.isAnonymous ? "Anonymous" : body.donorName;
+    const scopedIdempotencyKey = body.idempotencyKey
+      ? deriveScopedIdempotencyKey("donation:maribank", body.idempotencyKey, [
+          body.fundId,
+          body.baseAmountCentavos,
+          normalizedDonorName,
+          body.donorEmail ?? null,
+          body.donorPhone ?? null,
+          body.isAnonymous,
+          body.notes ?? null,
+        ])
+      : null;
+
+    if (scopedIdempotencyKey) {
       const existingRows = await db
         .select()
         .from(donations)
-        .where(eq(donations.idempotencyKey, body.idempotencyKey))
+        .where(eq(donations.idempotencyKey, scopedIdempotencyKey))
         .limit(1);
       const existing = existingRows[0];
       if (existing) {
+        const now = new Date();
+        const isExpiredByTime =
+          existing.status === "PENDING_PAYMENT" &&
+          existing.expiresAt !== null &&
+          existing.expiresAt <= now;
+        if (isExpiredByTime) {
+          await db.transaction((tx) => expireStaleMariBankSessions(tx, now));
+        }
+        const effectiveStatus = isExpiredByTime ? "EXPIRED" : existing.status;
         const qr =
-          existing.status === "PENDING_PAYMENT"
+          effectiveStatus === "PENDING_PAYMENT"
             ? await generateMariBankQrPresentation(
                 existing.amountCentavos,
                 env.MARIBANK_QRPH_BASE_PAYLOAD
@@ -65,7 +93,7 @@ export async function POST(req: NextRequest) {
           {
             donationId: existing.id,
             trackingCode: existing.trackingCode,
-            status: existing.status,
+            status: effectiveStatus,
             baseAmountCentavos: existing.baseAmountCentavos ?? existing.amountCentavos,
             amountCentavos: existing.amountCentavos,
             expiresAt: existing.expiresAt ? existing.expiresAt.toISOString() : null,
@@ -87,12 +115,12 @@ export async function POST(req: NextRequest) {
         id: donationId,
         trackingCode,
         fundId: body.fundId,
-        donorName: body.isAnonymous ? "Anonymous" : body.donorName,
+        donorName: normalizedDonorName,
         donorEmail: body.donorEmail ?? null,
         donorPhone: body.donorPhone ?? null,
         isAnonymous: body.isAnonymous,
         baseAmountCentavos: body.baseAmountCentavos,
-        idempotencyKey: body.idempotencyKey ?? null,
+        idempotencyKey: scopedIdempotencyKey,
         notes: body.notes ?? null,
         originNode: env.NODE_ORIGIN,
         expiresAt,

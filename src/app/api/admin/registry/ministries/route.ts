@@ -97,13 +97,10 @@ export async function POST(req: NextRequest) {
     const now = new Date();
 
     if (raw?.kind === "MEMBERSHIP") {
-      const body = membershipSchema.parse(raw);
-      const canManageAll = hasCapability(user.role, "registry:manage");
-      const canOwn =
-        hasCapability(user.role, "registry:own_ministry") && user.ministryId === body.ministryId;
-      if (!canManageAll && !canOwn) {
-        throw new HttpError(403, "Not permitted to assign members to this ministry");
+      if (!hasCapability(user.role, "registry:manage")) {
+        throw new HttpError(403, "Only parish admin or secretary may enroll parishioners into ministries");
       }
+      const body = membershipSchema.parse(raw);
 
       const [minRow, parRow] = await Promise.all([
         db

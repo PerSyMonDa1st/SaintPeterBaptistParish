@@ -1,5 +1,6 @@
+import { sql } from "drizzle-orm";
 import type { DbTx } from "@/db";
-import { syncOutbox } from "@/db/schema/sync";
+import { syncOutbox, syncTombstones } from "@/db/schema/sync";
 import type { NodeOrigin } from "@/db/schema/common";
 import { uuidv7 } from "@/lib/ids";
 import { getEnv } from "@/lib/env";
@@ -28,4 +29,25 @@ export async function emitOutboxEvent(tx: DbTx, input: EmitOutboxInput): Promise
     schemaVersion: input.schemaVersion ?? 1,
     payload: input.payload,
   });
+
+  if (input.payload._deleted === true) {
+    const rawUpdatedAt =
+      typeof input.payload.updatedAt === "string" || input.payload.updatedAt instanceof Date
+        ? new Date(input.payload.updatedAt)
+        : new Date();
+    await tx
+      .insert(syncTombstones)
+      .values({
+        entityType: input.entityType,
+        entityId: input.entityId,
+        deletedAt: Number.isNaN(rawUpdatedAt.getTime()) ? new Date() : rawUpdatedAt,
+        originNode,
+      })
+      .onConflictDoUpdate({
+        target: [syncTombstones.entityType, syncTombstones.entityId],
+        set: {
+          deletedAt: sql`GREATEST(${syncTombstones.deletedAt}, excluded.deleted_at)`,
+        },
+      });
+  }
 }

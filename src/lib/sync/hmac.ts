@@ -9,10 +9,12 @@ export function buildSyncCanonicalString(
   method: string,
   path: string,
   timestampSec: string,
-  rawBody: string
+  rawBody: string,
+  nodeId = "",
+  schemaVersion = String(SYNC_SCHEMA_VERSION)
 ): string {
   const bodyHash = createHash("sha256").update(rawBody).digest("hex");
-  return `${method.toUpperCase()}\n${path}\n${timestampSec}\n${bodyHash}`;
+  return `${method.toUpperCase()}\n${path}\n${timestampSec}\n${nodeId}\n${schemaVersion}\n${bodyHash}`;
 }
 
 export function signSyncRequest(
@@ -23,12 +25,13 @@ export function signSyncRequest(
   timestampSec = Math.floor(Date.now() / 1000).toString(),
   secret = getEnv().SYNC_SHARED_SECRET
 ): Record<string, string> {
-  const canonical = buildSyncCanonicalString(method, path, timestampSec, rawBody);
+  const versionStr = String(SYNC_SCHEMA_VERSION);
+  const canonical = buildSyncCanonicalString(method, path, timestampSec, rawBody, nodeId, versionStr);
   const signature = createHmac("sha256", secret).update(canonical).digest("hex");
   return {
     "X-Sync-Node-Id": nodeId,
     "X-Sync-Timestamp": timestampSec,
-    "X-Sync-Schema-Version": String(SYNC_SCHEMA_VERSION),
+    "X-Sync-Schema-Version": versionStr,
     "X-Sync-Signature": signature,
   };
 }
@@ -41,20 +44,27 @@ export function verifySyncRequestHeaders(
   nowSec = Math.floor(Date.now() / 1000),
   secret = getEnv().SYNC_SHARED_SECRET
 ): { nodeId: string; schemaVersion: number } {
-  const nodeId = headers.get("x-sync-node-id");
-  const tsRaw = headers.get("x-sync-timestamp");
-  const versionRaw = headers.get("x-sync-schema-version");
-  const sig = headers.get("x-sync-signature");
+  const nodeId = headers.get("x-sync-node-id")?.trim() ?? "";
+  const tsRaw = headers.get("x-sync-timestamp")?.trim() ?? "";
+  const versionRaw = headers.get("x-sync-schema-version")?.trim() ?? "";
+  const sig = headers.get("x-sync-signature")?.trim() ?? "";
 
-  if (!nodeId || !tsRaw || !sig) {
+  if (!nodeId || !tsRaw || !versionRaw || !sig) {
     throw new HttpError(401, "Missing sync authentication headers");
+  }
+  if (!/^[a-zA-Z0-9._-]{1,64}$/.test(nodeId)) {
+    throw new HttpError(401, "Invalid sync node identifier");
+  }
+  const schemaVersion = Number(versionRaw);
+  if (!Number.isInteger(schemaVersion) || schemaVersion !== SYNC_SCHEMA_VERSION) {
+    throw new HttpError(400, "Unsupported sync schema version");
   }
   const ts = Number(tsRaw);
   if (!Number.isFinite(ts) || Math.abs(nowSec - ts) > MAX_SYNC_SKEW_SECONDS) {
     throw new HttpError(401, "Sync timestamp outside 300-second replay window");
   }
 
-  const canonical = buildSyncCanonicalString(method, path, tsRaw, rawBody);
+  const canonical = buildSyncCanonicalString(method, path, tsRaw, rawBody, nodeId, versionRaw);
   const expected = createHmac("sha256", secret).update(canonical).digest("hex");
   const a = Buffer.from(sig, "utf8");
   const b = Buffer.from(expected, "utf8");
@@ -62,5 +72,5 @@ export function verifySyncRequestHeaders(
     throw new HttpError(401, "Invalid sync HMAC signature");
   }
 
-  return { nodeId, schemaVersion: Number(versionRaw || "1") };
+  return { nodeId, schemaVersion };
 }

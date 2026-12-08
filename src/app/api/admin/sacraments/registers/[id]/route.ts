@@ -1,10 +1,10 @@
 import { NextRequest } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { sacramentalCertificates, sacramentalRegisters } from "@/db/schema/sacraments";
 import { writeAuditLog } from "@/lib/audit";
-import { requireStaffCapability } from "@/lib/auth/rbac";
+import { hasCapability, requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
 import { extractPgCode, HttpError, jsonError, jsonOk } from "@/lib/http";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
@@ -74,6 +74,29 @@ export async function PATCH(
         .limit(1);
       const existing = existingRows[0];
       if (!existing) throw new HttpError(404, "Sacramental register record not found");
+
+      const [validCert] = await tx
+        .select({ id: sacramentalCertificates.id })
+        .from(sacramentalCertificates)
+        .where(
+          and(
+            eq(sacramentalCertificates.registerId, id),
+            eq(sacramentalCertificates.status, "VALID")
+          )
+        )
+        .limit(1);
+      if (validCert) {
+        if (!hasCapability(user.role, "sacraments:revoke_cert")) {
+          throw new HttpError(
+            403,
+            "Cannot modify a register entry with active VALID certificates without sacraments:revoke_cert permission."
+          );
+        }
+        throw new HttpError(
+          409,
+          "Cannot modify a register entry while VALID certificates are issued against it. Revoke active certificates first."
+        );
+      }
 
       const secondaryFullName =
         body.secondaryFullName !== undefined
@@ -171,6 +194,29 @@ export async function DELETE(
         .limit(1);
       const existing = existingRows[0];
       if (!existing) throw new HttpError(404, "Sacramental register record not found");
+
+      const [validCert] = await tx
+        .select({ id: sacramentalCertificates.id })
+        .from(sacramentalCertificates)
+        .where(
+          and(
+            eq(sacramentalCertificates.registerId, id),
+            eq(sacramentalCertificates.status, "VALID")
+          )
+        )
+        .limit(1);
+      if (validCert) {
+        if (!hasCapability(user.role, "sacraments:revoke_cert")) {
+          throw new HttpError(
+            403,
+            "Cannot modify a register entry with active VALID certificates without sacraments:revoke_cert permission."
+          );
+        }
+        throw new HttpError(
+          409,
+          "Cannot modify a register entry while VALID certificates are issued against it. Revoke active certificates first."
+        );
+      }
 
       const issuedCert = await tx
         .select({ id: sacramentalCertificates.id })
