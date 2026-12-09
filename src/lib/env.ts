@@ -52,12 +52,6 @@ const envSchema = z.object({
   CLOUD_SYNC_BASE_URL: z.string().url().optional(),
   CRON_SECRET: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
 
-  PAYMENT_PROVIDER: z.enum(["paymongo", "xendit"]).default("paymongo"),
-  PAYMONGO_SECRET_KEY: z.string().optional(),
-  PAYMONGO_WEBHOOK_SECRET: z.string().optional(),
-  XENDIT_SECRET_KEY: z.string().optional(),
-  XENDIT_WEBHOOK_TOKEN: z.string().optional(),
-
   BANK_EMAIL_WEBHOOK_SECRET: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
   MARIBANK_ALERT_SENDER: z
     .preprocess(emptyToUndefined, z.string().email().optional())
@@ -163,12 +157,6 @@ export function assertProductionEnvSafe(env: AppEnv): void {
     env.BANK_EMAIL_WEBHOOK_SECRET.startsWith("replace-with-")
   ) {
     failures.push("BANK_EMAIL_WEBHOOK_SECRET must be set to a unique production secret");
-  }
-  if (env.PAYMONGO_WEBHOOK_SECRET && /replace/i.test(env.PAYMONGO_WEBHOOK_SECRET)) {
-    failures.push("PAYMONGO_WEBHOOK_SECRET must not use a placeholder value in production");
-  }
-  if (env.XENDIT_WEBHOOK_TOKEN && /replace/i.test(env.XENDIT_WEBHOOK_TOKEN)) {
-    failures.push("XENDIT_WEBHOOK_TOKEN must not use a placeholder value in production");
   }
 
   if (failures.length > 0) {

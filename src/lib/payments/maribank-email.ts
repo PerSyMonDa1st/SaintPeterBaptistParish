@@ -388,7 +388,7 @@ export async function generateMariBankQrPresentation(
 }
 
 export function deriveScopedIdempotencyKey(
-  scope: "donation:maribank" | "mass:maribank" | "mass:gateway",
+  scope: "donation:maribank" | "mass:maribank",
   rawKey: string,
   payloadFields: readonly (string | number | boolean | null | undefined)[]
 ): string {

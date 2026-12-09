@@ -132,7 +132,7 @@ describe.skipIf(!cloudUrl || !localUrl)("US2 Dual-Node Offline Sync Replay", () 
           fundId,
           donorName: "Online Donor",
           amountCentavos: 30000,
-          channel: "PAYMONGO_GCASH",
+          channel: "MARIBANK_QRPH",
           status: "CONFIRMED",
           originNode: "cloud" as const,
           updatedAt: now,
@@ -152,7 +152,7 @@ describe.skipIf(!cloudUrl || !localUrl)("US2 Dual-Node Offline Sync Replay", () 
           fundId,
           payerName: "Online Donor",
           amountCentavos: 30000,
-          paymentMethod: "GCASH",
+          paymentMethod: "QRPH",
           issuedBy: null,
           originNode: "cloud",
         });

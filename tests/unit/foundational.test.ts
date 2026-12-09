@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { createHmac } from "node:crypto";
 import { NextRequest } from "next/server";
 import { describe, expect, it, vi } from "vitest";
 import { POST as loginPost } from "@/app/api/admin/auth/login/route";
@@ -10,7 +9,6 @@ import { POST as maribankSessionPost } from "@/app/api/public/donations/maribank
 import { POST as massIntentionsPost } from "@/app/api/public/mass-intentions/route";
 import { POST as pledgesPost } from "@/app/api/public/pledges/route";
 import { POST as sacramentsRequestsPost } from "@/app/api/public/sacraments/requests/route";
-import { POST as paymentWebhookPost } from "@/app/api/webhooks/payments/[provider]/route";
 import { resolveSeedAdminPassword } from "@/db/seed";
 import { hasCapability } from "@/lib/auth/rbac";
 import { buildSessionCookieOptions } from "@/lib/auth/session";
@@ -19,9 +17,6 @@ import { getEnv, resetEnvCacheForTest } from "@/lib/env";
 import { MAX_CENTAVOS } from "@/lib/finance/centavos";
 import { generateTrackingCode, uuidv7 } from "@/lib/ids";
 import { createEmailProvider, isEmailDeliveryConfigured, renderEmailTemplate } from "@/lib/notifications/providers";
-import { PayMongoAdapter } from "@/lib/payments/paymongo";
-import { channelMatchesPaymentProvider, processVerifiedPaymentWebhook } from "@/lib/payments/webhook-handler";
-import { XenditAdapter } from "@/lib/payments/xendit";
 import {
   checkRateLimit,
   extractClientIp,
@@ -194,62 +189,6 @@ describe("Phase 2 Foundational Invariants", () => {
       env.SYNC_SHARED_SECRET = "prod-sync-secret-value-over-16-chars";
       resetEnvCacheForTest();
       expect(() => getEnv()).not.toThrow();
-    } finally {
-      for (const k of keys) {
-        if (prev[k] === undefined) delete env[k];
-        else env[k] = prev[k];
-      }
-      resetEnvCacheForTest();
-    }
-  });
-
-  it("blocks mock PayMongo/Xendit checkout fallback in production runtime when API keys are missing or placeholders", async () => {
-    const env = process.env as Record<string, string | undefined>;
-    const keys = [
-      "NODE_ENV",
-      "NODE_ORIGIN",
-      "APP_BASE_URL",
-      "DATABASE_URL",
-      "S3_SECRET_KEY",
-      "FILE_ENCRYPTION_KEY",
-      "QR_SIGNING_SECRET",
-      "SYNC_SHARED_SECRET",
-      "PAYMONGO_SECRET_KEY",
-      "XENDIT_SECRET_KEY",
-    ] as const;
-    const prev = Object.fromEntries(keys.map((k) => [k, env[k]]));
-    try {
-      env.NODE_ENV = "production";
-      env.NODE_ORIGIN = "cloud";
-      env.APP_BASE_URL = "https://parish.example.com";
-      env.DATABASE_URL = "postgres://spbp:StrongProdPass99!@db.internal:5432/spbp_prod";
-      env.S3_SECRET_KEY = "StrongProdMinioSecret99!";
-      env.FILE_ENCRYPTION_KEY = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
-      env.QR_SIGNING_SECRET = "prod-qr-secret-value-over-16-chars";
-      env.SYNC_SHARED_SECRET = "prod-sync-secret-value-over-16-chars";
-      env.PAYMONGO_SECRET_KEY = "sk_test_replace";
-      delete env.XENDIT_SECRET_KEY;
-      resetEnvCacheForTest();
-
-      const paymongo = new PayMongoAdapter();
-      const xendit = new XenditAdapter();
-      const sampleReq = {
-        donationId: uuidv7(),
-        trackingCode: "SPBP-TEST-TEST-TEST-TEST",
-        donorName: "Test Donor",
-        amountCentavos: 10000,
-        paymentMethod: "GCASH" as const,
-        description: "Test Donation",
-        successUrl: "https://parish.example.com/give/success",
-        cancelUrl: "https://parish.example.com/give",
-      };
-
-      await expect(paymongo.createCheckoutSession(sampleReq)).rejects.toThrow(
-        /not configured for production/
-      );
-      await expect(xendit.createCheckoutSession(sampleReq)).rejects.toThrow(
-        /not configured for production/
-      );
     } finally {
       for (const k of keys) {
         if (prev[k] === undefined) delete env[k];
@@ -440,64 +379,6 @@ describe("Phase 2 Foundational Invariants", () => {
     }
   });
 
-  it("verifies PayMongo webhook signatures using live (li) or test (te) signature fields", () => {
-    const env = process.env as Record<string, string | undefined>;
-    const keys = ["PAYMONGO_SECRET_KEY", "PAYMONGO_WEBHOOK_SECRET"] as const;
-    const prev = Object.fromEntries(keys.map((k) => [k, env[k]]));
-    const webhookSecret = "whsk_test_secret_value_123456";
-    const timestamp = "1733120000";
-    const donationId = uuidv7();
-    const rawBody = JSON.stringify({
-      data: {
-        id: "evt_paymongo_123",
-        attributes: {
-          type: "checkout_session.payment.paid",
-          data: {
-            id: "cs_paymongo_123",
-            attributes: {
-              metadata: { donationId },
-            },
-          },
-        },
-      },
-    });
-    const validSig = createHmac("sha256", webhookSecret)
-      .update(`${timestamp}.${rawBody}`)
-      .digest("hex");
-
-    try {
-      const adapter = new PayMongoAdapter();
-
-      env.PAYMONGO_SECRET_KEY = "sk_live_example_key";
-      env.PAYMONGO_WEBHOOK_SECRET = webhookSecret;
-      resetEnvCacheForTest();
-
-      const liveHeaders = new Headers({
-        "paymongo-signature": `t=${timestamp},te=deadbeef,li=${validSig}`,
-      });
-      const liveEvent = adapter.verifyAndParseWebhook(rawBody, liveHeaders);
-      expect(liveEvent.paid).toBe(true);
-      expect(liveEvent.donationId).toBe(donationId);
-      expect(liveEvent.externalPaymentRef).toBe("cs_paymongo_123");
-
-      env.PAYMONGO_SECRET_KEY = "sk_test_example_key";
-      resetEnvCacheForTest();
-
-      const testHeaders = new Headers({
-        "paymongo-signature": `t=${timestamp},te=${validSig},li=deadbeef`,
-      });
-      const testEvent = adapter.verifyAndParseWebhook(rawBody, testHeaders);
-      expect(testEvent.paid).toBe(true);
-      expect(testEvent.donationId).toBe(donationId);
-    } finally {
-      for (const k of keys) {
-        if (prev[k] === undefined) delete env[k];
-        else env[k] = prev[k];
-      }
-      resetEnvCacheForTest();
-    }
-  });
-
   it("detects email provider configuration and escapes HTML in notification templates", () => {
     const env = process.env as Record<string, string | undefined>;
     const keys = [
@@ -585,164 +466,9 @@ describe("Phase 2 Foundational Invariants", () => {
     expect(getCached("public:funds")).toBeUndefined();
   });
 
-  it("rejects placeholder payment webhook secrets, enforces provider/channel/amount binding, and retires manual-bank", async () => {
-    const env = process.env as Record<string, string | undefined>;
-    const keys = [
-      "NODE_ENV",
-      "NODE_ORIGIN",
-      "APP_BASE_URL",
-      "DATABASE_URL",
-      "S3_SECRET_KEY",
-      "FILE_ENCRYPTION_KEY",
-      "QR_SIGNING_SECRET",
-      "SYNC_SHARED_SECRET",
-      "PAYMENT_PROVIDER",
-      "PAYMONGO_WEBHOOK_SECRET",
-      "XENDIT_WEBHOOK_TOKEN",
-    ] as const;
-    const prev = Object.fromEntries(keys.map((k) => [k, env[k]]));
-
-    try {
-      env.NODE_ENV = "production";
-      env.NODE_ORIGIN = "cloud";
-      env.APP_BASE_URL = "https://parish.example.com";
-      env.DATABASE_URL = "postgres://spbp:StrongProdPass99!@db.internal:5432/spbp_prod";
-      env.S3_SECRET_KEY = "StrongProdMinioSecret99!";
-      env.FILE_ENCRYPTION_KEY = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
-      env.QR_SIGNING_SECRET = "prod-qr-secret-value-over-16-chars";
-      env.SYNC_SHARED_SECRET = "prod-sync-secret-value-over-16-chars";
-
-      env.PAYMONGO_WEBHOOK_SECRET = "whsk_replace";
-      delete env.XENDIT_WEBHOOK_TOKEN;
-      resetEnvCacheForTest();
-      expect(() => getEnv()).toThrow(/PAYMONGO_WEBHOOK_SECRET/);
-
-      delete env.PAYMONGO_WEBHOOK_SECRET;
-      env.XENDIT_WEBHOOK_TOKEN = "xnd_replace";
-      resetEnvCacheForTest();
-      expect(() => getEnv()).toThrow(/XENDIT_WEBHOOK_TOKEN/);
-
-      // Adapter-level guard if NODE_ENV=production and placeholder secret reaches adapter directly
-      const paymongo = new PayMongoAdapter();
-      const xendit = new XenditAdapter();
-      expect(() =>
-        paymongo.verifyAndParseWebhook("{}", new Headers({ "paymongo-signature": "t=1,te=a" }))
-      ).toThrow();
-      expect(() =>
-        xendit.verifyAndParseWebhook("{}", new Headers({ "x-callback-token": "xnd_replace" }))
-      ).toThrow();
-
-      // Amount parsing on verified webhook payloads
-      delete env.XENDIT_WEBHOOK_TOKEN;
-      env.NODE_ENV = "test";
-      env.PAYMENT_PROVIDER = "paymongo";
-      env.PAYMONGO_WEBHOOK_SECRET = "whsk_test_secret_value_123456";
-      resetEnvCacheForTest();
-
-      const pmBody = JSON.stringify({
-        data: {
-          id: "evt_amt",
-          attributes: {
-            type: "checkout_session.payment.paid",
-            data: {
-              id: "cs_amt",
-              attributes: { amount: 50000, metadata: { donationId: uuidv7() } },
-            },
-          },
-        },
-      });
-      const pmSig = createHmac("sha256", "whsk_test_secret_value_123456")
-        .update(`1733120000.${pmBody}`)
-        .digest("hex");
-      expect(
-        paymongo.verifyAndParseWebhook(
-          pmBody,
-          new Headers({ "paymongo-signature": `t=1733120000,te=${pmSig}` })
-        ).amountCentavos
-      ).toBe(50000);
-
-      env.XENDIT_WEBHOOK_TOKEN = "xnd_live_token_123456";
-      resetEnvCacheForTest();
-      const xBody = JSON.stringify({ id: "inv_1", external_id: uuidv7(), status: "PAID", paid_amount: 350.5 });
-      expect(
-        xendit.verifyAndParseWebhook(xBody, new Headers({ "x-callback-token": "xnd_live_token_123456" }))
-          .amountCentavos
-      ).toBe(35050);
-
-      // Route rejects disabled provider
-      const disabledRes = await paymentWebhookPost(
-        new NextRequest("http://localhost:3000/api/webhooks/payments/xendit", {
-          method: "POST",
-          body: "{}",
-        }),
-        { params: Promise.resolve({ provider: "xendit" }) }
-      );
-      expect(disabledRes.status).toBe(403);
-
-      // Channel binding helper
-      expect(channelMatchesPaymentProvider("PAYMONGO_GCASH", "paymongo")).toBe(true);
-      expect(channelMatchesPaymentProvider("XENDIT", "xendit")).toBe(true);
-      expect(channelMatchesPaymentProvider("MANUAL_BANK_TRANSFER", "paymongo")).toBe(false);
-      expect(channelMatchesPaymentProvider("MARIBANK_QRPH", "paymongo")).toBe(false);
-      expect(channelMatchesPaymentProvider("XENDIT", "paymongo")).toBe(false);
-
-      // Webhook handler refuses channel or amount mismatch before touching confirmPaidDonation
-      const makeMockTx = (row: { id: string; channel: string; amountCentavos: number }) =>
-        ({
-          insert: () => ({
-            values: () => ({
-              onConflictDoNothing: () => ({
-                returning: async () => [{ id: uuidv7() }],
-              }),
-            }),
-          }),
-          select: () => ({
-            from: () => ({
-              where: () => ({
-                limit: async () => [row],
-              }),
-            }),
-          }),
-        }) as unknown as Parameters<typeof processVerifiedPaymentWebhook>[0];
-
-      const mismatchChannel = await processVerifiedPaymentWebhook(
-        makeMockTx({ id: "d1", channel: "MANUAL_BANK_TRANSFER", amountCentavos: 50000 }),
-        {
-          provider: "paymongo",
-          providerEventId: "evt_1",
-          eventType: "payment.paid",
-          donationId: "d1",
-          amountCentavos: 50000,
-          paid: true,
-          rawPayload: {},
-        }
-      );
-      expect(mismatchChannel).toEqual({ duplicate: false });
-
-      const mismatchAmount = await processVerifiedPaymentWebhook(
-        makeMockTx({ id: "d2", channel: "PAYMONGO_GCASH", amountCentavos: 50000 }),
-        {
-          provider: "paymongo",
-          providerEventId: "evt_2",
-          eventType: "payment.paid",
-          donationId: "d2",
-          amountCentavos: 100,
-          paid: true,
-          rawPayload: {},
-        }
-      );
-      expect(mismatchAmount).toEqual({ duplicate: false });
-
-      // Retired manual-bank endpoint returns 410 Gone
-      const retiredRes = await manualBankPost();
-      expect(retiredRes.status).toBe(410);
-    } finally {
-      for (const k of keys) {
-        if (prev[k] === undefined) delete env[k];
-        else env[k] = prev[k];
-      }
-      resetEnvCacheForTest();
-    }
+  it("retires the unlinked manual-bank endpoint with HTTP 410", async () => {
+    const retiredRes = await manualBankPost();
+    expect(retiredRes.status).toBe(410);
   });
 
   it("enforces public pledges upper bounds, multipart file/size limits, idempotency entropy, Resend timeout, and session-create rate limits", async () => {
