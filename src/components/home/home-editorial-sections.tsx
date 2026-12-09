@@ -38,11 +38,11 @@ import {
   MorphingDialogTrigger,
   ProgressiveBlur,
   Spotlight,
-  TextEffect,
   TransitionPanel,
 } from "@/components/motion-primitives";
 import { useNavigationPending } from "@/components/ui/navigation-progress";
 import { Spinner } from "@/components/ui/spinner";
+import { localizePath } from "@/i18n/config";
 import { useLocale } from "@/i18n/context";
 import {
   formatDayOfWeek,
@@ -98,7 +98,7 @@ export function HeroSanctuary({
   liveNow: HomeLiveSession | null;
   nextMassLabel: string;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const heroRef = useRef<HTMLElement | null>(null);
   const prefersReduced = useReducedMotion();
   const { scrollYProgress } = useScroll({
@@ -124,6 +124,7 @@ export function HeroSanctuary({
           alt={t.home.hero.imageAlt}
           fill
           priority
+          fetchPriority="high"
           sizes="100vw"
           className="object-cover object-[64%_42%]"
         />
@@ -145,62 +146,34 @@ export function HeroSanctuary({
       <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 items-center px-5 py-10 sm:px-8">
         <div className="-mt-6 w-full max-w-xl">
           {liveNow && (
-            <motion.div
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-              className="mb-6 inline-flex w-fit flex-wrap items-center gap-3 rounded-md border border-walnut-ink/20 bg-ink/85 py-1.5 pl-2 pr-4"
-            >
+            <div className="mb-6 inline-flex w-fit flex-wrap items-center gap-3 rounded-md border border-walnut-ink/20 bg-ink/85 py-1.5 pl-2 pr-4">
               <span className="inline-flex items-center gap-1.5 rounded-sm bg-crimson px-2.5 py-1 text-xs font-semibold text-walnut-ink">
                 <Radio className="h-3 w-3 animate-pulse" aria-hidden="true" />
                 {t.home.hero.liveNowBadge}
               </span>
               <span className="text-xs font-medium text-walnut-ink sm:text-sm">{liveNow.title}</span>
               <Link
-                href="/live"
-                className="whitespace-nowrap text-xs font-semibold text-brass-wash underline decoration-brass-soft underline-offset-4 transition-colors hover:text-walnut-ink"
+                href={localizePath("/live", locale)}
+                className="inline-flex items-center whitespace-nowrap py-1 text-xs font-semibold text-brass-wash underline decoration-brass-soft underline-offset-4 transition-colors hover:text-walnut-ink"
               >
                 {t.home.hero.watchLiveLink}
               </Link>
-            </motion.div>
+            </div>
           )}
 
-          <motion.p
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            className="font-serif text-base italic tracking-[0.01em] text-walnut-arch sm:text-lg"
-          >
+          <p className="font-serif text-base italic tracking-[0.01em] text-walnut-arch sm:text-lg">
             {t.home.hero.eyebrow}
-          </motion.p>
+          </p>
 
-          <TextEffect
-            key={t.home.hero.title}
-            as="h1"
-            per="word"
-            preset="fade-in-blur"
-            delay={0.02}
-            speedReveal={1.4}
-            className="mt-3 font-serif text-[clamp(2.35rem,4.05vw,3.65rem)] font-normal leading-[1.04] tracking-[-0.025em] text-walnut-ink"
-          >
+          <h1 className="mt-3 font-serif text-[clamp(2.35rem,4.05vw,3.65rem)] font-normal leading-[1.04] tracking-[-0.025em] text-walnut-ink">
             {t.home.hero.title}
-          </TextEffect>
+          </h1>
 
-          <motion.p
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.24, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
-            className="mt-5 max-w-lg text-base leading-relaxed text-walnut-body/92 sm:text-lg"
-          >
+          <p className="mt-5 max-w-lg text-base leading-relaxed text-walnut-body/92 sm:text-lg">
             {t.home.hero.subtitle}
-          </motion.p>
+          </p>
 
-          <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.24, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
-            className="mt-8 flex flex-wrap items-center gap-3.5"
-          >
+          <div className="mt-8 flex flex-wrap items-center gap-3.5">
             <Magnetic intensity={0.18} range={96}>
               <a
                 href="#mass-schedule"
@@ -212,7 +185,7 @@ export function HeroSanctuary({
             </Magnetic>
 
             <Link
-              href="/live"
+              href={localizePath("/live", locale)}
               className="inline-flex items-center gap-2 whitespace-nowrap rounded-md border border-walnut-ink/30 bg-ink/75 px-6 py-3.5 text-sm font-semibold text-walnut-ink transition-colors duration-200 hover:border-walnut-ink/60 hover:bg-walnut-ink/15"
             >
               <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
@@ -220,12 +193,12 @@ export function HeroSanctuary({
             </Link>
 
             <Link
-              href="/masses"
+              href={localizePath("/masses", locale)}
               className="whitespace-nowrap px-3 py-3 text-sm font-medium text-walnut-body underline decoration-brass-soft/80 underline-offset-8 transition-colors hover:text-walnut-ink"
             >
               {t.home.hero.offerIntentionCta}
             </Link>
-          </motion.div>
+          </div>
         </div>
       </div>
 
@@ -244,8 +217,8 @@ export function HeroSanctuary({
               {t.home.hero.onlineDonationsLabel}
             </div>
             <Link
-              href="/give"
-              className="mt-0.5 inline-block text-sm font-medium text-walnut-ink transition-colors hover:text-brass-wash"
+              href={localizePath("/give", locale)}
+              className="mt-0.5 inline-flex min-h-[28px] items-center text-sm font-medium text-walnut-ink transition-colors hover:text-brass-wash"
             >
               {t.home.hero.onlineDonationsValue}
             </Link>
@@ -257,8 +230,8 @@ export function HeroSanctuary({
                 {t.home.hero.alreadySubmittedLabel}
               </div>
               <Link
-                href="/track"
-                className="mt-0.5 inline-flex items-center gap-1.5 text-sm font-medium text-walnut-arch transition-colors hover:text-walnut-ink"
+                href={localizePath("/track", locale)}
+                className="mt-0.5 inline-flex min-h-[28px] items-center gap-1.5 text-sm font-medium text-walnut-arch transition-colors hover:text-walnut-ink"
               >
                 <span>{t.home.hero.trackCta}</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -332,7 +305,7 @@ export function MassScheduleSpread({ schedules }: { schedules: HomeMassSchedule[
       <div className="grid gap-14 lg:grid-cols-12 lg:items-start">
         <div className="space-y-8 lg:sticky lg:top-28 lg:col-span-5">
           <InView>
-            <p className="font-serif text-sm italic text-brass">{t.home.massSpread.eyebrow}</p>
+            <p className="font-serif text-sm italic text-brass-deep">{t.home.massSpread.eyebrow}</p>
             <h2 className="mt-2 font-serif text-4xl font-normal leading-[1.05] tracking-[-0.025em] text-ink sm:text-5xl">
               {t.home.massSpread.title}
             </h2>
@@ -365,14 +338,14 @@ export function MassScheduleSpread({ schedules }: { schedules: HomeMassSchedule[
                 </p>
                 <div className="mt-4 flex flex-wrap gap-2.5">
                   <Link
-                    href="/masses"
+                    href={localizePath("/masses", locale)}
                     className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-walnut-ink px-4 py-2 text-xs font-semibold text-ink transition-colors hover:bg-brass-wash"
                   >
                     <span>{t.home.massSpread.offerIntentionCta}</span>
                     <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </Link>
                   <Link
-                    href="/live"
+                    href={localizePath("/live", locale)}
                     className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-walnut-ink/35 bg-ink/80 px-4 py-2 text-xs font-semibold text-walnut-ink transition-colors hover:bg-walnut-ink/15"
                   >
                     <span>{t.home.massSpread.watchLiveCta}</span>
@@ -422,7 +395,7 @@ export function MassScheduleSpread({ schedules }: { schedules: HomeMassSchedule[
                 </AnimatedBackground>
               </div>
 
-              <span className="text-xs font-medium text-ash-stone tabular-nums">
+              <span className="text-xs font-medium text-muted-stone tabular-nums">
                 {interpolate(
                   currentCount === 1
                     ? t.home.massSpread.countSingular
@@ -483,7 +456,7 @@ export function MassScheduleSpread({ schedules }: { schedules: HomeMassSchedule[
 
             <div className="mt-8 grid gap-5 rounded-3xl border border-chiseled bg-paper p-6 sm:grid-cols-2 sm:p-7">
               <div className="space-y-1.5">
-                <div className="text-xs font-semibold text-brass">
+                <div className="text-xs font-semibold text-brass-deep">
                   {t.home.massSpread.intentionsCardTitle}
                 </div>
                 <p className="text-sm leading-relaxed text-muted-stone">
@@ -500,8 +473,8 @@ export function MassScheduleSpread({ schedules }: { schedules: HomeMassSchedule[
                   </p>
                 </div>
                 <Link
-                  href="/masses"
-                  className="inline-flex w-fit items-center gap-1.5 text-xs font-semibold text-umber underline decoration-brass underline-offset-4 transition-colors hover:text-ink"
+                  href={localizePath("/masses", locale)}
+                  className="inline-flex min-h-[28px] w-fit items-center gap-1.5 py-1 text-xs font-semibold text-umber underline decoration-brass underline-offset-4 transition-colors hover:text-ink"
                 >
                   <span>{t.home.massSpread.scheduleIntentionCta}</span>
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -532,7 +505,7 @@ export function ParishJournalAndMinistriesSpread({
         <InView>
           <div className="flex flex-wrap items-end justify-between gap-6 border-b border-chiseled pb-8">
             <div>
-              <p className="font-serif text-sm italic text-brass">
+              <p className="font-serif text-sm italic text-brass-deep">
                 {t.home.journalAndMinistries.eyebrow}
               </p>
               <h2 className="mt-2 font-serif text-4xl font-normal leading-[1.06] tracking-[-0.025em] text-ink sm:text-5xl">
@@ -540,8 +513,8 @@ export function ParishJournalAndMinistriesSpread({
               </h2>
             </div>
             <Link
-              href="/bulletins"
-              className="inline-flex items-center gap-2 border-b border-umber pb-1 text-xs font-semibold text-umber transition-colors hover:text-ink"
+              href={localizePath("/bulletins", locale)}
+              className="inline-flex min-h-[28px] items-center gap-2 border-b border-umber py-1 text-xs font-semibold text-umber transition-colors hover:text-ink"
             >
               <span>{t.home.journalAndMinistries.viewAllBulletins}</span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -560,7 +533,7 @@ export function ParishJournalAndMinistriesSpread({
               return (
               <Link
                 key={post.id}
-                href={`/bulletins/${post.slug}`}
+                href={localizePath(`/bulletins/${post.slug}`, locale)}
                 className="group flex w-full flex-col justify-between"
               >
                 <div>
@@ -574,7 +547,7 @@ export function ParishJournalAndMinistriesSpread({
                     />
                   </div>
                   <div className="mt-4 flex items-center justify-between gap-2 text-xs text-muted-stone">
-                    <span className="font-medium text-brass">
+                    <span className="font-medium text-brass-deep">
                       {blogCategoryLabels[post.category] ?? post.category}
                     </span>
                     <time dateTime={post.publishedAtIso} className="tabular-nums">
@@ -613,7 +586,7 @@ export function ParishJournalAndMinistriesSpread({
                   {t.home.journalAndMinistries.ministriesBody}
                 </p>
                 <Link
-                  href="/ministries"
+                  href={localizePath("/ministries", locale)}
                   className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-umber px-5 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
                 >
                   <span>{t.home.journalAndMinistries.exploreMinistries}</span>
@@ -627,7 +600,7 @@ export function ParishJournalAndMinistriesSpread({
                   return (
                   <Link
                     key={m.id}
-                    href="/ministries"
+                    href={localizePath("/ministries", locale)}
                     className="group flex items-center justify-between gap-4 py-4 transition-colors hover:px-2"
                   >
                     <div className="min-w-0">
@@ -656,7 +629,7 @@ export function ParishJournalAndMinistriesSpread({
 }
 
 export function ParishServicesBento() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
 
   return (
     <section className="border-y border-chiseled bg-travertine py-24 sm:py-32">
@@ -664,7 +637,7 @@ export function ParishServicesBento() {
         <InView>
           <div className="grid gap-6 lg:grid-cols-12 lg:items-end">
             <div className="lg:col-span-7">
-              <p className="font-serif text-sm italic text-brass">
+              <p className="font-serif text-sm italic text-brass-deep">
                 {t.home.servicesBento.eyebrow}
               </p>
               <h2 className="mt-2 font-serif text-4xl font-normal leading-[1.05] tracking-[-0.025em] text-ink sm:text-5xl">
@@ -709,7 +682,7 @@ export function ParishServicesBento() {
                     <MorphingDialogContent className="p-6 sm:p-8">
                       <div className="flex items-start justify-between gap-4">
                         <div>
-                          <p className="font-serif text-sm italic text-brass">
+                          <p className="font-serif text-sm italic text-brass-deep">
                             {t.home.servicesBento.giving.dialogEyebrow}
                           </p>
                           <h3 className="mt-1 font-serif text-2xl font-medium text-ink">
@@ -739,7 +712,7 @@ export function ParishServicesBento() {
                       </div>
                       <div className="mt-6 flex justify-end">
                         <Link
-                          href="/give"
+                          href={localizePath("/give", locale)}
                           className="inline-flex items-center gap-1.5 rounded-full bg-umber px-5 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
                         >
                           <span>{t.home.servicesBento.giving.dialogCta}</span>
@@ -760,7 +733,7 @@ export function ParishServicesBento() {
                 </p>
                 <div className="mt-6 flex flex-wrap items-center gap-4">
                   <Link
-                    href="/give"
+                    href={localizePath("/give", locale)}
                     className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-walnut-ink px-6 py-3 text-xs font-semibold text-ink transition-colors hover:bg-brass-wash sm:text-sm"
                   >
                     <span>{t.home.servicesBento.giving.cta}</span>
@@ -777,7 +750,7 @@ export function ParishServicesBento() {
             itemClassName="flex flex-1"
           >
             <Link
-              href="/sacraments"
+              href={localizePath("/sacraments", locale)}
               className="group flex w-full flex-1 flex-col justify-between rounded-3xl border border-chiseled bg-paper p-7 transition-colors duration-300 hover:border-brass hover:shadow-md sm:p-8"
             >
               <div>
@@ -800,14 +773,14 @@ export function ParishServicesBento() {
               </div>
               <div className="mt-7 flex items-center justify-between border-t border-parchment pt-4 text-xs font-semibold text-umber">
                 <span>{t.home.servicesBento.sacraments.cta}</span>
-                <span className="text-ash-stone font-normal">
+                <span className="text-muted-stone font-normal">
                   {t.home.servicesBento.sacraments.note}
                 </span>
               </div>
             </Link>
 
             <Link
-              href="/facilities"
+              href={localizePath("/facilities", locale)}
               className="group flex w-full flex-1 flex-col justify-between rounded-3xl border border-chiseled bg-limestone p-7 transition-colors duration-300 hover:border-brass hover:bg-paper hover:shadow-md sm:p-8"
             >
               <div>
@@ -830,7 +803,7 @@ export function ParishServicesBento() {
               </div>
               <div className="mt-7 flex items-center justify-between border-t border-chiseled pt-4 text-xs font-semibold text-umber">
                 <span>{t.home.servicesBento.facilities.cta}</span>
-                <span className="text-ash-stone font-normal">
+                <span className="text-muted-stone font-normal">
                   {t.home.servicesBento.facilities.note}
                 </span>
               </div>
@@ -842,7 +815,7 @@ export function ParishServicesBento() {
           <div className="mt-8 rounded-3xl border border-chiseled bg-paper p-6 shadow-xs sm:p-8">
             <div className="grid gap-6 lg:grid-cols-12 lg:items-center">
               <div className="lg:col-span-5">
-                <div className="flex items-center gap-2 text-xs font-semibold text-brass">
+                <div className="flex items-center gap-2 text-xs font-semibold text-brass-deep">
                   <ShieldCheck className="h-4 w-4" aria-hidden="true" />
                   <span>{t.home.servicesBento.quickTrack.eyebrow}</span>
                 </div>
@@ -865,7 +838,7 @@ export function ParishServicesBento() {
 }
 
 function EditorialQuickTrackForm() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const router = useRouter();
   const { startNavigation } = useNavigationPending();
   const [code, setCode] = useState("");
@@ -874,7 +847,8 @@ function EditorialQuickTrackForm() {
   function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     const trimmed = code.trim();
-    const target = trimmed ? `/track?code=${encodeURIComponent(trimmed)}` : "/track";
+    const rawTarget = trimmed ? `/track?code=${encodeURIComponent(trimmed)}` : "/track";
+    const target = localizePath(rawTarget, locale);
     setChecking(true);
     startNavigation(target);
     router.push(target);
@@ -914,13 +888,13 @@ function EditorialQuickTrackForm() {
 }
 
 export function ParishTrustAccordion() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
 
   return (
     <section className="mx-auto max-w-7xl px-5 py-24 sm:px-8 sm:py-32">
       <div className="grid gap-12 lg:grid-cols-12 lg:items-start">
         <InView className="lg:col-span-5">
-          <p className="font-serif text-sm italic text-brass">{t.home.trustAccordion.eyebrow}</p>
+          <p className="font-serif text-sm italic text-brass-deep">{t.home.trustAccordion.eyebrow}</p>
           <h2 className="mt-2 font-serif text-4xl font-normal leading-[1.06] tracking-[-0.025em] text-ink sm:text-5xl">
             {t.home.trustAccordion.title}
           </h2>
@@ -929,8 +903,8 @@ export function ParishTrustAccordion() {
           </p>
           <div className="mt-7">
             <Link
-              href="/track"
-              className="inline-flex items-center gap-2 text-sm font-semibold text-umber underline decoration-brass underline-offset-8 transition-colors hover:text-ink"
+              href={localizePath("/track", locale)}
+              className="inline-flex min-h-[28px] items-center gap-2 py-1 text-sm font-semibold text-umber underline decoration-brass underline-offset-8 transition-colors hover:text-ink"
             >
               <span>{t.home.trustAccordion.verifyLink}</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -968,7 +942,7 @@ export function ParishTrustAccordion() {
 }
 
 export function ClosingSanctuaryBand() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
 
   return (
     <section className="relative overflow-hidden bg-ink text-walnut-ink">
@@ -996,7 +970,7 @@ export function ClosingSanctuaryBand() {
           <div className="mt-9 flex flex-wrap justify-center gap-3.5">
             <Magnetic intensity={0.16} range={90}>
               <Link
-                href="/live"
+                href={localizePath("/live", locale)}
                 className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-brass-soft px-7 py-3.5 text-sm font-semibold text-ink transition-colors hover:bg-brass-wash"
               >
                 <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
@@ -1004,7 +978,7 @@ export function ClosingSanctuaryBand() {
               </Link>
             </Magnetic>
             <Link
-              href="/give"
+              href={localizePath("/give", locale)}
               className="inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-walnut-ink/30 bg-ink/80 px-7 py-3.5 text-sm font-semibold text-walnut-ink transition-colors hover:border-brass-soft hover:bg-walnut-ink/15"
             >
               <span>{t.home.closingBand.donateCta}</span>

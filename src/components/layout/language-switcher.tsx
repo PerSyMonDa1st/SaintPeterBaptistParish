@@ -95,7 +95,7 @@ export function LanguageSwitcher({
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-label={`${t.common.languageSwitcher.label}: ${currentMeta.nativeLabel}`}
+        aria-label={`${currentMeta.shortLabel} — ${t.common.languageSwitcher.label}: ${currentMeta.nativeLabel}`}
         data-testid="language-switcher-trigger"
         onClick={() => setOpen((prev) => !prev)}
         className={cn(

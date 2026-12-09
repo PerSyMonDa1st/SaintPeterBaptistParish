@@ -9,6 +9,7 @@ import {
   getDictionary,
   interpolate,
   isValidLocale,
+  localizePath,
   localizeBlogPost,
   localizeBroadcastPlatform,
   localizeFacilityName,
@@ -19,6 +20,7 @@ import {
   localizePriestBio,
   localizePriestTermStart,
   resolveLocale,
+  stripLocalePrefix,
 } from "@/i18n";
 
 const SHARED_TRANSLATION_ALLOWLIST = new Set([
@@ -306,5 +308,28 @@ describe("i18n dictionaries & helpers", () => {
       )
     ).toContain("St. Peter Baptist Parish");
     expect(localizeBroadcastPlatform("YOUTUBE")).toBe("YouTube");
+  });
+
+  it("strips locale prefixes and localizes public paths cleanly", () => {
+    expect(stripLocalePrefix("/")).toEqual({ locale: null, pathname: "/" });
+    expect(stripLocalePrefix("/tl")).toEqual({ locale: "tl", pathname: "/" });
+    expect(stripLocalePrefix("/tl/about")).toEqual({ locale: "tl", pathname: "/about" });
+    expect(stripLocalePrefix("/bcl/bulletins/post-1")).toEqual({
+      locale: "bcl",
+      pathname: "/bulletins/post-1",
+    });
+
+    expect(localizePath("/", "en")).toBe("/");
+    expect(localizePath("/", "tl")).toBe("/tl");
+    expect(localizePath("/", "bcl")).toBe("/bcl");
+    expect(localizePath("/masses", "tl")).toBe("/tl/masses");
+    expect(localizePath("/tl/masses", "en")).toBe("/masses");
+    expect(localizePath("/tl/masses", "bcl")).toBe("/bcl/masses");
+    expect(localizePath("/track?code=SPBP-123#top", "tl")).toBe("/tl/track?code=SPBP-123#top");
+    expect(localizePath("/admin/blogs", "tl")).toBe("/admin/blogs");
+    expect(localizePath("#mass-schedule", "bcl")).toBe("#mass-schedule");
+    expect(localizePath("https://facebook.com/SPBPOldMoriones", "tl")).toBe(
+      "https://facebook.com/SPBPOldMoriones"
+    );
   });
 });

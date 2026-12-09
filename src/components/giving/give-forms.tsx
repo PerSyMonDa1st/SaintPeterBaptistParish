@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/form";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
+import { localizePath } from "@/i18n/config";
 import { localizeFund } from "@/i18n/content-overlays";
 import { useLocale } from "@/i18n/context";
 import { formatStatusLabel, interpolate } from "@/i18n/format";
@@ -698,7 +699,7 @@ export function GiveForms({
               </p>
               <div className="pt-2">
                 <Link
-                  href={`/track?code=${encodeURIComponent(result.trackingCode)}`}
+                  href={localizePath(`/track?code=${encodeURIComponent(result.trackingCode)}`, locale)}
                   className="inline-flex items-center whitespace-nowrap rounded-full border border-olive bg-paper px-4 py-2 text-xs font-semibold text-olive transition-colors hover:bg-limestone"
                 >
                   {t.give.form.trackAndDownload}

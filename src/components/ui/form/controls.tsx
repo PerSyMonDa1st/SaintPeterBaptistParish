@@ -214,7 +214,7 @@ export const CheckboxCard = React.forwardRef<HTMLInputElement, CheckboxCardProps
           ref={ref}
           type="checkbox"
           checked={checked}
-          className={cn("mt-0.5 h-4 w-4 shrink-0 rounded accent-umber", className)}
+          className={cn("mt-0.5 h-6 w-6 shrink-0 rounded accent-umber sm:h-4 sm:w-4", className)}
           {...props}
         />
         <span className="min-w-0 space-y-0.5 leading-relaxed">

@@ -191,6 +191,13 @@ export const bclInfo: DeepString<typeof enInfo> = {
       moreTitle: "Iba pang Bareta kan Parokya",
       viewAll: "Hilingon gabos na bareta",
       readBulletin: "Basahon an bareta",
+      parishAttribution: {
+        eyebrow: "Ipinublikar kan Parokya ni San Pedro Bautista",
+        body: "Hilingon an samuyang mga padi, mga oras nin Misa sa Oras sa Pilipinas (PHT), o an kasaysayan kan parokya sa Barangay Old Moriones, Ocampo.",
+        priestsCta: "Mga Nakadestinong Padi",
+        massesCta: "Iskedyul nin Misa",
+        aboutCta: "Manungod sa Parokya",
+      },
     },
   },
   contact: {
@@ -221,6 +228,7 @@ export const bclInfo: DeepString<typeof enInfo> = {
         "Pig-aasikaso kan samuyang mga sekretarya kan parokya an mga intensyon sa Misa, iskedyul nin bonyag asin kasal, pagtao nin sertipiko, asin walk-in na Opisyal na Resibo sa Oras sa Pilipinas (PHT).",
       getDirections: "Magkua nin Direksyon",
       openMaps: "Buksan sa Google Maps",
+      facebookCta: "Magsubaybay sa Facebook",
       quickLinks: {
         about: "Manungod sa Parokya",
         priests: "Mga Nakadestinong Padi",
@@ -267,6 +275,44 @@ export const bclInfo: DeepString<typeof enInfo> = {
           cta: "Magduman sa Online na Donasyon",
         },
       },
+    },
+  },
+  privacy: {
+    metadata: {
+      title: "Abiso sa Pribasiya nin Datos — Parokya ni San Pedro Bautista",
+      description:
+        "Kun paano pinapadanay na ligtas kan Parokya ni San Pedro Bautista an mga kahagadan sa sakramento, dokumento kan PSA, intensyon sa Misa, asin rekord nin donasyon sigun sa Batas Republika Blg. 10173.",
+    },
+    hero: {
+      eyebrow: "Katiwalaan asin Pribasiya kan Parokya",
+      title: "Abiso sa Pribasiya nin Datos",
+      description:
+        "An samuyang panindugan sa pag-ataman kan mga dokumentong sakramental, sertipiko kan PSA, intensyon sa Misa, asin talaan nin nagdonar sa irarom kan Batas Republika Blg. 10173 (Data Privacy Act of 2012).",
+      imageAlt: "Santuwaryong may kandila sa Parokya ni San Pedro Bautista",
+    },
+    sections: [
+      {
+        title: "Mga Talaan kan Parokya asin Kinokolektang Impormasyon",
+        body: "Kun naghahagad ka nin intensyon sa Misa, pagpareserba nin sakramento, sertipiko kan simbahan, pasilidad, o online na donasyon, kinokolekta mi sana an mga detalyeng kaipuhan kan opisina nin parokya—arog kan saimong ngaran, impormasyon sa pagkontak, detalye kan kahagadan, asin mga na-upload na sertipiko kan PSA o balidong ID. Dai na kaipuhan maggibo nin account o password.",
+      },
+      {
+        title: "Pag-encrypt nin Dokumento asin Limitadong Paghiling kan Kawani",
+        body: "Gabos na pagpasa nag-aagi sa HTTPS. An mga na-upload na sertipiko kan PSA, kaipo sa kasal, asin kopya nin ID naka-encrypt gamit an AES-256-GCM bago itago asin an mga awtorisadong padi asin sekretarya sana kan parokya na nag-aasikaso kan saimong kahagadan an makakahiling.",
+      },
+      {
+        title: "Mga Cookie asin Sadit na Imbakan sa Browser",
+        body: "Dai naggagamit an website na ini nin third-party na cookie sa anunsiyo o pagsubaybay. Sarong functional cookie sana (spbp_locale) an pigsasaray tanganing maromdoman an napili mong tataramon (Ingles, Tagalog, o Bikol) sa saimong pagbisita.",
+      },
+      {
+        title: "Saimong mga Deretso sa Irarom kan RA 10173 asin Libro kan Parokya",
+        body: "Sa irarom kan Philippine Data Privacy Act of 2012 (RA 10173), puwede kang maghapot, maghiling, o maghagad nin pagtama kan personal na datos sa opisina kan parokya. An mga kumpirmadong talaang sakramental (Bonyag, Kumpil, Kasal, asin Lubong) asin Opisyal na Resibo pigsasaray sigun sa kanonikal asin diyosesanong katungdan sa irarom kan Arkidiyosesis nin Caceres.",
+      },
+    ],
+    contactCard: {
+      eyebrow: "Mga Hapot sa Pribasiya nin Datos",
+      title: "Mga Hapot o Kahagadan nin Pagtama",
+      body: "Para sa paghiling nin datos, pagtama, o tabang sa mga na-upload na dokumento, makipag-olay o magbisita sa Opisina kan Parokya sa Barangay Old Moriones, Ocampo, Camarines Sur.",
+      cta: "Kontakon an Opisina kan Parokya",
     },
   },
 };

@@ -289,6 +289,10 @@ export const bclServices: DeepString<typeof enServices> = {
       submitFailed: "Nabigo an pagpasa",
       networkError: "Nagkaigwa nin problema sa network mantang ipinapadara an intensyon.",
     },
+    upcoming: {
+      title: "Mga Madatong na Brodkast",
+      subtitle: "Mga nakatalaan na live na Misa asin selebrasyon.",
+    },
     archive: {
       eyebrow: "Mga Nakaaging Selebrasyon",
       title: "Mga Naka-arkibong Rekord nin Misa",
@@ -388,6 +392,7 @@ export const bclServices: DeepString<typeof enServices> = {
       trackingCodeLabel: "Tracking Code:",
       trackRequestLink: "Susogon an Estado kan Kahagadan",
       encryptionNote: "Naka-encrypt an mga dokumento",
+      privacyNoticeLink: "Basahon an Abiso sa Pribasiya",
       certificatePickupNote:
         "Dai na kaipuhan mag-upload nin file · Magpahiling nin balidong ID sa pagkua sa opisina",
       submit: "Ipasa an Kahagadan sa Sakramento",
@@ -404,6 +409,57 @@ export const bclServices: DeepString<typeof enServices> = {
       badge: "Listahan nin Dokumento",
       title: "Mga Kinakaipong Dokumento",
       body: "Mag-andam nin malinaw na ritrato o PDF scan bago magpareserba tanganing marhay na makumpirma kan opisina kan parokya an saimong gustong petsa.",
+    },
+    preparationGuide: {
+      eyebrow: "Pastoral asin Kanonikal na Pag-andam",
+      title: "Pag-andam sa mga Sakramento asin Rehistro kan Parokya",
+      subtitle:
+        "Mga pamantayang giya kan Arkidiyosesis asin mga kinakaipong dokumentong sibil asin pansimbahan na sinusuri kan Opisina kan Parokya sa Old Moriones, Ocampo.",
+      privacyCta: "Kun paano pig-i-encrypt asin pig-aataman an mga dokumento",
+      cards: [
+        {
+          title: "Bonyag asin Katesismo kan Pre-Jordan",
+          summary:
+            "An bonyag nin aki asin omboy pig-iiskedyul kaiba an mga magurang asin Katolikong ninong asin ninang pagkatapos masuri an mga dokumento asin an Pre-Jordan seminar.",
+          bullets: [
+            "PSA Birth Certificate kan aki (malinaw na ritrato o PDF scan).",
+            "Kontrata nin kasal kan mga magurang kun ikinasal sa Simbahang Katoliko.",
+            "Mga ngaran asin kahandaan kan mga Katolikong ninong asin ninang.",
+            "Makipag-olay sa Opisina kan Parokya para sa iskedyul kan Pre-Jordan seminar bago an aldaw nin bonyag.",
+          ],
+        },
+        {
+          title: "Banal na Kasal, Pre-Cana asin Proklama",
+          summary:
+            "Pinapayuhan an mga magkasintahan na magpuon nin amay sa kanonikal na papeles tanganing matapos an Pre-Cana, interbiyu kan padi, asin proklama nin kasal.",
+          bullets: [
+            "Bagong Sertipiko nin Bonyag asin Kumpil na igwang nakasurat na “For Marriage Purposes Only.”",
+            "PSA CENOMAR asin balidong Marriage License hale sa munisipyo.",
+            "Pag-atender sa Pre-Cana seminar asin kanonikal na interbiyu kaiba an kura paroko.",
+            "Pagbasa kan proklama nin kasal (marriage banns) sa tolong magkasunod na Domingo bago an kasal.",
+          ],
+        },
+        {
+          title: "Kumpil, Misa sa Lubong asin Paglahid sa May Helang",
+          summary:
+            "Pastoral na paglilingkod para sa kumpil, liturhiya nin Kristiyanong lubong, asin madaliang paglahid sa may malubhang helang sa Old Moriones asin kataid na mga barangay.",
+          bullets: [
+            "An kandidato sa Kumpil magdara nin Sertipiko nin Bonyag asin nakumpilan nang Katolikong padrino o madrina.",
+            "Para sa Lubong, mag-andam nin Death Certificate o barangay clearance asin numero nin kokontakon.",
+            "Para sa Paglahid sa May Helang, ilaog an eksaktong adres sa harong o ospital asin aktibong numero para sa tulos na pag-atender.",
+          ],
+        },
+        {
+          title: "Sertipikadong Katibayan hale sa Libro kan Parokya",
+          summary:
+            "An mga sertipiko nin Bonyag, Kumpil, Kasal, asin Lubong diretsong pigluluwas hale sa opisyal na rehistro kan parokya na dai na kaipuhan mag-upload nin file online.",
+          bullets: [
+            "Ilaog an bilog na ngaran sigun sa libro kan parokya asin an katuyohan (kasal, eskwelahan, o trabaho).",
+            "Iiba an tantyadong taon kan sakramento tanganing mas madaling mahanap kan sekretarya an tala sa rehistro.",
+            "Magpahiling nin balidong ID—o pirmadong authorization letter kun nagkukua para sa pamilya—sa pagkua.",
+          ],
+        },
+      ],
     },
   },
   facilities: {

@@ -11,10 +11,35 @@ const maxAttachmentMb =
 
 const nextConfig: NextConfig = {
   ...(isVercel ? {} : { output: "standalone" }),
+  poweredByHeader: false,
   outputFileTracingRoot: projectRoot,
   serverExternalPackages: ["@node-rs/argon2", "pg", "nodemailer"],
   images: {
     formats: ["image/avif", "image/webp"],
+  },
+  async redirects() {
+    return [
+      {
+        source: "/blogs",
+        destination: "/bulletins",
+        permanent: true,
+      },
+      {
+        source: "/blogs/:slug",
+        destination: "/bulletins/:slug",
+        permanent: true,
+      },
+      {
+        source: "/:locale(tl|bcl)/blogs",
+        destination: "/:locale/bulletins",
+        permanent: true,
+      },
+      {
+        source: "/:locale(tl|bcl)/blogs/:slug",
+        destination: "/:locale/bulletins/:slug",
+        permanent: true,
+      },
+    ];
   },
   experimental: {
     optimizePackageImports: ["lucide-react", "motion"],

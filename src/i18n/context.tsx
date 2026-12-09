@@ -1,11 +1,20 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import React, { createContext, useCallback, useContext, useState, useTransition } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  useTransition,
+} from "react";
 import {
   DEFAULT_LOCALE,
   LOCALE_COOKIE_MAX_AGE,
   LOCALE_COOKIE_NAME,
+  localizePath,
+  stripLocalePrefix,
   type Locale,
 } from "./config";
 import { getDictionary } from "./index";
@@ -33,22 +42,33 @@ export function LocaleProvider({
   children: React.ReactNode;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
   const [locale, setLocaleState] = useState<Locale>(initialLocale);
   const [isPending, startTransition] = useTransition();
+
+  useEffect(() => {
+    setLocaleState(initialLocale);
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = initialLocale;
+    }
+  }, [initialLocale]);
 
   const setLocale = useCallback(
     (next: Locale) => {
       if (next === locale) return;
-      setLocaleState(next);
       if (typeof document !== "undefined") {
         document.cookie = `${LOCALE_COOKIE_NAME}=${encodeURIComponent(next)}; path=/; max-age=${LOCALE_COOKIE_MAX_AGE}; SameSite=Lax`;
-        document.documentElement.lang = next;
       }
+
+      const { pathname: cleanPath } = stripLocalePrefix(pathname || "/");
+      const search = typeof window !== "undefined" ? window.location.search : "";
+      const targetUrl = `${localizePath(cleanPath, next)}${search}`;
+
       startTransition(() => {
-        router.refresh();
+        router.push(targetUrl);
       });
     },
-    [locale, router]
+    [locale, pathname, router]
   );
 
   const t = getDictionary(locale);

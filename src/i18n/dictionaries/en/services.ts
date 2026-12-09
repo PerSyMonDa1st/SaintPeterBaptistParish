@@ -286,6 +286,10 @@ export const enServices = {
       submitFailed: "Failed to submit",
       networkError: "Network error while sending prayer intention.",
     },
+    upcoming: {
+      title: "Upcoming Broadcasts",
+      subtitle: "Scheduled upcoming liturgical livestreams.",
+    },
     archive: {
       eyebrow: "Replay Library",
       title: "Archived Mass Recordings",
@@ -385,6 +389,7 @@ export const enServices = {
       trackingCodeLabel: "Tracking Code:",
       trackRequestLink: "Track Request Status",
       encryptionNote: "Documents encrypted at rest",
+      privacyNoticeLink: "Read Data Privacy Notice",
       certificatePickupNote:
         "No file upload required · Present a valid ID upon claiming at the parish office",
       submit: "Submit Sacramental Request",
@@ -401,6 +406,57 @@ export const enServices = {
       badge: "Document Checklist",
       title: "Document Requirements",
       body: "Prepare clear photos or PDF scans before booking so the parish office can confirm your preferred date smoothly.",
+    },
+    preparationGuide: {
+      eyebrow: "Pastoral & Canonical Preparation",
+      title: "Preparing for Sacraments & Canonical Records",
+      subtitle:
+        "Standard Archdiocesan preparation notes and required civil and church documents reviewed by our Parish Office in Old Moriones, Ocampo.",
+      privacyCta: "How uploaded documents are encrypted & protected",
+      cards: [
+        {
+          title: "Baptism & Pre-Jordan Catechesis",
+          summary:
+            "Infant and child baptisms are scheduled with parents and Catholic godparents after document review and Pre-Jordan seminar coordination.",
+          bullets: [
+            "PSA Birth Certificate of the child (clear photo or PDF scan).",
+            "Marriage contract of the parents, if married in the Catholic Church.",
+            "Names and confirmation readiness of Catholic sponsors (Ninong and Ninang).",
+            "Coordinate Pre-Jordan seminar attendance with the Parish Office before baptism day.",
+          ],
+        },
+        {
+          title: "Holy Matrimony, Pre-Cana & Marriage Banns",
+          summary:
+            "Couples preparing for the Sacrament of Matrimony should begin canonical paperwork early so marriage banns and Pre-Cana interviews are completed on time.",
+          bullets: [
+            "Recent Baptismal and Confirmation Certificates annotated “For Marriage Purposes Only.”",
+            "PSA Certificate of No Marriage (CENOMAR) and valid civil Marriage License.",
+            "Pre-Cana marriage preparation seminar and canonical interview with the parish priest.",
+            "Publication of Marriage Banns across three consecutive Sundays prior to the wedding.",
+          ],
+        },
+        {
+          title: "Confirmation, Funeral Rites & Anointing",
+          summary:
+            "Pastoral care for youth confirmation, Christian burial liturgies, and urgent sacramental anointing across Barangay Old Moriones and nearby communities.",
+          bullets: [
+            "Confirmation candidates provide a Baptismal Certificate and a confirmed Catholic sponsor.",
+            "Funeral rites require the Death Certificate or barangay clearance and family contact details.",
+            "For Anointing of the Sick, submit the hospital or home address and an active mobile number for immediate coordination.",
+          ],
+        },
+        {
+          title: "Certified Canonical Register Certificates",
+          summary:
+            "Certified copies of Baptism, Confirmation, Marriage, and Burial records are issued directly from bound parish books without requiring an online file upload.",
+          bullets: [
+            "Provide the full legal name recorded in the parish book and the stated purpose (marriage, school, or employment).",
+            "Include the approximate year of the sacrament so parish secretaries can locate the register entry promptly.",
+            "Present a valid government or school ID—or a signed authorization letter if claiming for an immediate relative—at pick-up.",
+          ],
+        },
+      ],
     },
   },
   facilities: {

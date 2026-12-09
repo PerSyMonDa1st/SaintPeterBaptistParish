@@ -187,6 +187,13 @@ export const enInfo = {
       moreTitle: "More Parish Bulletins",
       viewAll: "View all bulletins",
       readBulletin: "Read bulletin",
+      parishAttribution: {
+        eyebrow: "Published by St. Peter Baptist Parish",
+        body: "Explore our pastoral leadership, Mass times in Philippine Time (PHT), or parish history in Barangay Old Moriones, Ocampo.",
+        priestsCta: "Assigned Priests",
+        massesCta: "Mass Schedules",
+        aboutCta: "About the Parish",
+      },
     },
   },
   contact: {
@@ -204,7 +211,7 @@ export const enInfo = {
     },
     locationCard: {
       eyebrow: "Location & Walk-In Desk",
-      title: "St. Peter Baptist Parish",
+      title: "St. Peter Baptist Parish (San Pedro Bautista Parish)",
       subtitle: "Roman Catholic Archdiocese of Caceres · Vicariate of St. Clare of Assisi",
       addressLabel: "Parish Address",
       addressValue: "Barangay Old Moriones, Ocampo, Camarines Sur, 4419, Philippines",
@@ -217,6 +224,7 @@ export const enInfo = {
         "Our parish secretaries handle Mass intentions, baptism and marriage scheduling, certificate releases, and walk-in cash Official Receipts in Philippine Time (PHT).",
       getDirections: "Get Directions",
       openMaps: "Open in Google Maps",
+      facebookCta: "Follow on Facebook",
       quickLinks: {
         about: "About the Parish",
         priests: "Assigned Priests",
@@ -263,6 +271,44 @@ export const enInfo = {
           cta: "Go to Online Donations",
         },
       },
+    },
+  },
+  privacy: {
+    metadata: {
+      title: "Data Privacy Notice — St. Peter Baptist Parish",
+      description:
+        "How St. Peter Baptist Parish handles sacramental requests, PSA documents, Mass intentions, and donations in accordance with Republic Act No. 10173 (Philippine Data Privacy Act).",
+    },
+    hero: {
+      eyebrow: "Parish Stewardship & Privacy",
+      title: "Data Privacy Notice",
+      description:
+        "Our commitment to safeguarding sacramental documents, PSA certificates, Mass intentions, and donor records under Republic Act No. 10173 (Data Privacy Act of 2012).",
+      imageAlt: "Candlelit sanctuary of St. Peter Baptist Parish",
+    },
+    sections: [
+      {
+        title: "Parish Records & Information Collected",
+        body: "When you request a Mass intention, sacramental booking, church certificate, facility reservation, or online donation, we collect only the details needed by the parish office—such as your name, contact details, prayer or certificate particulars, and any uploaded PSA birth certificates or valid IDs. No parishioner account registration or password is required.",
+      },
+      {
+        title: "Document Encryption & Restricted Staff Access",
+        body: "All submissions travel over HTTPS. Uploaded PSA certificates, marriage requirements, and identification scans are encrypted at rest using AES-256-GCM before storage and are accessible exclusively to authorized parish clergy and office secretaries processing your request.",
+      },
+      {
+        title: "Cookies & Minimal Browser Storage",
+        body: "This website does not use third-party advertising cookies or behavioral tracking. We store only a single functional language preference cookie (spbp_locale) to remember your chosen language (English, Tagalog, or Central Bikol) across visits.",
+      },
+      {
+        title: "Your Rights Under Republic Act No. 10173 & Canonical Registers",
+        body: "Under the Philippine Data Privacy Act of 2012 (RA 10173), you may inquire about, review, or request correction of personal data held by the parish office. Confirmed sacramental entries (Baptism, Confirmation, Marriage, and Burial) and Official Receipts are preserved in accordance with Roman Catholic canonical and diocesan recordkeeping duties under the Archdiocese of Caceres.",
+      },
+    ],
+    contactCard: {
+      eyebrow: "Data Privacy Inquiries",
+      title: "Questions or Correction Requests",
+      body: "For data access, correction inquiries, or assistance with uploaded documents, please visit or contact the Parish Office in Barangay Old Moriones, Ocampo, Camarines Sur.",
+      cta: "Contact Parish Office",
     },
   },
 } as const;

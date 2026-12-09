@@ -15,6 +15,7 @@ import { useCallback, useEffect, useState } from "react";
 import { FormAlert, FormField, Input, getFieldDescribedBy } from "@/components/ui/form";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
+import { localizePath } from "@/i18n/config";
 import { useLocale } from "@/i18n/context";
 import { interpolate } from "@/i18n/format";
 import { DIRECT_GIVING_CHANNELS } from "@/lib/giving-channels";
@@ -67,7 +68,7 @@ export function MariBankPaymentPanel({
   onReset?: () => void;
   showTrackLink?: boolean;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const toast = useToast();
   const copy = t.give.form.maribankPanel;
 
@@ -264,7 +265,7 @@ export function MariBankPaymentPanel({
           )}
           {showTrackLink && (
             <Link
-              href={`/track?code=${encodeURIComponent(confirmed.trackingCode)}`}
+              href={localizePath(`/track?code=${encodeURIComponent(confirmed.trackingCode)}`, locale)}
               className="inline-flex items-center whitespace-nowrap rounded-full border border-olive bg-paper px-4 py-2 text-xs font-semibold text-olive transition-colors hover:bg-limestone"
             >
               {t.give.form.trackAndDownload}
@@ -446,7 +447,7 @@ export function MariBankPaymentPanel({
       <div className="flex flex-wrap items-center gap-3">
         {showTrackLink && (
           <Link
-            href={`/track?code=${encodeURIComponent(session.trackingCode)}`}
+            href={localizePath(`/track?code=${encodeURIComponent(session.trackingCode)}`, locale)}
             className="inline-flex items-center whitespace-nowrap rounded-full border border-chiseled bg-paper px-4 py-2 text-xs font-semibold text-umber transition-colors hover:bg-travertine"
           >
             {t.give.form.trackAndDownload}

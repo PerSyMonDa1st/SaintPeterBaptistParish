@@ -289,6 +289,10 @@ export const tlServices: DeepString<typeof enServices> = {
       submitFailed: "Nabigo ang pagpapasa",
       networkError: "Nagkaproblema sa network habang ipinapadala ang intensyon.",
     },
+    upcoming: {
+      title: "Mga Paparating na Brodkast",
+      subtitle: "Mga nakatakdang live na Misa at pagdiriwang.",
+    },
     archive: {
       eyebrow: "Mga Nakaraang Pagdiriwang",
       title: "Mga Naka-arkibong Rekord ng Misa",
@@ -388,6 +392,7 @@ export const tlServices: DeepString<typeof enServices> = {
       trackingCodeLabel: "Tracking Code:",
       trackRequestLink: "Suriin ang Estado ng Kahilingan",
       encryptionNote: "Naka-encrypt ang mga dokumento",
+      privacyNoticeLink: "Basahin ang Abiso sa Pagkapribado",
       certificatePickupNote:
         "Hindi kailangang mag-upload ng file · Magpakita ng balidong ID sa pagkuha sa opisina",
       submit: "Ipasa ang Hiling sa Sakramento",
@@ -404,6 +409,57 @@ export const tlServices: DeepString<typeof enServices> = {
       badge: "Listahan ng Dokumento",
       title: "Mga Kinakailangang Dokumento",
       body: "Maghanda ng malinaw na larawan o PDF scan bago magpareserba upang maayos na makumpirma ng opisina ng parokya ang iyong nais na petsa.",
+    },
+    preparationGuide: {
+      eyebrow: "Pastoral at Kanonikal na Paghahanda",
+      title: "Paghahanda sa mga Sakramento at Talaan ng Parokya",
+      subtitle:
+        "Mga pamantayang paalala ng Arkidiyosesis at mga kinakailangang dokumentong sibil at pansimbahan na sinusuri ng Opisina ng Parokya sa Old Moriones, Ocampo.",
+      privacyCta: "Paano ini-encrypt at pinangangalagaan ang mga dokumento",
+      cards: [
+        {
+          title: "Binyag at Katesismo ng Pre-Jordan",
+          summary:
+            "Ang binyag ng sanggol at bata ay itinatakda kasama ang mga magulang at Katolikong ninong at ninang matapos masuri ang mga dokumento at ang Pre-Jordan seminar.",
+          bullets: [
+            "PSA Birth Certificate ng bata (malinaw na larawan o PDF scan).",
+            "Kontrata ng kasal ng mga magulang kung ikinasal sa Simbahang Katoliko.",
+            "Mga pangalan at kahandaan ng mga Katolikong ninong at ninang.",
+            "Makipag-ugnayan sa Opisina ng Parokya para sa iskedyul ng Pre-Jordan seminar bago ang araw ng binyag.",
+          ],
+        },
+        {
+          title: "Banal na Kasal, Pre-Cana at Tawag sa Kasal",
+          summary:
+            "Pinapayuhan ang mga magkasintahan na agahan ang paghahanda ng kanonikal na papeles upang maisagawa ang Pre-Cana, panayam ng pari, at tawag sa kasal.",
+          bullets: [
+            "Bagong Sertipiko ng Binyag at Kumpil na may tatak na “For Marriage Purposes Only.”",
+            "PSA CENOMAR at balidong Marriage License mula sa munisipyo.",
+            "Pagdalo sa Pre-Cana seminar at kanonikal na panayam kasama ang kura paroko.",
+            "Pagbasa ng tawag sa kasal (marriage banns) sa tatlong magkakasunod na Linggo bago ang kasal.",
+          ],
+        },
+        {
+          title: "Kumpil, Misa sa Libing at Pagpapahid sa Maysakit",
+          summary:
+            "Pastoral na paglilingkod para sa pagkumpil, liturhiya ng Kristiyanong libing, at agarang pagpapahid sa may malubhang karamdaman sa Old Moriones at kalapit na barangay.",
+          bullets: [
+            "Para sa Kumpil, magdala ng Sertipiko ng Binyag at nakumpilan nang Katolikong ninong o ninang.",
+            "Para sa Libing, maghanda ng Death Certificate o barangay clearance at detalye ng kokontakin.",
+            "Para sa Pagpapahid sa Maysakit, ilagay ang eksaktong tirahan o ospital at aktibong numero ng telepono para sa mabilisang pagtugon.",
+          ],
+        },
+        {
+          title: "Sertipikadong Katibayan mula sa Aklat ng Parokya",
+          summary:
+            "Ang mga sertipiko ng Binyag, Kumpil, Kasal, at Libing ay direktang hinahango sa opisyal na talaan ng parokya nang hindi kailangang mag-upload ng file online.",
+          bullets: [
+            "Ilagay ang buong pangalan ayon sa talaan ng parokya at ang layunin (kasal, paaralan, o trabaho).",
+            "Isama ang tinatayang taon ng sakramento upang mas mabilis mahanap ng kalihim ang tala sa libro.",
+            "Magpakita ng balidong ID—o nilagdaang authorization letter kung kumukuha para sa kamag-anak—sa pagkuha.",
+          ],
+        },
+      ],
     },
   },
   facilities: {

@@ -15,6 +15,7 @@ export function ParishEmblem({
     <Image
       src="/images/parish-logo.png"
       alt={alt}
+      aria-hidden={alt === "" ? true : undefined}
       width={128}
       height={128}
       priority={priority}

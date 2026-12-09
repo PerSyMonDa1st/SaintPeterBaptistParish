@@ -9,6 +9,7 @@ import {
   AnimatedGroup,
   InView,
 } from "@/components/motion-primitives";
+import { localizePath } from "@/i18n/config";
 import { localizeBlogPost } from "@/i18n/content-overlays";
 import { useLocale } from "@/i18n/context";
 import { formatLocalizedDate, interpolate } from "@/i18n/format";
@@ -118,7 +119,7 @@ export function BlogIndex({ posts }: { posts: PublicBlogPostItem[] }) {
           {/* Featured 12-Column Lead Editorial Spread */}
           <InView>
             <Link
-              href={`/bulletins/${leadPost.slug}`}
+              href={localizePath(`/bulletins/${leadPost.slug}`, locale)}
               className="group grid gap-8 rounded-2xl border border-chiseled bg-paper p-6 shadow-xs transition-colors hover:border-brass sm:p-8 lg:grid-cols-12 lg:items-center"
             >
               <div className="relative aspect-[16/10] w-full overflow-hidden rounded-xl border border-chiseled bg-ink lg:col-span-7">
@@ -171,7 +172,7 @@ export function BlogIndex({ posts }: { posts: PublicBlogPostItem[] }) {
               {gridPosts.map((post) => (
                 <Link
                   key={post.id}
-                  href={`/bulletins/${post.slug}`}
+                  href={localizePath(`/bulletins/${post.slug}`, locale)}
                   className="group flex w-full flex-col justify-between rounded-2xl border border-chiseled bg-paper p-6 shadow-xs transition-colors hover:border-brass"
                 >
                   <div>
@@ -185,7 +186,7 @@ export function BlogIndex({ posts }: { posts: PublicBlogPostItem[] }) {
                       />
                     </div>
                     <div className="mt-4 flex items-center justify-between gap-2 text-xs text-muted-stone">
-                      <span className="font-medium text-brass">
+                      <span className="font-medium text-brass-deep">
                         {categoryLabels[post.category] ?? post.category}
                       </span>
                       <time dateTime={post.publishedAtIso} className="tabular-nums">

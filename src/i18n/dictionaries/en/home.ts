@@ -153,7 +153,7 @@ export const enHome = {
         id: "payments",
         question: "How are GCash and QR Ph transfers verified?",
         answer:
-          "Send your offering via GCash or our MariBank InstaPay / QR Ph code and attach your screenshot on the Donate page. Our parish office verifies transfers during office hours, after which you can download your Official Receipt PDF.",
+          "Send the exact amount shown on the Donate page via MariBank InstaPay / QR Ph from GCash, Maya, MariBank, BPI, BDO, LandBank, or any InstaPay app. Transfers are matched automatically—no screenshot upload needed—usually within 1–2 minutes, after which your Official Receipt PDF unlocks immediately.",
       },
       {
         id: "privacy",
