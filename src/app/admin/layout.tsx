@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { headers } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -5,14 +6,22 @@ import { AdminSessionProvider } from "@/components/admin/admin-session-context";
 import { StaffAvatar, StaffRoleBadge } from "@/components/admin/staff-identity-badge";
 import { AdminNav } from "@/components/layout/admin-nav";
 import { AdminSignOutButton } from "@/components/layout/admin-sign-out-button";
+import { DocumentShell } from "@/components/layout/document-shell";
 import { ParishEmblem } from "@/components/layout/parish-emblem";
 import { isSafeAdminNextPath } from "@/lib/admin-auth-client";
 import { getRoleCapabilities } from "@/lib/auth/rbac";
 import { getCurrentStaffUser } from "@/lib/auth/session";
 import { getEnv } from "@/lib/env";
+import { resolveSiteUrl } from "@/lib/seo";
 import { formatStaffDisplayName } from "@/lib/staff-identity";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  metadataBase: resolveSiteUrl(),
+  title: "Parish Staff Portal — St. Peter Baptist Parish",
+  robots: { index: false, follow: false },
+};
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const user = await getCurrentStaffUser();
@@ -42,35 +51,38 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       redirect(target);
     }
     return (
-      <div className="min-h-screen bg-limestone text-ink">
-        <header className="border-b border-chiseled bg-paper">
-          <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-5 py-4 sm:px-8">
-            <Link href="/" className="flex min-w-0 items-center gap-2.5 text-umber">
-              <ParishEmblem priority className="h-9 w-9 shrink-0" />
-              <span className="truncate font-serif text-base font-medium text-ink sm:text-lg">
-                {env.PARISH_NAME}
-              </span>
-            </Link>
-            <div className="flex shrink-0 items-center gap-2 text-xs sm:gap-3">
-              <span className={`whitespace-nowrap rounded-full border px-2.5 py-1 font-medium sm:px-3 ${nodePillClass}`}>
-                {nodeLabel}
-              </span>
-              <Link
-                href="/"
-                className="hidden whitespace-nowrap rounded-full border border-chiseled bg-paper px-4 py-1.5 font-semibold text-umber transition-colors hover:bg-travertine sm:inline-flex"
-              >
-                Public Site
+      <DocumentShell lang="en">
+        <div className="min-h-screen bg-limestone text-ink">
+          <header className="border-b border-chiseled bg-paper">
+            <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-5 py-4 sm:px-8">
+              <Link href="/" className="flex min-w-0 items-center gap-2.5 text-umber">
+                <ParishEmblem priority className="h-9 w-9 shrink-0" />
+                <span className="truncate font-serif text-base font-medium text-ink sm:text-lg">
+                  {env.PARISH_NAME}
+                </span>
               </Link>
+              <div className="flex shrink-0 items-center gap-2 text-xs sm:gap-3">
+                <span className={`whitespace-nowrap rounded-full border px-2.5 py-1 font-medium sm:px-3 ${nodePillClass}`}>
+                  {nodeLabel}
+                </span>
+                <Link
+                  href="/"
+                  className="hidden whitespace-nowrap rounded-full border border-chiseled bg-paper px-4 py-1.5 font-semibold text-umber transition-colors hover:bg-travertine sm:inline-flex"
+                >
+                  Public Site
+                </Link>
+              </div>
             </div>
-          </div>
-        </header>
-        <main className="mx-auto max-w-6xl px-5 py-8 sm:px-8">{children}</main>
-      </div>
+          </header>
+          <main className="mx-auto max-w-6xl px-5 py-8 sm:px-8">{children}</main>
+        </div>
+      </DocumentShell>
     );
   }
 
   return (
-    <div className="min-h-screen bg-limestone text-ink lg:flex">
+    <DocumentShell lang="en">
+      <div className="min-h-screen bg-limestone text-ink lg:flex">
       <aside className="border-b border-chiseled bg-travertine p-5 lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-72 lg:shrink-0 lg:flex-col lg:justify-between lg:overflow-y-auto lg:border-b-0 lg:border-r lg:p-6">
         <div className="space-y-6">
           <div className="flex items-center justify-between gap-2 lg:block">
@@ -146,6 +158,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           <main className="mx-auto w-full max-w-6xl flex-1 px-5 py-8 sm:px-8">{children}</main>
         </AdminSessionProvider>
       </div>
-    </div>
+      </div>
+    </DocumentShell>
   );
 }

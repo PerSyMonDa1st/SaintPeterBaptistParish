@@ -156,7 +156,7 @@ export const tlHome: DeepString<typeof enHome> = {
         id: "payments",
         question: "Paano bineberipika ang mga paglilipat sa GCash at QR Ph?",
         answer:
-          "Ipadala ang iyong alay sa pamamagitan ng GCash o ng aming MariBank InstaPay / QR Ph code at ilakip ang screenshot sa pahina ng Magbigay. Bineberipika ng opisina ng parokya ang mga paglilipat sa oras ng opisina, at pagkatapos ay maaari mong i-download ang iyong Opisyal na Resibo PDF.",
+          "Ipadala ang eksaktong halagang ipinapakita sa pahina ng Magbigay gamit ang MariBank InstaPay / QR Ph mula sa GCash, Maya, MariBank, BPI, BDO, LandBank, o alinmang InstaPay app. Awtomatikong itutugma ang bayad—hindi na kailangan ng screenshot—karaniwan sa loob ng 1–2 minuto, at agad na mabubuksan ang iyong Opisyal na Resibo PDF.",
       },
       {
         id: "privacy",

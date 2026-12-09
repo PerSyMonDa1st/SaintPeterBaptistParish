@@ -14,6 +14,7 @@ import {
   MorphingDialogTrigger,
   TransitionPanel,
 } from "@/components/motion-primitives";
+import { localizePath } from "@/i18n/config";
 import { localizeMinistry } from "@/i18n/content-overlays";
 import { useLocale } from "@/i18n/context";
 import { interpolate } from "@/i18n/format";
@@ -140,7 +141,7 @@ export function MinistriesDirectory({
                   >
                     <div>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="font-serif italic text-brass">
+                        <span className="font-serif italic text-brass-deep">
                           {categoryLabels[m.category] ?? m.category}
                         </span>
                         <span className="inline-flex items-center gap-1.5 rounded-full border border-parchment bg-limestone px-3 py-0.5 text-[11px] font-medium text-muted-stone tabular-nums">
@@ -164,7 +165,7 @@ export function MinistriesDirectory({
 
                     <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-t border-parchment pt-4">
                       <MorphingDialog>
-                        <MorphingDialogTrigger className="inline-flex items-center gap-1.5 text-xs font-semibold text-umber underline decoration-brass underline-offset-4 transition-colors hover:text-ink">
+                        <MorphingDialogTrigger className="inline-flex items-center gap-1.5 py-1.5 text-xs font-semibold text-umber underline decoration-brass underline-offset-4 transition-colors hover:text-ink">
                           <span>{t.ministries.volunteerInquire}</span>
                           <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                         </MorphingDialogTrigger>
@@ -172,7 +173,7 @@ export function MinistriesDirectory({
                           <MorphingDialogContent className="p-6 sm:p-8">
                             <div className="flex items-start justify-between gap-4">
                               <div>
-                                <p className="font-serif text-sm italic text-brass">
+                                <p className="font-serif text-sm italic text-brass-deep">
                                   {categoryLabels[m.category] ?? m.category}
                                 </p>
                                 <h3 className="mt-1 font-serif text-2xl font-normal text-ink">
@@ -192,14 +193,14 @@ export function MinistriesDirectory({
                             </div>
                             <div className="mt-6 flex flex-wrap justify-end gap-3">
                               <Link
-                                href="/facilities"
+                                href={localizePath("/facilities", locale)}
                                 className="inline-flex items-center gap-1.5 rounded-md border border-chiseled bg-limestone px-4 py-2.5 text-xs font-semibold text-ink transition-colors hover:border-brass"
                               >
                                 <span>{t.ministries.reserveHallCta}</span>
                                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                               </Link>
                               <Link
-                                href="/give"
+                                href={localizePath("/give", locale)}
                                 className="inline-flex items-center gap-1.5 rounded-md bg-umber px-4 py-2.5 text-xs font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
                               >
                                 <span>{t.ministries.supportFundCta}</span>
@@ -211,7 +212,7 @@ export function MinistriesDirectory({
                       </MorphingDialog>
 
                       <Link
-                        href="/facilities"
+                        href={localizePath("/facilities", locale)}
                         className="text-xs font-medium text-muted-stone transition-colors hover:text-umber"
                       >
                         {t.ministries.scheduleHallLink}

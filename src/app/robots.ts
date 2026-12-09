@@ -1,15 +1,22 @@
 import type { MetadataRoute } from "next";
-import { getEnv } from "@/lib/env";
+import { getSiteOrigin } from "@/lib/seo";
 
 export default function robots(): MetadataRoute.Robots {
-  const baseUrl = getEnv().APP_BASE_URL.replace(/\/$/, "");
+  const baseUrl = getSiteOrigin();
 
   return {
     rules: [
       {
         userAgent: "*",
         allow: "/",
-        disallow: ["/admin/", "/api/", "/verify/"],
+        disallow: [
+          "/admin",
+          "/admin/",
+          "/api/",
+          "/verify/",
+          "/tl/verify/",
+          "/bcl/verify/",
+        ],
       },
     ],
     sitemap: `${baseUrl}/sitemap.xml`,

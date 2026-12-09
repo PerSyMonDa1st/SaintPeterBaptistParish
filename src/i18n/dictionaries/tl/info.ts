@@ -191,6 +191,13 @@ export const tlInfo: DeepString<typeof enInfo> = {
       moreTitle: "Iba pang Buletin ng Parokya",
       viewAll: "Tingnan lahat ng buletin",
       readBulletin: "Basahin ang buletin",
+      parishAttribution: {
+        eyebrow: "Inilathala ng Parokya ni San Pedro Bautista",
+        body: "Kilalanin ang aming pamunuan ng parokya, tingnan ang mga oras ng Misa sa Oras sa Pilipinas (PHT), o basahin ang kasaysayan sa Barangay Old Moriones, Ocampo.",
+        priestsCta: "Mga Nakatalagang Pari",
+        massesCta: "Iskedyul ng Misa",
+        aboutCta: "Tungkol sa Parokya",
+      },
     },
   },
   contact: {
@@ -221,6 +228,7 @@ export const tlInfo: DeepString<typeof enInfo> = {
         "Pinangangasiwaan ng aming mga kalihim ng parokya ang mga intensyon sa Misa, iskedyul ng binyag at kasal, paglalabas ng sertipiko, at walk-in na Opisyal na Resibo sa Oras sa Pilipinas (PHT).",
       getDirections: "Kumuha ng Direksyon",
       openMaps: "Buksan sa Google Maps",
+      facebookCta: "Sundan sa Facebook",
       quickLinks: {
         about: "Tungkol sa Parokya",
         priests: "Mga Nakatalagang Pari",
@@ -267,6 +275,44 @@ export const tlInfo: DeepString<typeof enInfo> = {
           cta: "Pumunta sa Online na Donasyon",
         },
       },
+    },
+  },
+  privacy: {
+    metadata: {
+      title: "Abiso sa Pagkapribado ng Datos — Parokya ni San Pedro Bautista",
+      description:
+        "Paano pinangangalagaan ng Parokya ni San Pedro Bautista ang mga kahilingang sakramental, dokumento ng PSA, intensyon sa Misa, at talaan ng donasyon alinsunod sa Batas Republika Blg. 10173.",
+    },
+    hero: {
+      eyebrow: "Katiwalaan at Pagkapribado sa Parokya",
+      title: "Abiso sa Pagkapribado ng Datos",
+      description:
+        "Ang aming paninindigan sa pangangalaga ng mga dokumentong sakramental, sertipiko ng PSA, intensyon sa Misa, at talaan ng nagbigay sa ilalim ng Batas Republika Blg. 10173 (Data Privacy Act of 2012).",
+      imageAlt: "Santuwaryong may kandila sa Parokya ni San Pedro Bautista",
+    },
+    sections: [
+      {
+        title: "Mga Talaan ng Parokya at Kinokolektang Impormasyon",
+        body: "Kapag humihiling ka ng intensyon sa Misa, pagpapareserba ng sakramento, sertipiko ng simbahan, pasilidad, o online na donasyon, kinokolekta lamang namin ang mga detalyeng kailangan ng opisina ng parokya—tulad ng iyong pangalan, impormasyon sa pakikipag-ugnayan, detalye ng kahilingan, at mga na-upload na sertipiko ng PSA o balidong ID. Hindi kailangang gumawa ng account o password.",
+      },
+      {
+        title: "Pag-encrypt ng Dokumento at Limitadong Pagtingin ng Kawani",
+        body: "Lahat ng pagpapasa ay dumadaan sa HTTPS. Ang mga na-upload na sertipiko ng PSA, kailangan sa kasal, at kopya ng ID ay naka-encrypt gamit ang AES-256-GCM bago iimbak at tanging mga awtorisadong pari at kalihim ng parokya lamang na nag-aasikaso ng iyong kahilingan ang makakakita.",
+      },
+      {
+        title: "Mga Cookie at Minimal na Imbakan sa Browser",
+        body: "Hindi gumagamit ang website na ito ng third-party na cookie sa pag-anunsiyo o pagsubaybay. Isang functional cookie lamang (spbp_locale) ang iniimbak upang matandaan ang napili mong wika (Ingles, Tagalog, o Bikol) sa iyong pagbisita.",
+      },
+      {
+        title: "Iyong mga Karapatan sa Ilalim ng RA 10173 at Aklat ng Parokya",
+        body: "Sa ilalim ng Philippine Data Privacy Act of 2012 (RA 10173), maaari kang magtanong, sumuri, o humiling ng pagwawasto ng personal na datos sa opisina ng parokya. Ang mga nakumpirmang talaang sakramental (Binyag, Kumpil, Kasal, at Libing) at Opisyal na Resibo ay iniingatan alinsunod sa kanonikal at diyosesanong tungkulin sa ilalim ng Arkidiyosesis ng Caceres.",
+      },
+    ],
+    contactCard: {
+      eyebrow: "Mga Tanong sa Pagkapribado ng Datos",
+      title: "Mga Katanungan o Hiling sa Pagwawasto",
+      body: "Para sa pagsusuri ng datos, pagwawasto, o tulong sa mga na-upload na dokumento, makipag-ugnayan o bumisita sa Opisina ng Parokya sa Barangay Old Moriones, Ocampo, Camarines Sur.",
+      cta: "Makipag-ugnayan sa Opisina ng Parokya",
     },
   },
 };

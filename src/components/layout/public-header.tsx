@@ -23,7 +23,8 @@ import { LanguageSwitcher } from "@/components/layout/language-switcher";
 import { ParishEmblem } from "@/components/layout/parish-emblem";
 import { useNavigationPending } from "@/components/ui/navigation-progress";
 import { Spinner } from "@/components/ui/spinner";
-import { useTranslations } from "@/i18n/context";
+import { localizePath, stripLocalePrefix } from "@/i18n/config";
+import { useLocale } from "@/i18n/context";
 import { cn } from "@/lib/utils";
 
 type NavDropdownId = "worship" | "community" | "services" | "about";
@@ -47,8 +48,10 @@ export function PublicHeader(props?: { parishName?: string }) {
   void props;
   const pathname = usePathname();
   const { pendingPath } = useNavigationPending();
-  const t = useTranslations();
-  const isHome = pathname === "/";
+  const { locale, t } = useLocale();
+  const cleanPathname = stripLocalePrefix(pathname || "/").pathname;
+  const cleanPendingPath = pendingPath ? stripLocalePrefix(pendingPath).pathname : null;
+  const isHome = cleanPathname === "/";
 
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
@@ -155,13 +158,14 @@ export function PublicHeader(props?: { parishName?: string }) {
   );
 
   const isActive = useCallback(
-    (href: string) => matchesHref(pathname, href),
-    [matchesHref, pathname]
+    (href: string) => matchesHref(cleanPathname, href),
+    [matchesHref, cleanPathname]
   );
 
   const isPendingLink = useCallback(
-    (href: string) => Boolean(pendingPath && matchesHref(pendingPath, href) && !isActive(href)),
-    [pendingPath, matchesHref, isActive]
+    (href: string) =>
+      Boolean(cleanPendingPath && matchesHref(cleanPendingPath, href) && !isActive(href)),
+    [cleanPendingPath, matchesHref, isActive]
   );
 
   const findGroupForPath = useCallback(
@@ -173,14 +177,14 @@ export function PublicHeader(props?: { parishName?: string }) {
     [navGroups, matchesHref]
   );
 
-  const activeGroupId = findGroupForPath(pathname);
-  const pendingGroupId = findGroupForPath(pendingPath);
+  const activeGroupId = findGroupForPath(cleanPathname);
+  const pendingGroupId = findGroupForPath(cleanPendingPath);
 
   const activeTopLevelId: TopLevelNavId | null = isActive("/contact")
     ? "contact"
     : activeGroupId;
   const pendingTopLevelId: TopLevelNavId | null =
-    pendingPath && matchesHref(pendingPath, "/contact")
+    cleanPendingPath && matchesHref(cleanPendingPath, "/contact")
       ? "contact"
       : pendingGroupId;
   const effectiveActiveItemId: TopLevelNavId | null = pendingTopLevelId ?? activeTopLevelId;
@@ -270,7 +274,7 @@ export function PublicHeader(props?: { parishName?: string }) {
 
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-5 py-3 sm:px-8">
         <Link
-          href="/"
+          href={localizePath("/", locale)}
           className={cn(
             "group flex shrink-0 items-center gap-3 transition-opacity hover:opacity-90",
             overHero ? "text-walnut-ink" : "text-umber"
@@ -366,84 +370,81 @@ export function PublicHeader(props?: { parishName?: string }) {
                   </span>
                 </button>
 
-                <AnimatePresence>
-                  {isOpen && (
-                    <motion.div
-                      id={panelId}
-                      initial={{ opacity: 0, y: -6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -6 }}
-                      transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
-                      onPointerEnter={clearCloseTimer}
-                      className={cn(
-                        "absolute top-full z-50 mt-2 w-72 rounded-xl border border-chiseled bg-paper p-2 text-ink shadow-lg",
-                        group.align === "right" ? "right-0" : "left-0"
-                      )}
-                    >
-                      <div className="flex flex-col gap-0.5">
-                        {group.items.map((item) => {
-                          const Icon = item.icon;
-                          const active = isActive(item.href);
-                          const pending = isPendingLink(item.href);
-                          return (
-                            <Link
-                              key={item.href}
-                              href={item.href}
-                              prefetch={true}
-                              aria-current={active ? "page" : undefined}
-                              onClick={() => {
-                                clearCloseTimer();
-                                setOpenMenuId(null);
-                              }}
-                              className={cn(
-                                "group/item flex items-start gap-3 rounded-lg px-3 py-2.5 transition-colors duration-150",
-                                active
-                                  ? "bg-travertine/75 text-umber"
-                                  : "text-ink hover:bg-travertine/55 hover:text-umber"
-                              )}
-                            >
-                              <span
-                                className={cn(
-                                  "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border transition-colors",
-                                  active
-                                    ? "border-chiseled bg-paper text-umber"
-                                    : "border-parchment bg-limestone text-muted-stone group-hover/item:border-chiseled group-hover/item:text-umber"
-                                )}
-                              >
-                                {pending ? (
-                                  <Spinner className="h-3.5 w-3.5 text-umber" />
-                                ) : (
-                                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                                )}
-                              </span>
-                              <span className="min-w-0 flex-1">
-                                <span className="flex items-center justify-between gap-2 text-[13px] font-semibold leading-snug">
-                                  <span>{item.label}</span>
-                                  {active && (
-                                    <span
-                                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-brass"
-                                      aria-hidden="true"
-                                    />
-                                  )}
-                                </span>
-                                <span className="mt-0.5 block text-xs leading-snug text-muted-stone">
-                                  {item.description}
-                                </span>
-                              </span>
-                            </Link>
-                          );
-                        })}
-                      </div>
-                    </motion.div>
+                <div
+                  id={panelId}
+                  aria-hidden={!isOpen}
+                  onPointerEnter={clearCloseTimer}
+                  className={cn(
+                    "absolute top-full z-50 mt-2 w-72 rounded-xl border border-chiseled bg-paper p-2 text-ink shadow-lg transition-all duration-150",
+                    group.align === "right" ? "right-0" : "left-0",
+                    isOpen
+                      ? "pointer-events-auto visible translate-y-0 opacity-100"
+                      : "pointer-events-none invisible -translate-y-1.5 opacity-0"
                   )}
-                </AnimatePresence>
+                >
+                  <div className="flex flex-col gap-0.5">
+                    {group.items.map((item) => {
+                      const Icon = item.icon;
+                      const active = isActive(item.href);
+                      const pending = isPendingLink(item.href);
+                      return (
+                        <Link
+                          key={item.href}
+                          href={localizePath(item.href, locale)}
+                          prefetch={true}
+                          tabIndex={isOpen ? 0 : -1}
+                          aria-current={active ? "page" : undefined}
+                          onClick={() => {
+                            clearCloseTimer();
+                            setOpenMenuId(null);
+                          }}
+                          className={cn(
+                            "group/item flex items-start gap-3 rounded-lg px-3 py-2.5 transition-colors duration-150",
+                            active
+                              ? "bg-travertine/75 text-umber"
+                              : "text-ink hover:bg-travertine/55 hover:text-umber"
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border transition-colors",
+                              active
+                                ? "border-chiseled bg-paper text-umber"
+                                : "border-parchment bg-limestone text-muted-stone group-hover/item:border-chiseled group-hover/item:text-umber"
+                            )}
+                          >
+                            {pending ? (
+                              <Spinner className="h-3.5 w-3.5 text-umber" />
+                            ) : (
+                              <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center justify-between gap-2 text-[13px] font-semibold leading-snug">
+                              <span>{item.label}</span>
+                              {active && (
+                                <span
+                                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-brass"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </span>
+                            <span className="mt-0.5 block text-xs leading-snug text-muted-stone">
+                              {item.description}
+                            </span>
+                          </span>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             );
           })}
 
           <div className="relative">
             <Link
-              href="/contact"
+              href={localizePath("/contact", locale)}
               prefetch={true}
               aria-current={isActive("/contact") ? "page" : undefined}
               onPointerEnter={() => {
@@ -488,7 +489,7 @@ export function PublicHeader(props?: { parishName?: string }) {
           <LanguageSwitcher variant="desktop" overHero={overHero} />
 
           <Link
-            href="/give"
+            href={localizePath("/give", locale)}
             prefetch={true}
             className={cn(
               "hidden items-center gap-1.5 whitespace-nowrap rounded-md border px-3.5 py-1.5 text-xs font-medium tracking-[0.01em] transition-colors duration-200 lg:inline-flex",
@@ -537,23 +538,23 @@ export function PublicHeader(props?: { parishName?: string }) {
           >
             <nav aria-label={t.common.nav.mobileAriaLabel} className="mx-auto flex max-w-6xl flex-col">
               <Link
-                href="/"
+                href={localizePath("/", locale)}
                 onClick={() => setOpen(false)}
-                aria-current={pathname === "/" ? "page" : undefined}
+                aria-current={cleanPathname === "/" ? "page" : undefined}
                 className={cn(
                   "flex items-center justify-between border-b border-parchment py-3.5 font-serif text-lg transition-colors",
-                  pathname === "/" || (pendingPath === "/" && pathname !== "/")
+                  cleanPathname === "/" || (cleanPendingPath === "/" && cleanPathname !== "/")
                     ? "font-medium text-umber"
                     : "text-ink hover:text-umber"
                 )}
               >
                 <span className="inline-flex items-center gap-2">
-                  {pendingPath === "/" && pathname !== "/" && (
+                  {cleanPendingPath === "/" && cleanPathname !== "/" && (
                     <Spinner className="h-3.5 w-3.5 text-umber" />
                   )}
                   <span>{t.common.nav.home}</span>
                 </span>
-                {pathname === "/" && (
+                {cleanPathname === "/" && (
                   <span className="h-1.5 w-1.5 rounded-full bg-brass" aria-hidden="true" />
                 )}
               </Link>
@@ -614,7 +615,7 @@ export function PublicHeader(props?: { parishName?: string }) {
                               return (
                                 <Link
                                   key={item.href}
-                                  href={item.href}
+                                  href={localizePath(item.href, locale)}
                                   onClick={() => setOpen(false)}
                                   aria-current={active ? "page" : undefined}
                                   className={cn(
@@ -664,7 +665,7 @@ export function PublicHeader(props?: { parishName?: string }) {
               })}
 
               <Link
-                href="/contact"
+                href={localizePath("/contact", locale)}
                 onClick={() => setOpen(false)}
                 aria-current={isActive("/contact") ? "page" : undefined}
                 className={cn(
@@ -690,7 +691,7 @@ export function PublicHeader(props?: { parishName?: string }) {
 
               <div className="mt-5 grid grid-cols-2 gap-2.5">
                 <Link
-                  href="/live"
+                  href={localizePath("/live", locale)}
                   onClick={() => setOpen(false)}
                   className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-umber px-4 py-3 text-xs font-semibold text-walnut-ink"
                 >
@@ -698,7 +699,7 @@ export function PublicHeader(props?: { parishName?: string }) {
                   <span>{t.common.nav.watchLiveMass}</span>
                 </Link>
                 <Link
-                  href="/give"
+                  href={localizePath("/give", locale)}
                   onClick={() => setOpen(false)}
                   className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-chiseled bg-limestone px-4 py-3 text-xs font-semibold text-umber"
                 >

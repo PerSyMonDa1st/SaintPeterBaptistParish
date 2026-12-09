@@ -63,7 +63,7 @@ export function Accordion({
 
   return (
     <MotionConfig transition={transition}>
-      <div className={cn("relative", className)} aria-orientation="vertical">
+      <div className={cn("relative", className)}>
         <AccordionContext.Provider value={{ expandedValue, toggleItem, variants }}>
           {children}
         </AccordionContext.Provider>

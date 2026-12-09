@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import React from "react";
-import { ProgressiveBlur, TextEffect } from "@/components/motion-primitives";
+import { ProgressiveBlur } from "@/components/motion-primitives";
 
 export function PublicPageHero({
   title,
@@ -27,6 +27,7 @@ export function PublicPageHero({
           alt={imageAlt}
           fill
           priority
+          fetchPriority="high"
           sizes="100vw"
           className="object-cover object-center opacity-70"
         />
@@ -47,16 +48,9 @@ export function PublicPageHero({
               {eyebrow}
             </p>
           )}
-          <TextEffect
-            key={title}
-            as="h1"
-            per="line"
-            preset="fade-in-blur"
-            delay={0.04}
-            className="font-serif text-3xl font-normal leading-[1.06] tracking-[-0.025em] text-walnut-ink sm:text-5xl"
-          >
+          <h1 className="font-serif text-3xl font-normal leading-[1.06] tracking-[-0.025em] text-walnut-ink sm:text-5xl">
             {title}
-          </TextEffect>
+          </h1>
           <p className="mt-4 max-w-2xl text-sm leading-relaxed text-walnut-body/92 sm:text-base">
             {description}
           </p>

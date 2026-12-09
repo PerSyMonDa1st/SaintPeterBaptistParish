@@ -156,7 +156,7 @@ export const bclHome: DeepString<typeof enHome> = {
         id: "payments",
         question: "Paano bineberipika an mga paglipat sa GCash asin QR Ph?",
         answer:
-          "Ipadara an saimong atang gamit an GCash o an samuyang MariBank InstaPay / QR Ph code asin ikabit an screenshot sa pahina nin Magdonar. Bineberipika kan opisina nin parokya an mga paglipat sa oras nin opisina, asin pagkatapos puwede mo nang i-download an Opisyal na Resibo PDF.",
+          "Ipadara an eksaktong kantidad na ipinapahiling sa pahina nin Magdonar gamit an MariBank InstaPay / QR Ph hale sa GCash, Maya, MariBank, BPI, BDO, LandBank, o maski arin na InstaPay app. Awtomatikong pigtutugma an bayad—dai na kaipuhan nin screenshot—parating sa laog nin 1–2 minuto, asin tulos na mabubuksan an saimong Opisyal na Resibo PDF.",
       },
       {
         id: "privacy",
