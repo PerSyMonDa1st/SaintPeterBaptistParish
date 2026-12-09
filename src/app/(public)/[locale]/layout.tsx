@@ -38,10 +38,21 @@ export async function generateMetadata({
   const t = getDictionary(locale);
   const meta = LOCALE_META[locale];
 
+  const googleVerification = process.env.GOOGLE_SITE_VERIFICATION?.trim();
+  const bingVerification = process.env.BING_SITE_VERIFICATION?.trim();
+  const verification: Metadata["verification"] =
+    googleVerification || bingVerification
+      ? {
+          ...(googleVerification ? { google: googleVerification } : {}),
+          ...(bingVerification ? { other: { "msvalidate.01": bingVerification } } : {}),
+        }
+      : undefined;
+
   return {
     metadataBase: resolveSiteUrl(),
     title: t.common.metadata.title,
     description: t.common.metadata.description,
+    ...(verification ? { verification } : {}),
     openGraph: {
       type: "website",
       locale: meta.ogLocale,
