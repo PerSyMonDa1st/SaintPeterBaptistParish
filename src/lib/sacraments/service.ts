@@ -18,6 +18,7 @@ import {
   resolveMutableLww,
   resolveStatusPrecedence,
 } from "@/lib/sync/applier";
+import { resolveBookingSlotSide } from "@/lib/sync/conflicts";
 import { createVerificationToken } from "@/lib/verify-token";
 
 export async function issueSacramentalCertificate(
@@ -176,11 +177,14 @@ registerSyncEntityApplier(async (tx, event) => {
         }
       }
 
-      const nextStatus = resolveStatusPrecedence(
-        existing[0].status,
-        String(p.status ?? existing[0].status),
-        { localUpdatedAt: existing[0].updatedAt, remoteUpdatedAt }
-      );
+      if (existing[0].status === "COMPLETED") {
+        return { conflict: false };
+      }
+      const remoteStatus = String(p.status ?? existing[0].status);
+      const nextStatus = resolveStatusPrecedence(existing[0].status, remoteStatus, {
+        localUpdatedAt: existing[0].updatedAt,
+        remoteUpdatedAt,
+      });
       const lwwWinner = resolveMutableLww(
         {
           version: existing[0].version,
@@ -193,19 +197,29 @@ registerSyncEntityApplier(async (tx, event) => {
           originNode: event.originNode,
         }
       );
+      const slotSide = resolveBookingSlotSide({
+        localStatus: existing[0].status,
+        remoteStatus,
+        nextStatus,
+        lwwWinner,
+      });
       const nextVenueId =
-        lwwWinner === "remote" && p.venueId !== undefined
+        slotSide === "remote" && p.venueId !== undefined
           ? ((p.venueId as string | null) ?? null)
           : existing[0].venueId;
       const nextCelebrantId =
-        lwwWinner === "remote" && p.celebrantId !== undefined
+        slotSide === "remote" && p.celebrantId !== undefined
           ? ((p.celebrantId as string | null) ?? null)
           : existing[0].celebrantId;
       const nextConfirmedSlot =
-        nextStatus === "CANCELLED" || nextStatus === "DECLINED"
+        slotSide === "clear"
           ? null
-          : lwwWinner === "remote" && p.confirmedSlot !== undefined
-            ? ((p.confirmedSlot as string | null) ?? null)
+          : slotSide === "remote" && p.confirmedSlot !== undefined
+            ? ["APPROVED", "COMPLETED"].includes(nextStatus) &&
+              p.confirmedSlot == null &&
+              existing[0].confirmedSlot != null
+              ? existing[0].confirmedSlot
+              : ((p.confirmedSlot as string | null) ?? null)
             : existing[0].confirmedSlot;
 
       try {

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import { funds, pledges } from "@/db/schema/finance";
 import { getEnv } from "@/lib/env";
+import { MAX_CENTAVOS } from "@/lib/finance/centavos";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { generateTrackingCode, uuidv7 } from "@/lib/ids";
 import { enqueueNotification } from "@/lib/notifications/enqueue";
@@ -19,7 +20,7 @@ const pledgeSchema = z.object({
     .regex(/^09\d{9}$/, "Mobile number must start with 09 and have 11 digits")
     .nullable()
     .optional(),
-  amountCentavos: z.number().int().min(100),
+  amountCentavos: z.number().int().min(100).max(MAX_CENTAVOS),
   frequency: z.enum(["WEEKLY", "MONTHLY", "QUARTERLY", "ANNUAL"]),
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
@@ -34,7 +35,7 @@ export async function POST(req: NextRequest) {
     const fundRows = await db
       .select()
       .from(funds)
-      .where(and(eq(funds.id, body.fundId), eq(funds.isActive, true)))
+      .where(and(eq(funds.id, body.fundId), eq(funds.isActive, true), eq(funds.isPublicGivingEnabled, true)))
       .limit(1);
     if (!fundRows[0]) {
       throw new HttpError(404, "Selected fund not found or inactive");

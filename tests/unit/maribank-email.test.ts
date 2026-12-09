@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildDynamicQrPhPayload,
   computeEmvCrc16,
+  deriveScopedIdempotencyKey,
   normalizeBankReference,
   parseMariBankCreditEmail,
   screenIntentionContent,
@@ -196,5 +197,118 @@ Reference No: instapay-9988-7766`;
     });
     expect(screenIntentionContent("Visit https://spam.example.com now").flagged).toBe(true);
     expect(screenIntentionContent("What the fuck is this").flagged).toBe(true);
+  });
+
+  it("rejects concatenated/untrusted Authentication-Results, spoofed SPF domains, DMARC failures, and multi-address From headers", () => {
+    expect(
+      verifyBankEmailAuth({
+        from: "alerts@maribank.com.ph",
+        authResults:
+          "mx.google.com; spf=fail; dkim=none; forged.example; spf=pass; dkim=pass header.d=maribank.com.ph",
+        allowedSender: "alerts@maribank.com.ph",
+        allowedDkimDomains: ["maribank.com.ph"],
+        requireDkim: true,
+      })
+    ).toEqual({ ok: false, reason: "malformed_or_multiple_auth_results" });
+
+    expect(
+      verifyBankEmailAuth({
+        from: "alerts@maribank.com.ph",
+        authResults: "forged.example; dkim=pass header.d=maribank.com.ph; spf=pass",
+        allowedSender: "alerts@maribank.com.ph",
+        allowedDkimDomains: ["maribank.com.ph"],
+        requireDkim: true,
+      })
+    ).toEqual({ ok: false, reason: "untrusted_authserv_id" });
+
+    expect(
+      verifyBankEmailAuth({
+        from: "alerts@maribank.com.ph",
+        authResults:
+          "mx.google.com; dkim=pass header.d=maribank.com.ph; spf=pass smtp.mailfrom=bounce@evil.com",
+        allowedSender: "alerts@maribank.com.ph",
+        allowedDkimDomains: ["maribank.com.ph"],
+        requireDkim: true,
+      })
+    ).toEqual({ ok: false, reason: "spf_domain_not_verified" });
+
+    expect(
+      verifyBankEmailAuth({
+        from: "alerts@maribank.com.ph",
+        authResults:
+          "mx.google.com; dkim=pass header.d=maribank.com.ph; spf=pass; dmarc=fail",
+        allowedSender: "alerts@maribank.com.ph",
+        allowedDkimDomains: ["maribank.com.ph"],
+        requireDkim: true,
+      })
+    ).toEqual({ ok: false, reason: "dmarc_failed" });
+
+    expect(
+      verifyBankEmailAuth({
+        from: "MariBank <alerts@maribank.com.ph>, Evil <spoof@evil.com>",
+        authResults: "mx.google.com; dkim=pass header.d=maribank.com.ph; spf=pass",
+        allowedSender: "alerts@maribank.com.ph",
+        allowedDkimDomains: ["maribank.com.ph"],
+        requireDkim: true,
+      })
+    ).toEqual({ ok: false, reason: "sender_mismatch" });
+
+    expect(
+      verifyBankEmailAuth({
+        from: "alerts@maribank.com.ph, <evil@evil.com>",
+        authResults: "mx.google.com; dkim=pass header.d=maribank.com.ph; spf=pass",
+        allowedSender: "alerts@maribank.com.ph",
+        allowedDkimDomains: ["maribank.com.ph"],
+        requireDkim: true,
+      })
+    ).toEqual({ ok: false, reason: "sender_mismatch" });
+  });
+
+  it("flags zero-width and combining-diacritic evasion in screenIntentionContent while preserving accented names", () => {
+    expect(screenIntentionContent("Niño Santos — Peñafrancia")).toEqual({ flagged: false });
+    expect(screenIntentionContent("For f\u200Buck sake")).toEqual({
+      flagged: true,
+      reason: "profanity_or_abuse",
+    });
+    expect(screenIntentionContent("Check https:\u200B//example.test now")).toEqual({
+      flagged: true,
+      reason: "contains_url",
+    });
+    expect(screenIntentionContent("What s\u0301hit is this")).toEqual({
+      flagged: true,
+      reason: "profanity_or_abuse",
+    });
+    expect(screenIntentionContent("a\u200Baaaaaaaaaaa")).toEqual({
+      flagged: true,
+      reason: "repeated_characters",
+    });
+  });
+
+  it("derives deterministic 64-char SHA-256 scoped idempotency keys bound to endpoint and payload fields", () => {
+    const k1 = deriveScopedIdempotencyKey("donation:maribank", "key-1234567890123456", [
+      "fund-1",
+      10000,
+      "Juan",
+    ]);
+    const k2 = deriveScopedIdempotencyKey("donation:maribank", " key-1234567890123456 ", [
+      "fund-1",
+      10000,
+      "Juan",
+    ]);
+    const diffScope = deriveScopedIdempotencyKey("mass:maribank", "key-1234567890123456", [
+      "fund-1",
+      10000,
+      "Juan",
+    ]);
+    const diffField = deriveScopedIdempotencyKey("donation:maribank", "key-1234567890123456", [
+      "fund-2",
+      10000,
+      "Juan",
+    ]);
+
+    expect(k1).toMatch(/^[0-9a-f]{64}$/);
+    expect(k1).toBe(k2);
+    expect(k1).not.toBe(diffScope);
+    expect(k1).not.toBe(diffField);
   });
 });

@@ -52,12 +52,6 @@ const envSchema = z.object({
   CLOUD_SYNC_BASE_URL: z.string().url().optional(),
   CRON_SECRET: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
 
-  PAYMENT_PROVIDER: z.enum(["paymongo", "xendit"]).default("paymongo"),
-  PAYMONGO_SECRET_KEY: z.string().optional(),
-  PAYMONGO_WEBHOOK_SECRET: z.string().optional(),
-  XENDIT_SECRET_KEY: z.string().optional(),
-  XENDIT_WEBHOOK_TOKEN: z.string().optional(),
-
   BANK_EMAIL_WEBHOOK_SECRET: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
   MARIBANK_ALERT_SENDER: z
     .preprocess(emptyToUndefined, z.string().email().optional())
@@ -143,6 +137,17 @@ export function assertProductionEnvSafe(env: AppEnv): void {
   }
   if (env.NODE_ORIGIN === "cloud" && !env.APP_BASE_URL.startsWith("https://")) {
     failures.push("APP_BASE_URL must use https:// when NODE_ORIGIN=cloud in production");
+  }
+  if (env.NODE_ORIGIN === "local" && !env.APP_BASE_URL.startsWith("https://")) {
+    const hostname = new URL(env.APP_BASE_URL).hostname.toLowerCase();
+    if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(hostname)) {
+      failures.push(
+        "APP_BASE_URL must use https:// for non-loopback local-office deployments in production"
+      );
+    }
+  }
+  if (env.CLOUD_SYNC_BASE_URL && !env.CLOUD_SYNC_BASE_URL.startsWith("https://")) {
+    failures.push("CLOUD_SYNC_BASE_URL must use https:// in production");
   }
   if (env.CRON_SECRET && env.CRON_SECRET.startsWith("replace-with-")) {
     failures.push("CRON_SECRET must be set to a unique production secret");

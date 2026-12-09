@@ -37,7 +37,14 @@ export async function GET() {
           confirmedSlot: facilityReservations.confirmedSlot,
         })
         .from(facilityReservations)
-        .where(eq(facilityReservations.status, "APPROVED"))
+        .innerJoin(facilities, eq(facilityReservations.facilityId, facilities.id))
+        .where(
+          and(
+            eq(facilityReservations.status, "APPROVED"),
+            eq(facilities.isActive, true),
+            eq(facilities.isPublicBookable, true)
+          )
+        )
         .limit(100),
     ]);
 

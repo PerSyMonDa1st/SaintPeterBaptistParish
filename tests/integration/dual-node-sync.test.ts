@@ -132,7 +132,7 @@ describe.skipIf(!cloudUrl || !localUrl)("US2 Dual-Node Offline Sync Replay", () 
           fundId,
           donorName: "Online Donor",
           amountCentavos: 30000,
-          channel: "PAYMONGO_GCASH",
+          channel: "MARIBANK_QRPH",
           status: "CONFIRMED",
           originNode: "cloud" as const,
           updatedAt: now,
@@ -152,7 +152,7 @@ describe.skipIf(!cloudUrl || !localUrl)("US2 Dual-Node Offline Sync Replay", () 
           fundId,
           payerName: "Online Donor",
           amountCentavos: 30000,
-          paymentMethod: "GCASH",
+          paymentMethod: "QRPH",
           issuedBy: null,
           originNode: "cloud",
         });
@@ -180,6 +180,71 @@ describe.skipIf(!cloudUrl || !localUrl)("US2 Dual-Node Offline Sync Replay", () 
         .where(eq(officialReceipts.fundId, fundId));
       expect(localOrs).toHaveLength(2);
       expect(cloudOrs).toHaveLength(2);
+
+      // Concurrent PATCH on local + DELETE on cloud must not resurrect deleted staff_users row
+      const tempStaffId = uuidv7();
+      const t0 = new Date();
+      const t1 = new Date(t0.getTime() + 1000);
+      const t2 = new Date(t0.getTime() + 2000);
+      await cloud.db.transaction(async (tx) => {
+        const tempUser = {
+          id: tempStaffId,
+          email: `temp-${Date.now()}@spbp.local`,
+          fullName: "Temp Staff",
+          passwordHash,
+          role: "MINISTRY_LEAD" as const,
+          originNode: "cloud" as const,
+          updatedAt: t0,
+          createdAt: t0,
+        };
+        await tx.insert(staffUsers).values(tempUser);
+        await emitOutboxEvent(tx, {
+          entityType: "staff_users",
+          entityId: tempStaffId,
+          operation: "UPSERT",
+          originNode: "cloud",
+          payload: { ...tempUser, updatedAt: t0.toISOString(), createdAt: t0.toISOString() },
+        });
+      });
+      await runDualDbSyncCycle(local.db, cloud.db);
+
+      await local.db.transaction(async (tx) => {
+        await tx
+          .update(staffUsers)
+          .set({ fullName: "Temp Staff Edited", updatedAt: t1 })
+          .where(eq(staffUsers.id, tempStaffId));
+        await emitOutboxEvent(tx, {
+          entityType: "staff_users",
+          entityId: tempStaffId,
+          operation: "UPSERT",
+          originNode: "local",
+          payload: {
+            id: tempStaffId,
+            email: `temp-${Date.now()}@spbp.local`,
+            fullName: "Temp Staff Edited",
+            passwordHash,
+            role: "MINISTRY_LEAD",
+            isActive: true,
+            updatedAt: t1.toISOString(),
+            createdAt: t0.toISOString(),
+          },
+        });
+      });
+
+      await cloud.db.transaction(async (tx) => {
+        await tx.delete(staffUsers).where(eq(staffUsers.id, tempStaffId));
+        await emitOutboxEvent(tx, {
+          entityType: "staff_users",
+          entityId: tempStaffId,
+          operation: "UPSERT",
+          originNode: "cloud",
+          payload: { id: tempStaffId, _deleted: true, updatedAt: t2.toISOString() },
+        });
+      });
+
+      await runDualDbSyncCycle(local.db, cloud.db);
+      expect(await cloud.db.select().from(staffUsers).where(eq(staffUsers.id, tempStaffId))).toHaveLength(0);
+      expect(await local.db.select().from(staffUsers).where(eq(staffUsers.id, tempStaffId))).toHaveLength(0);
     } finally {
       await cloud.pool.end();
       await local.pool.end();

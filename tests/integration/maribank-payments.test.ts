@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { staffUsers } from "@/db/schema/auth";
-import { funds, inboundBankCredits, officialReceipts } from "@/db/schema/finance";
+import { donations, funds, inboundBankCredits, officialReceipts } from "@/db/schema/finance";
 import { notificationOutbox } from "@/db/schema/documents-notifications";
 import { massIntentions } from "@/db/schema/masses";
 import { hashPassword } from "@/lib/auth/password";
@@ -11,6 +11,7 @@ import {
   claimPaymentByReference,
   confirmPaidDonation,
   insertUniqueMariBankDonation,
+  MAX_ACTIVE_MARIBANK_SESSIONS_PER_EMAIL,
   reconcileInboundCredit,
 } from "@/lib/payments/settlement";
 import { withTempDatabase } from "./helpers/temp-db";
@@ -233,6 +234,140 @@ describe.skipIf(!dbUrl)("MariBank Email Reconciliation & Mass Stipend Integratio
         confirmPaidDonation(tx, { donationId: massDonation.id })
       );
       expect(resurrect).toEqual({ outcome: "blocked", reason: "VOIDED" });
+
+      // 6. Recently-expired MariBank centavo slot stays on 15-minute cooldown; ambiguous overlap stays UNMATCHED
+      const cooldownExpiresAt = new Date(now.getTime() - 60_000);
+      const recentExpiredId = uuidv7();
+      await db.insert(donations).values({
+        id: recentExpiredId,
+        trackingCode: generateTrackingCode(),
+        fundId: genFundId,
+        donorName: "Recently Expired Donor",
+        baseAmountCentavos: 70000,
+        amountCentavos: 70042,
+        channel: "MARIBANK_QRPH",
+        status: "EXPIRED",
+        expiresAt: cooldownExpiresAt,
+        originNode: "cloud",
+        createdAt: new Date(now.getTime() - 31 * 60_000),
+      });
+
+      const nextSession = await db.transaction((tx) =>
+        insertUniqueMariBankDonation(tx, {
+          id: uuidv7(),
+          trackingCode: generateTrackingCode(),
+          fundId: genFundId,
+          donorName: "Next Donor",
+          baseAmountCentavos: 70000,
+          originNode: "cloud",
+          expiresAt: new Date(now.getTime() + 30 * 60_000),
+          now,
+        })
+      );
+      expect(nextSession.amountCentavos).not.toBe(70042);
+
+      // Conflicting active + recently-expired rows with same amount => ambiguous, stays UNMATCHED
+      const forcedActiveId = uuidv7();
+      await db.insert(donations).values({
+        id: forcedActiveId,
+        trackingCode: generateTrackingCode(),
+        fundId: genFundId,
+        donorName: "Forced Overlap Donor",
+        baseAmountCentavos: 70000,
+        amountCentavos: 70042,
+        channel: "MARIBANK_QRPH",
+        status: "PENDING_PAYMENT",
+        expiresAt: new Date(now.getTime() + 30 * 60_000),
+        originNode: "cloud",
+        createdAt: now,
+      });
+      const overlapCreditId = uuidv7();
+      await db.insert(inboundBankCredits).values({
+        id: overlapCreditId,
+        provider: "MARIBANK",
+        referenceNo: "BCOVERLAP70042",
+        emailMessageId: `msg-${uuidv7()}`,
+        amountCentavos: 70042,
+        sourceBank: "MariBank",
+        accountLast4: "2400",
+        transactionAt: new Date(now.getTime() - 90_000),
+        status: "UNMATCHED",
+        expiresAt: new Date(now.getTime() + 7 * 24 * 60 * 60_000),
+      });
+      const overlapRes = await db.transaction((tx) => reconcileInboundCredit(tx, overlapCreditId, "cloud"));
+      expect(overlapRes.matched).toBe(false);
+
+      // 7. Arriving bank credit matching an already-CONFIRMED donation reference is consumed and blocked from re-claim
+      const manualConfirmedId = uuidv7();
+      await db.insert(donations).values({
+        id: manualConfirmedId,
+        trackingCode: generateTrackingCode(),
+        fundId: genFundId,
+        donorName: "Manual Verified Donor",
+        amountCentavos: 88000,
+        channel: "MANUAL_BANK_TRANSFER",
+        status: "CONFIRMED",
+        externalPaymentRef: "MBMANUALREF88",
+        originNode: "cloud",
+      });
+      const lateCreditId = uuidv7();
+      await db.insert(inboundBankCredits).values({
+        id: lateCreditId,
+        provider: "MARIBANK",
+        referenceNo: "MBMANUALREF88",
+        emailMessageId: `msg-${uuidv7()}`,
+        amountCentavos: 88000,
+        sourceBank: "MariBank",
+        accountLast4: "2400",
+        transactionAt: now,
+        status: "UNMATCHED",
+        expiresAt: new Date(now.getTime() + 7 * 24 * 60 * 60_000),
+      });
+      const consumedRes = await db.transaction((tx) => reconcileInboundCredit(tx, lateCreditId, "cloud"));
+      expect(consumedRes.matched).toBe(true);
+      expect(consumedRes.donationId).toBe(manualConfirmedId);
+
+      await expect(
+        db.transaction((tx) =>
+          claimPaymentByReference(tx, {
+            trackingCode: forcedActiveId ? nextSession.trackingCode : "",
+            referenceNo: "MBMANUALREF88",
+            originNode: "cloud",
+          })
+        )
+      ).rejects.toThrow();
+
+      // 8. Caps concurrent active MariBank sessions per donorEmail to MAX_ACTIVE_MARIBANK_SESSIONS_PER_EMAIL
+      for (let i = 0; i < MAX_ACTIVE_MARIBANK_SESSIONS_PER_EMAIL; i++) {
+        await db.transaction((tx) =>
+          insertUniqueMariBankDonation(tx, {
+            id: uuidv7(),
+            trackingCode: generateTrackingCode(),
+            fundId: genFundId,
+            donorName: "Quota Tester",
+            donorEmail: "quota@example.com",
+            baseAmountCentavos: 15000 + i * 100,
+            originNode: "cloud",
+            expiresAt: new Date(now.getTime() + 30 * 60_000),
+            now,
+          })
+        );
+      }
+      await expect(
+        db.transaction((tx) =>
+          insertUniqueMariBankDonation(tx, {
+            id: uuidv7(),
+            trackingCode: generateTrackingCode(),
+            fundId: genFundId,
+            donorName: "Quota Tester",
+            donorEmail: "QUOTA@example.com",
+            baseAmountCentavos: 19900,
+            originNode: "cloud",
+            expiresAt: new Date(now.getTime() + 30 * 60_000),
+            now,
+          })
+        )
+      ).rejects.toThrow(/pending payment sessions/i);
     });
   });
 });

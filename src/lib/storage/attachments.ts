@@ -27,10 +27,29 @@ export interface StoreAttachmentInput {
   originNode?: NodeOrigin;
 }
 
-export async function validateAndStoreAttachment(
-  tx: DbTx,
+export interface PreparedAttachmentRow {
+  id: string;
+  ownerEntityType: AttachmentOwnerType;
+  ownerEntityId: string;
+  documentLabel: string;
+  sensitivity: AttachmentSensitivity;
+  storageKey: string;
+  originalFilename: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256Hex: string;
+  wrappedDek: string | null;
+  encryptionIv: string | null;
+  encryptionTag: string | null;
+  localSyncedAt: Date | null;
+  cloudSyncedAt: Date | null;
+  originNode: NodeOrigin;
+  createdAt: Date;
+}
+
+export async function prepareAndUploadAttachment(
   input: StoreAttachmentInput
-): Promise<{ id: string; storageKey: string; mimeType: string }> {
+): Promise<PreparedAttachmentRow> {
   if (input.file.size <= 0) {
     throw new HttpError(400, "Uploaded file is empty.");
   }
@@ -74,7 +93,7 @@ export async function validateAndStoreAttachment(
   );
 
   const now = new Date();
-  const row = {
+  return {
     id,
     ownerEntityType: input.ownerEntityType,
     ownerEntityId: input.ownerEntityId,
@@ -93,14 +112,19 @@ export async function validateAndStoreAttachment(
     originNode,
     createdAt: now,
   };
+}
 
+export async function recordAttachmentMetadata(
+  tx: DbTx,
+  row: PreparedAttachmentRow
+): Promise<{ id: string; storageKey: string; mimeType: string }> {
   await tx.insert(documentAttachments).values(row);
 
   await emitOutboxEvent(tx, {
     entityType: "document_attachments",
-    entityId: id,
+    entityId: row.id,
     operation: "APPEND",
-    originNode,
+    originNode: row.originNode,
     payload: {
       ...row,
       localSyncedAt: row.localSyncedAt?.toISOString() ?? null,
@@ -109,7 +133,31 @@ export async function validateAndStoreAttachment(
     },
   });
 
-  return { id, storageKey, mimeType: detectedMime };
+  return { id: row.id, storageKey: row.storageKey, mimeType: row.mimeType };
+}
+
+export async function validateAndStoreAttachment(
+  tx: DbTx,
+  input: StoreAttachmentInput
+): Promise<{ id: string; storageKey: string; mimeType: string }> {
+  const row = await prepareAndUploadAttachment(input);
+  return recordAttachmentMetadata(tx, row);
+}
+
+export function buildAttachmentDownloadHeaders(
+  mimeType: string,
+  filename: string
+): Record<string, string> {
+  const safeFilename = filename.replace(/["\\\r\n]/g, "_");
+  const disposition = mimeType === "application/pdf" ? "attachment" : "inline";
+  return {
+    "Content-Type": mimeType,
+    "Content-Disposition": `${disposition}; filename="${safeFilename}"`,
+    "Content-Security-Policy":
+      "sandbox; default-src 'none'; img-src 'self'; style-src 'none'; script-src 'none'; object-src 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "private, no-store",
+  };
 }
 
 export async function readDecryptedAttachment(

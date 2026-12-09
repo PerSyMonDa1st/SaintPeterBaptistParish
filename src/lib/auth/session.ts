@@ -9,6 +9,7 @@ import { ministries } from "@/db/schema/base-lookup";
 import type { StaffRole } from "@/db/schema/common";
 import { getEnv } from "@/lib/env";
 import { HttpError } from "@/lib/http";
+import { extractClientIp } from "@/lib/rate-limit";
 
 export const SESSION_COOKIE_NAME = "spbp_staff_session";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
@@ -41,7 +42,7 @@ export async function createStaffSession(
     id: sessionId,
     staffUserId,
     expiresAt,
-    ipAddress: req?.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null,
+    ipAddress: req ? extractClientIp(req.headers) : null,
     userAgent: req?.headers.get("user-agent") ?? null,
   });
 

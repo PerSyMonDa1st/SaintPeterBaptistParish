@@ -9,9 +9,14 @@ import { MAX_CENTAVOS } from "@/lib/finance/centavos";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { generateTrackingCode, uuidv7 } from "@/lib/ids";
 import { enqueueNotification } from "@/lib/notifications/enqueue";
-import { getPaymentGateway } from "@/lib/payments";
-import { generateMariBankQrPresentation } from "@/lib/payments/maribank-email";
-import { insertUniqueMariBankDonation } from "@/lib/payments/settlement";
+import {
+  deriveScopedIdempotencyKey,
+  generateMariBankQrPresentation,
+} from "@/lib/payments/maribank-email";
+import {
+  expireStaleMariBankSessions,
+  insertUniqueMariBankDonation,
+} from "@/lib/payments/settlement";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 import {
   isValidCalendarDate,
@@ -41,8 +46,8 @@ const intentionSchema = z.object({
     .nonnegative()
     .max(MAX_CENTAVOS - 200)
     .default(0),
-  paymentMethod: z.enum(["MARIBANK_QRPH", "GCASH", "MAYA", "QRPH", "CARD"]).optional(),
-  idempotencyKey: z.string().trim().min(8).max(64).nullable().optional(),
+  paymentMethod: z.enum(["MARIBANK_QRPH"]).optional(),
+  idempotencyKey: z.string().trim().min(16).max(64).nullable().optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -75,11 +80,24 @@ export async function POST(req: NextRequest) {
 
     // 1. Paid Mass Intention via MariBank QR Ph (default when stipendCentavos > 0)
     if (body.stipendCentavos > 0 && (!body.paymentMethod || body.paymentMethod === "MARIBANK_QRPH")) {
-      if (body.idempotencyKey) {
+      const scopedIdempotencyKey = body.idempotencyKey
+        ? deriveScopedIdempotencyKey("mass:maribank", body.idempotencyKey, [
+            body.massScheduleId ?? null,
+            body.targetMassDate,
+            normalizedTime,
+            body.intentionType,
+            body.offeredFor,
+            body.requestedByName,
+            body.requestedByEmail ?? null,
+            body.stipendCentavos,
+          ])
+        : null;
+
+      if (scopedIdempotencyKey) {
         const [existingDonation] = await db
           .select()
           .from(donations)
-          .where(eq(donations.idempotencyKey, body.idempotencyKey))
+          .where(eq(donations.idempotencyKey, scopedIdempotencyKey))
           .limit(1);
         if (existingDonation) {
           const [existingIntention] = await db
@@ -88,8 +106,22 @@ export async function POST(req: NextRequest) {
             .where(eq(massIntentions.donationId, existingDonation.id))
             .limit(1);
           if (existingIntention) {
+            const isExpiredByTime =
+              existingDonation.status === "PENDING_PAYMENT" &&
+              existingDonation.expiresAt !== null &&
+              existingDonation.expiresAt <= now;
+            if (isExpiredByTime) {
+              await db.transaction((tx) => expireStaleMariBankSessions(tx, now));
+            }
+            const effectiveDonationStatus = isExpiredByTime ? "EXPIRED" : existingDonation.status;
+            const effectiveIntentionStatus = isExpiredByTime
+              ? "CANCELLED"
+              : existingIntention.status;
+            const effectivePaymentStatus = isExpiredByTime
+              ? "EXPIRED"
+              : existingIntention.paymentStatus;
             const qr =
-              existingDonation.status === "PENDING_PAYMENT"
+              effectiveDonationStatus === "PENDING_PAYMENT"
                 ? await generateMariBankQrPresentation(
                     existingDonation.amountCentavos,
                     env.MARIBANK_QRPH_BASE_PAYLOAD
@@ -100,8 +132,8 @@ export async function POST(req: NextRequest) {
               {
                 intentionId: existingIntention.id,
                 trackingCode: existingIntention.trackingCode,
-                status: existingIntention.status,
-                paymentStatus: existingIntention.paymentStatus,
+                status: effectiveIntentionStatus,
+                paymentStatus: effectivePaymentStatus,
                 payment: {
                   donationId: existingDonation.id,
                   baseAmountCentavos:
@@ -142,7 +174,7 @@ export async function POST(req: NextRequest) {
           donorName: body.requestedByName,
           donorEmail: body.requestedByEmail ?? null,
           baseAmountCentavos: body.stipendCentavos,
-          idempotencyKey: body.idempotencyKey ?? null,
+          idempotencyKey: scopedIdempotencyKey,
           notes: `Mass Intention Stipend (${trackingCode})`,
           originNode: env.NODE_ORIGIN,
           expiresAt,
@@ -206,112 +238,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Paid Mass Intention via explicit third-party gateway (PayMongo / Xendit)
-    const gatewayMethod = body.paymentMethod;
-    if (body.stipendCentavos > 0 && gatewayMethod && gatewayMethod !== "MARIBANK_QRPH") {
-      const [stipendFund] = await db
-        .select()
-        .from(funds)
-        .where(and(eq(funds.code, "STIPEND"), eq(funds.isActive, true)))
-        .limit(1);
-      if (!stipendFund) {
-        throw new HttpError(409, "Mass stipend fund is currently unavailable");
-      }
-
-      const intentionId = uuidv7();
-      const trackingCode = generateTrackingCode();
-      const donationId = uuidv7();
-      const gw = getPaymentGateway();
-      const session = await gw.createCheckoutSession({
-        donationId,
-        trackingCode,
-        amountCentavos: body.stipendCentavos,
-        description: `Mass Intention Stipend (${trackingCode})`,
-        donorName: body.requestedByName,
-        donorEmail: body.requestedByEmail ?? null,
-        paymentMethod: gatewayMethod,
-        successUrl: `${env.APP_BASE_URL}/track?code=${encodeURIComponent(trackingCode)}`,
-        cancelUrl: `${env.APP_BASE_URL}/masses`,
-      });
-
-      await db.transaction(async (tx) => {
-        const dRow = {
-          id: donationId,
-          trackingCode: generateTrackingCode("STIP"),
-          fundId: stipendFund.id,
-          pledgeId: null,
-          parishionerId: null,
-          donorName: body.requestedByName,
-          donorEmail: body.requestedByEmail ?? null,
-          donorPhone: null,
-          isAnonymous: false,
-          baseAmountCentavos: body.stipendCentavos,
-          amountCentavos: body.stipendCentavos,
-          channel: session.channel,
-          status: "PENDING_PAYMENT",
-          idempotencyKey: body.idempotencyKey ?? null,
-          externalPaymentRef: session.externalPaymentRef,
-          proofAttachmentId: null,
-          verifiedBy: null,
-          verifiedAt: null,
-          expiresAt: null,
-          paidAt: null,
-          notes: `Mass Intention Stipend (${trackingCode})`,
-          originNode: env.NODE_ORIGIN,
-          updatedAt: now,
-          createdAt: now,
-        };
-        await tx.insert(donations).values(dRow);
-        await emitOutboxEvent(tx, {
-          entityType: "donations",
-          entityId: donationId,
-          operation: "APPEND",
-          originNode: env.NODE_ORIGIN,
-          payload: { ...dRow, updatedAt: now.toISOString(), createdAt: now.toISOString() },
-        });
-
-        const mRow = {
-          id: intentionId,
-          trackingCode,
-          massScheduleId: body.massScheduleId ?? null,
-          targetMassDate: body.targetMassDate,
-          targetMassTime: normalizedTime,
-          intentionType: body.intentionType,
-          offeredFor: body.offeredFor,
-          requestedByName: body.requestedByName,
-          requestedByEmail: body.requestedByEmail ?? null,
-          stipendCentavos: body.stipendCentavos,
-          paymentStatus: "PENDING_PAYMENT",
-          donationId,
-          status: "AWAITING_PAYMENT",
-          approvedBy: null,
-          originNode: env.NODE_ORIGIN,
-          updatedAt: now,
-          createdAt: now,
-        };
-        await tx.insert(massIntentions).values(mRow);
-        await emitOutboxEvent(tx, {
-          entityType: "mass_intentions",
-          entityId: intentionId,
-          operation: "APPEND",
-          originNode: env.NODE_ORIGIN,
-          payload: { ...mRow, updatedAt: now.toISOString(), createdAt: now.toISOString() },
-        });
-      });
-
-      return jsonOk(
-        {
-          intentionId,
-          trackingCode,
-          status: "AWAITING_PAYMENT",
-          paymentStatus: "PENDING_PAYMENT",
-          checkoutUrl: session.checkoutUrl,
-        },
-        201
-      );
-    }
-
-    // 3. Zero-stipend prayer / free Mass intention
+    // 2. Zero-stipend prayer / free Mass intention
     const intentionId = uuidv7();
     const trackingCode = generateTrackingCode();
     const row = {

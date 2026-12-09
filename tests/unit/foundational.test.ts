@@ -1,15 +1,30 @@
-import { createHmac } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { NextRequest } from "next/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { POST as loginPost } from "@/app/api/admin/auth/login/route";
 import { GET as cronNotificationsGet } from "@/app/api/cron/notifications/route";
+import { POST as manualBankPost } from "@/app/api/public/donations/manual-bank/route";
+import { POST as maribankSessionPost } from "@/app/api/public/donations/maribank-session/route";
+import { POST as massIntentionsPost } from "@/app/api/public/mass-intentions/route";
+import { POST as pledgesPost } from "@/app/api/public/pledges/route";
+import { POST as sacramentsRequestsPost } from "@/app/api/public/sacraments/requests/route";
+import { resolveSeedAdminPassword } from "@/db/seed";
 import { hasCapability } from "@/lib/auth/rbac";
 import { buildSessionCookieOptions } from "@/lib/auth/session";
 import { clearClientCache, getCached, invalidateCache, setCached } from "@/lib/client-cache";
 import { getEnv, resetEnvCacheForTest } from "@/lib/env";
+import { MAX_CENTAVOS } from "@/lib/finance/centavos";
 import { generateTrackingCode, uuidv7 } from "@/lib/ids";
-import { isEmailDeliveryConfigured, renderEmailTemplate } from "@/lib/notifications/providers";
-import { PayMongoAdapter } from "@/lib/payments/paymongo";
-import { XenditAdapter } from "@/lib/payments/xendit";
+import { createEmailProvider, isEmailDeliveryConfigured, renderEmailTemplate } from "@/lib/notifications/providers";
+import {
+  checkRateLimit,
+  extractClientIp,
+  getRateLimitBucketCountForTest,
+  MAX_RATE_LIMIT_BUCKETS,
+} from "@/lib/rate-limit";
+import { buildAttachmentDownloadHeaders } from "@/lib/storage/attachments";
+import { middleware } from "@/middleware";
 import {
   decryptBufferEnvelope,
   detectAllowedMimeFromMagicBytes,
@@ -174,62 +189,6 @@ describe("Phase 2 Foundational Invariants", () => {
       env.SYNC_SHARED_SECRET = "prod-sync-secret-value-over-16-chars";
       resetEnvCacheForTest();
       expect(() => getEnv()).not.toThrow();
-    } finally {
-      for (const k of keys) {
-        if (prev[k] === undefined) delete env[k];
-        else env[k] = prev[k];
-      }
-      resetEnvCacheForTest();
-    }
-  });
-
-  it("blocks mock PayMongo/Xendit checkout fallback in production runtime when API keys are missing or placeholders", async () => {
-    const env = process.env as Record<string, string | undefined>;
-    const keys = [
-      "NODE_ENV",
-      "NODE_ORIGIN",
-      "APP_BASE_URL",
-      "DATABASE_URL",
-      "S3_SECRET_KEY",
-      "FILE_ENCRYPTION_KEY",
-      "QR_SIGNING_SECRET",
-      "SYNC_SHARED_SECRET",
-      "PAYMONGO_SECRET_KEY",
-      "XENDIT_SECRET_KEY",
-    ] as const;
-    const prev = Object.fromEntries(keys.map((k) => [k, env[k]]));
-    try {
-      env.NODE_ENV = "production";
-      env.NODE_ORIGIN = "cloud";
-      env.APP_BASE_URL = "https://parish.example.com";
-      env.DATABASE_URL = "postgres://spbp:StrongProdPass99!@db.internal:5432/spbp_prod";
-      env.S3_SECRET_KEY = "StrongProdMinioSecret99!";
-      env.FILE_ENCRYPTION_KEY = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
-      env.QR_SIGNING_SECRET = "prod-qr-secret-value-over-16-chars";
-      env.SYNC_SHARED_SECRET = "prod-sync-secret-value-over-16-chars";
-      env.PAYMONGO_SECRET_KEY = "sk_test_replace";
-      delete env.XENDIT_SECRET_KEY;
-      resetEnvCacheForTest();
-
-      const paymongo = new PayMongoAdapter();
-      const xendit = new XenditAdapter();
-      const sampleReq = {
-        donationId: uuidv7(),
-        trackingCode: "SPBP-TEST-TEST-TEST-TEST",
-        donorName: "Test Donor",
-        amountCentavos: 10000,
-        paymentMethod: "GCASH" as const,
-        description: "Test Donation",
-        successUrl: "https://parish.example.com/give/success",
-        cancelUrl: "https://parish.example.com/give",
-      };
-
-      await expect(paymongo.createCheckoutSession(sampleReq)).rejects.toThrow(
-        /not configured for production/
-      );
-      await expect(xendit.createCheckoutSession(sampleReq)).rejects.toThrow(
-        /not configured for production/
-      );
     } finally {
       for (const k of keys) {
         if (prev[k] === undefined) delete env[k];
@@ -420,64 +379,6 @@ describe("Phase 2 Foundational Invariants", () => {
     }
   });
 
-  it("verifies PayMongo webhook signatures using live (li) or test (te) signature fields", () => {
-    const env = process.env as Record<string, string | undefined>;
-    const keys = ["PAYMONGO_SECRET_KEY", "PAYMONGO_WEBHOOK_SECRET"] as const;
-    const prev = Object.fromEntries(keys.map((k) => [k, env[k]]));
-    const webhookSecret = "whsk_test_secret_value_123456";
-    const timestamp = "1733120000";
-    const donationId = uuidv7();
-    const rawBody = JSON.stringify({
-      data: {
-        id: "evt_paymongo_123",
-        attributes: {
-          type: "checkout_session.payment.paid",
-          data: {
-            id: "cs_paymongo_123",
-            attributes: {
-              metadata: { donationId },
-            },
-          },
-        },
-      },
-    });
-    const validSig = createHmac("sha256", webhookSecret)
-      .update(`${timestamp}.${rawBody}`)
-      .digest("hex");
-
-    try {
-      const adapter = new PayMongoAdapter();
-
-      env.PAYMONGO_SECRET_KEY = "sk_live_example_key";
-      env.PAYMONGO_WEBHOOK_SECRET = webhookSecret;
-      resetEnvCacheForTest();
-
-      const liveHeaders = new Headers({
-        "paymongo-signature": `t=${timestamp},te=deadbeef,li=${validSig}`,
-      });
-      const liveEvent = adapter.verifyAndParseWebhook(rawBody, liveHeaders);
-      expect(liveEvent.paid).toBe(true);
-      expect(liveEvent.donationId).toBe(donationId);
-      expect(liveEvent.externalPaymentRef).toBe("cs_paymongo_123");
-
-      env.PAYMONGO_SECRET_KEY = "sk_test_example_key";
-      resetEnvCacheForTest();
-
-      const testHeaders = new Headers({
-        "paymongo-signature": `t=${timestamp},te=${validSig},li=deadbeef`,
-      });
-      const testEvent = adapter.verifyAndParseWebhook(rawBody, testHeaders);
-      expect(testEvent.paid).toBe(true);
-      expect(testEvent.donationId).toBe(donationId);
-    } finally {
-      for (const k of keys) {
-        if (prev[k] === undefined) delete env[k];
-        else env[k] = prev[k];
-      }
-      resetEnvCacheForTest();
-    }
-  });
-
   it("detects email provider configuration and escapes HTML in notification templates", () => {
     const env = process.env as Record<string, string | undefined>;
     const keys = [
@@ -563,5 +464,271 @@ describe("Phase 2 Foundational Invariants", () => {
     setCached("public:funds", ["General"]);
     clearClientCache();
     expect(getCached("public:funds")).toBeUndefined();
+  });
+
+  it("retires the unlinked manual-bank endpoint with HTTP 410", async () => {
+    const retiredRes = await manualBankPost();
+    expect(retiredRes.status).toBe(410);
+  });
+
+  it("enforces public pledges upper bounds, multipart file/size limits, idempotency entropy, Resend timeout, and session-create rate limits", async () => {
+    const oversizedPledge = await pledgesPost(
+      new NextRequest("http://localhost:3000/api/public/pledges", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          fundId: uuidv7(),
+          donorName: "DoS Tester",
+          amountCentavos: MAX_CENTAVOS + 1,
+          frequency: "MONTHLY",
+          startDate: "2027-01-01",
+        }),
+      })
+    );
+    expect(oversizedPledge.status).toBe(400);
+
+    const overflowPledge = await pledgesPost(
+      new NextRequest("http://localhost:3000/api/public/pledges", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          fundId: uuidv7(),
+          donorName: "BigInt Tester",
+          amountCentavos: 5_000_000_000_000_000_000,
+          frequency: "MONTHLY",
+          startDate: "2027-01-01",
+        }),
+      })
+    );
+    expect(overflowPledge.status).toBe(400);
+
+    const oversizedHeaderReq = new NextRequest("http://localhost:3000/api/public/sacraments/requests", {
+      method: "POST",
+      headers: { "content-length": String(50 * 1024 * 1024) },
+      body: "stub",
+    });
+    expect((await sacramentsRequestsPost(oversizedHeaderReq)).status).toBe(413);
+
+    const tooManyFilesForm = new FormData();
+    tooManyFilesForm.set("requestKind", "BOOKING");
+    tooManyFilesForm.set("sacramentType", "BAPTISM");
+    tooManyFilesForm.set("applicantName", "Test Applicant");
+    tooManyFilesForm.set("applicantPhone", "09171234567");
+    tooManyFilesForm.set("subjectDetails", JSON.stringify({ childName: "Baby" }));
+    for (let i = 0; i < 6; i++) {
+      tooManyFilesForm.append(
+        "documents",
+        new File([Buffer.from("%PDF-1.4\n00000")], `doc-${i}.pdf`, { type: "application/pdf" })
+      );
+    }
+    const tooManyRes = await sacramentsRequestsPost(
+      new NextRequest("http://localhost:3000/api/public/sacraments/requests", {
+        method: "POST",
+        body: tooManyFilesForm,
+      })
+    );
+    expect(tooManyRes.status).toBe(400);
+
+    const shortSessionKey = await maribankSessionPost(
+      new NextRequest("http://localhost:3000/api/public/donations/maribank-session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          fundId: uuidv7(),
+          donorName: "Donor",
+          baseAmountCentavos: 10000,
+          idempotencyKey: "short123",
+        }),
+      })
+    );
+    expect(shortSessionKey.status).toBe(400);
+
+    const shortMassKey = await massIntentionsPost(
+      new NextRequest("http://localhost:3000/api/public/mass-intentions", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          targetMassDate: "2028-07-09",
+          targetMassTime: "09:00",
+          intentionType: "THANKSGIVING",
+          offeredFor: "Family",
+          requestedByName: "Maria",
+          stipendCentavos: 10000,
+          idempotencyKey: "short123",
+        }),
+      })
+    );
+    expect(shortMassKey.status).toBe(400);
+
+    // Middleware enforces shared 10/min rate limit across public session-create endpoints
+    const testIp = `203.0.113.${Math.floor(Math.random() * 200) + 1}`;
+    for (let i = 0; i < 10; i++) {
+      const targetUrl =
+        i % 2 === 0
+          ? "http://localhost:3000/api/public/donations/maribank-session"
+          : "http://localhost:3000/api/public/mass-intentions";
+      const res = middleware(
+        new NextRequest(targetUrl, {
+          method: "POST",
+          headers: { "x-forwarded-for": testIp },
+        })
+      );
+      expect(res.status).not.toBe(429);
+    }
+    const blockedRes = middleware(
+      new NextRequest("http://localhost:3000/api/public/mass-intentions", {
+        method: "POST",
+        headers: { "x-forwarded-for": testIp },
+      })
+    );
+    expect(blockedRes.status).toBe(429);
+
+    // Resend fetch passes an AbortSignal timeout
+    const env = process.env as Record<string, string | undefined>;
+    const prevProvider = env.EMAIL_PROVIDER;
+    const prevKey = env.RESEND_API_KEY;
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: "resend_1" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      );
+    try {
+      env.EMAIL_PROVIDER = "resend";
+      env.RESEND_API_KEY = "re_test_key_12345";
+      resetEnvCacheForTest();
+      const emailProvider = createEmailProvider();
+      await emailProvider.sendEmail({
+        to: "donor@example.com",
+        subject: "Test",
+        html: "<p>Test</p>",
+        text: "Test",
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const callInit = fetchSpy.mock.calls[0]?.[1];
+      expect(callInit?.signal).toBeInstanceOf(AbortSignal);
+    } finally {
+      fetchSpy.mockRestore();
+      if (prevProvider === undefined) delete env.EMAIL_PROVIDER;
+      else env.EMAIL_PROVIDER = prevProvider;
+      if (prevKey === undefined) delete env.RESEND_API_KEY;
+      else env.RESEND_API_KEY = prevKey;
+      resetEnvCacheForTest();
+    }
+  });
+
+  it("hardens local-office transport/compose, rate-limit IP/memory bounds, seed passwords, and PDF download CSP sandbox", async () => {
+    // #3: Local-office Docker Compose binds MinIO on loopback and removes weak default credential fallbacks
+    const composeContent = fs.readFileSync(
+      path.resolve(process.cwd(), "docker/docker-compose.local-office.yml"),
+      "utf8"
+    );
+    expect(composeContent).toContain('"127.0.0.1:9000:9000"');
+    expect(composeContent).toContain('"127.0.0.1:9001:9001"');
+    expect(composeContent).not.toContain("change_me_minio_secret");
+    expect(composeContent).not.toContain("change_me_pg_password");
+
+    // #10: Non-loopback HTTP APP_BASE_URL rejected in production even when NODE_ORIGIN=local; HSTS set over HTTPS
+    const env = process.env as Record<string, string | undefined>;
+    const keys = [
+      "NODE_ENV",
+      "NODE_ORIGIN",
+      "APP_BASE_URL",
+      "DATABASE_URL",
+      "S3_SECRET_KEY",
+      "FILE_ENCRYPTION_KEY",
+      "QR_SIGNING_SECRET",
+      "SYNC_SHARED_SECRET",
+    ] as const;
+    const prev = Object.fromEntries(keys.map((k) => [k, env[k]]));
+    try {
+      env.NODE_ENV = "production";
+      env.NODE_ORIGIN = "local";
+      env.APP_BASE_URL = "http://192.168.1.50:3000";
+      env.DATABASE_URL = "postgres://spbp:StrongProdPass99!@db.internal:5432/spbp_prod";
+      env.S3_SECRET_KEY = "StrongProdMinioSecret99!";
+      env.FILE_ENCRYPTION_KEY = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+      env.QR_SIGNING_SECRET = "prod-qr-secret-value-over-16-chars";
+      env.SYNC_SHARED_SECRET = "prod-sync-secret-value-over-16-chars";
+      resetEnvCacheForTest();
+      expect(() => getEnv()).toThrow(/non-loopback local-office/);
+
+      env.APP_BASE_URL = "https://office.parish.local";
+      resetEnvCacheForTest();
+      expect(() => getEnv()).not.toThrow();
+    } finally {
+      for (const k of keys) {
+        if (prev[k] === undefined) delete env[k];
+        else env[k] = prev[k];
+      }
+      resetEnvCacheForTest();
+    }
+
+    const httpsMiddlewareRes = middleware(
+      new NextRequest("http://localhost:3000/give", {
+        headers: { "x-forwarded-proto": "https" },
+      })
+    );
+    expect(httpsMiddlewareRes.headers.get("Strict-Transport-Security")).toContain("max-age=31536000");
+
+    const docMiddlewareRes = middleware(
+      new NextRequest("http://localhost:3000/api/admin/documents/01900000-0000-7000-8000-000000000001/download")
+    );
+    expect(docMiddlewareRes.headers.get("Content-Security-Policy")).toBeNull();
+
+    // #13: Rightmost proxy IP extraction, bounded rate-limit map, and per-email login lockout
+    expect(
+      extractClientIp(new Headers({ "x-forwarded-for": "1.2.3.4, 198.51.100.7" }))
+    ).toBe("198.51.100.7");
+    expect(
+      extractClientIp(
+        new Headers({
+          "x-forwarded-for": "1.2.3.4",
+          "cf-connecting-ip": "203.0.113.99",
+        })
+      )
+    ).toBe("203.0.113.99");
+
+    const nowMs = Date.now();
+    for (let i = 0; i < MAX_RATE_LIMIT_BUCKETS + 200; i++) {
+      checkRateLimit(`flood-key-${i}`, 5, 60_000, nowMs);
+    }
+    expect(getRateLimitBucketCountForTest()).toBeLessThanOrEqual(MAX_RATE_LIMIT_BUCKETS);
+
+    const lockedEmail = "lockout-test@spbp.local";
+    for (let i = 0; i < 10; i++) {
+      checkRateLimit(`login-email:${lockedEmail}`, 10, 5 * 60_000);
+    }
+    const lockedRes = await loginPost(
+      new NextRequest("http://localhost:3000/api/admin/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: lockedEmail, password: "wrong-password" }),
+      })
+    );
+    expect(lockedRes.status).toBe(429);
+
+    // #19: Seed script rejects default/weak admin password in production
+    expect(() => resolveSeedAdminPassword("production", undefined)).toThrow(/SEED_ADMIN_PASSWORD/);
+    expect(() => resolveSeedAdminPassword("production", "ChangeMe123!")).toThrow(/SEED_ADMIN_PASSWORD/);
+    expect(() => resolveSeedAdminPassword("production", "short")).toThrow(/SEED_ADMIN_PASSWORD/);
+    expect(resolveSeedAdminPassword("production", "StrongProdAdminPass!2026")).toBe(
+      "StrongProdAdminPass!2026"
+    );
+    expect(resolveSeedAdminPassword("development", undefined)).toBe("ChangeMe123!");
+
+    // #20: Attachment downloads force attachment for PDFs and sandboxed CSP with no script execution
+    const pdfHeaders = buildAttachmentDownloadHeaders("application/pdf", 'bad"file.pdf');
+    expect(pdfHeaders["Content-Disposition"]).toBe('attachment; filename="bad_file.pdf"');
+    expect(pdfHeaders["Content-Security-Policy"]).toContain("sandbox;");
+    expect(pdfHeaders["Content-Security-Policy"]).toContain("script-src 'none'");
+    expect(pdfHeaders["X-Content-Type-Options"]).toBe("nosniff");
+    expect(pdfHeaders["Cache-Control"]).toBe("private, no-store");
+
+    const imgHeaders = buildAttachmentDownloadHeaders("image/png", "proof.png");
+    expect(imgHeaders["Content-Disposition"]).toBe('inline; filename="proof.png"');
+    expect(imgHeaders["Content-Security-Policy"]).toContain("sandbox;");
   });
 });

@@ -1,4 +1,15 @@
-import { pgTable, bigserial, uuid, varchar, integer, jsonb, timestamp, bigint, text } from "drizzle-orm/pg-core";
+import {
+  pgTable,
+  bigserial,
+  uuid,
+  varchar,
+  integer,
+  jsonb,
+  timestamp,
+  bigint,
+  text,
+  primaryKey,
+} from "drizzle-orm/pg-core";
 import { nodeOriginEnum } from "./common";
 import { staffUsers } from "./auth";
 
@@ -39,3 +50,14 @@ export const syncConflicts = pgTable("sync_conflicts", {
   resolvedAt: timestamp("resolved_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const syncTombstones = pgTable(
+  "sync_tombstones",
+  {
+    entityType: varchar("entity_type", { length: 64 }).notNull(),
+    entityId: uuid("entity_id").notNull(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }).notNull().defaultNow(),
+    originNode: nodeOriginEnum("origin_node").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.entityType, t.entityId] })]
+);

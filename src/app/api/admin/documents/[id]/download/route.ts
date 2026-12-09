@@ -6,7 +6,7 @@ import { writeAuditLog } from "@/lib/audit";
 import { hasCapability, requireStaffUser } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
 import { HttpError, jsonError } from "@/lib/http";
-import { readDecryptedAttachment } from "@/lib/storage/attachments";
+import { buildAttachmentDownloadHeaders, readDecryptedAttachment } from "@/lib/storage/attachments";
 import { isValidUuid } from "@/lib/time-slots";
 
 export async function GET(
@@ -48,13 +48,9 @@ export async function GET(
       originNode: getEnv().NODE_ORIGIN,
     });
 
-    const safeFilename = file.filename.replace(/["\\\r\n]/g, "_");
     return new NextResponse(new Uint8Array(file.buffer), {
       status: 200,
-      headers: {
-        "Content-Type": file.mimeType,
-        "Content-Disposition": `inline; filename="${safeFilename}"`,
-      },
+      headers: buildAttachmentDownloadHeaders(file.mimeType, file.filename),
     });
   } catch (err) {
     return jsonError(err);
