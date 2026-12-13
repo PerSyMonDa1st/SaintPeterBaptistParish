@@ -16,7 +16,7 @@ const CSP_HEADER = [
   SCRIPT_SRC,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
-  "frame-src 'self' https://www.youtube-nocookie.com https://www.facebook.com https://maps.google.com https://www.google.com",
+  "frame-src 'self' https://www.youtube-nocookie.com https://www.facebook.com https://web.facebook.com https://m.facebook.com https://maps.google.com https://www.google.com",
   "connect-src 'self'",
   "frame-ancestors 'self'",
 ].join("; ");

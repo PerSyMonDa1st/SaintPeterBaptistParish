@@ -7,7 +7,7 @@ import { writeAuditLog } from "@/lib/audit";
 import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
 import { extractPgCode, HttpError, jsonError, jsonOk } from "@/lib/http";
-import { parseAndSanitizeLivestreamUrl, type LivestreamPlatform } from "@/lib/livestream/embed";
+import { resolveAndSanitizeLivestreamUrl, type LivestreamPlatform } from "@/lib/livestream/embed";
 import { safeRevalidatePaths } from "@/lib/revalidate";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 import { isValidUuid } from "@/lib/time-slots";
@@ -88,7 +88,7 @@ export async function PATCH(
 
       if (body.platform !== undefined || body.sourceUrl !== undefined) {
         try {
-          nextEmbedUrl = parseAndSanitizeLivestreamUrl(nextPlatform, nextSourceUrl);
+          nextEmbedUrl = await resolveAndSanitizeLivestreamUrl(nextPlatform, nextSourceUrl);
         } catch (e) {
           throw new HttpError(400, e instanceof Error ? e.message : "Invalid livestream URL");
         }

@@ -9,6 +9,16 @@ const FACEBOOK_HOSTS = new Set([
   "fb.watch",
 ]);
 
+const FACEBOOK_TRACKING_PARAMS = [
+  "rdid",
+  "share_url",
+  "_rdc",
+  "_rdr",
+  "mibextid",
+  "fs",
+  "s",
+];
+
 function isValidFacebookVideoPath(u: URL): boolean {
   const host = u.hostname.toLowerCase();
   const segments = u.pathname.split("/").filter(Boolean);
@@ -19,11 +29,44 @@ function isValidFacebookVideoPath(u: URL): boolean {
   if (path === "/watch" || path === "/watch/") {
     return Boolean(u.searchParams.get("v")?.trim());
   }
+  if (path === "/video.php") {
+    return Boolean(u.searchParams.get("v")?.trim());
+  }
   if (path.startsWith("/watch/")) return segments.length >= 2;
   if (/\/videos?\//i.test(u.pathname)) return segments.length >= 2;
-  if (path.startsWith("/reel/")) return segments.length >= 2;
+  if (path.startsWith("/reel/") || path.startsWith("/reels/")) return segments.length >= 2;
+  if (
+    segments.length >= 3 &&
+    segments[0].toLowerCase() === "share" &&
+    (segments[1].toLowerCase() === "v" || segments[1].toLowerCase() === "r")
+  ) {
+    return true;
+  }
   if (path.includes("/live")) return true;
   return false;
+}
+
+function isFacebookShortOrShareUrl(u: URL): boolean {
+  const host = u.hostname.toLowerCase();
+  if (host === "fb.watch") return true;
+  const segments = u.pathname.split("/").filter(Boolean);
+  return segments[0]?.toLowerCase() === "share";
+}
+
+function cleanResolvedFacebookUrl(u: URL): URL {
+  const cleaned = new URL(u.toString());
+  const host = cleaned.hostname.toLowerCase();
+  if (host === "web.facebook.com" || host === "m.facebook.com" || host === "facebook.com") {
+    cleaned.hostname = "www.facebook.com";
+  }
+  for (const param of FACEBOOK_TRACKING_PARAMS) {
+    cleaned.searchParams.delete(param);
+  }
+  return cleaned;
+}
+
+function buildFacebookPluginUrl(target: URL): string {
+  return `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(target.toString())}&show_text=false`;
 }
 
 function validateFacebookVideoUrl(rawUrl: string, depth = 0): URL {
@@ -51,7 +94,7 @@ function validateFacebookVideoUrl(rawUrl: string, depth = 0): URL {
     return validateFacebookVideoUrl(innerHref, depth + 1);
   }
   if (!isValidFacebookVideoPath(parsed)) {
-    throw new Error("URL must reference a Facebook video, reel, watch, or live broadcast");
+    throw new Error("URL must reference a Facebook video, share link, reel, watch, or live broadcast");
   }
   return parsed;
 }
@@ -107,8 +150,88 @@ export function parseAndSanitizeLivestreamUrl(
 
   if (platform === "FACEBOOK") {
     const validatedFb = validateFacebookVideoUrl(parsed.toString());
-    return `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(validatedFb.toString())}&show_text=false`;
+    return buildFacebookPluginUrl(validatedFb);
   }
 
   throw new Error(`Unsupported platform: ${platform}`);
+}
+
+/**
+ * Validates and converts YouTube or Facebook Live URLs to safe allowlisted embed URLs,
+ * resolving Facebook `/share/v/...`, `/share/r/...`, and `fb.watch` redirects to their
+ * canonical video URL so Facebook's `plugins/video.php` iframe loads reliably.
+ */
+export async function resolveAndSanitizeLivestreamUrl(
+  platform: LivestreamPlatform,
+  rawUrl: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<string> {
+  const fallbackEmbedUrl = parseAndSanitizeLivestreamUrl(platform, rawUrl);
+  if (platform !== "FACEBOOK") {
+    return fallbackEmbedUrl;
+  }
+
+  const validatedFb = validateFacebookVideoUrl(rawUrl);
+  if (!isFacebookShortOrShareUrl(validatedFb)) {
+    return fallbackEmbedUrl;
+  }
+
+  try {
+    let currentUrl = validatedFb;
+    for (let hop = 0; hop < 5; hop++) {
+      const res = await fetchImpl(currentUrl.toString(), {
+        method: "GET",
+        redirect: "manual",
+        headers: { "user-agent": "facebookexternalhit/1.1" },
+        signal: AbortSignal.timeout(4000),
+      });
+
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get("location");
+        if (!location) break;
+
+        let nextUrl: URL;
+        try {
+          nextUrl = new URL(location, currentUrl);
+        } catch {
+          break;
+        }
+        if (nextUrl.protocol !== "https:" || !FACEBOOK_HOSTS.has(nextUrl.hostname.toLowerCase())) {
+          break;
+        }
+        if (isValidFacebookVideoPath(nextUrl) && !isFacebookShortOrShareUrl(nextUrl)) {
+          return buildFacebookPluginUrl(cleanResolvedFacebookUrl(nextUrl));
+        }
+        currentUrl = nextUrl;
+        continue;
+      }
+
+      if (res.ok) {
+        const html = await res.text();
+        const candidate =
+          html.match(/<meta[^>]+property=["']og:url["'][^>]+content=["']([^"']+)["']/i)?.[1] ??
+          html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i)?.[1];
+        if (candidate) {
+          try {
+            const nextUrl = new URL(candidate, currentUrl);
+            if (
+              nextUrl.protocol === "https:" &&
+              FACEBOOK_HOSTS.has(nextUrl.hostname.toLowerCase()) &&
+              isValidFacebookVideoPath(nextUrl) &&
+              !isFacebookShortOrShareUrl(nextUrl)
+            ) {
+              return buildFacebookPluginUrl(cleanResolvedFacebookUrl(nextUrl));
+            }
+          } catch {
+            // Ignore malformed canonical tag and fall back
+          }
+        }
+      }
+      break;
+    }
+  } catch {
+    // Gracefully fall back when offline or on transient network timeout
+  }
+
+  return fallbackEmbedUrl;
 }
