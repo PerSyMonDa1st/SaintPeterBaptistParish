@@ -9,14 +9,15 @@ import {
   CheckCircle2,
   HeartHandshake,
   Play,
+  PlayCircle,
   Plus,
-  Radio,
   ScrollText,
   Search,
   ShieldCheck,
   Users,
+  X,
 } from "lucide-react";
-import { motion, useReducedMotion, useScroll, useTransform } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion, useScroll, useTransform } from "motion/react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -61,6 +62,39 @@ import { cn } from "@/lib/utils";
 export interface HomeLiveSession {
   id: string;
   title: string;
+  celebrantName?: string | null;
+}
+
+function formatLiveSessionCopy(
+  title: string,
+  celebrantName?: string | null
+): { heading: string; subtitle: string | null } {
+  const cleaned = title
+    .replace(/\s+/g, " ")
+    .replace(/\(\s+/g, "(")
+    .replace(/\s+\)/g, ")")
+    .trim();
+
+  const prepositionMatch = cleaned.match(/^(.+?)\s+(?:on\s+the|for\s+the|of\s+the)\s+(.+)$/i);
+  if (prepositionMatch) {
+    return {
+      heading: prepositionMatch[1].trim(),
+      subtitle: prepositionMatch[2].trim(),
+    };
+  }
+
+  const separatorMatch = cleaned.match(/^(.+?)\s+[—–|-]\s+(.+)$/);
+  if (separatorMatch) {
+    return {
+      heading: separatorMatch[1].trim(),
+      subtitle: separatorMatch[2].trim(),
+    };
+  }
+
+  return {
+    heading: cleaned,
+    subtitle: celebrantName?.trim() || null,
+  };
 }
 
 export interface HomeMassSchedule {
@@ -101,6 +135,10 @@ export function HeroSanctuary({
   const { locale, t } = useLocale();
   const heroRef = useRef<HTMLElement | null>(null);
   const prefersReduced = useReducedMotion();
+  const [liveCardDismissed, setLiveCardDismissed] = useState(false);
+  const liveCopy = liveNow
+    ? formatLiveSessionCopy(liveNow.title, liveNow.celebrantName)
+    : null;
   const { scrollYProgress } = useScroll({
     target: heroRef,
     offset: ["start start", "end start"],
@@ -142,64 +180,113 @@ export function HeroSanctuary({
       {/* Row 1: reserved header height */}
       <div aria-hidden="true" className="relative z-10 h-[68px] shrink-0 sm:h-[72px]" />
 
-      {/* Row 2: vertically centered, left-aligned hero content */}
-      <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 items-center px-5 py-10 sm:px-8">
-        <div className="-mt-6 w-full max-w-xl">
-          {liveNow && (
-            <div className="mb-6 inline-flex w-fit flex-wrap items-center gap-3 rounded-md border border-walnut-ink/20 bg-ink/85 py-1.5 pl-2 pr-4">
-              <span className="inline-flex items-center gap-1.5 rounded-sm bg-crimson px-2.5 py-1 text-xs font-semibold text-walnut-ink">
-                <Radio className="h-3 w-3 animate-pulse" aria-hidden="true" />
-                {t.home.hero.liveNowBadge}
-              </span>
-              <span className="text-xs font-medium text-walnut-ink sm:text-sm">{liveNow.title}</span>
+      {/* Row 2: vertically centered, left-aligned hero content + lower-right live card */}
+      <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 flex-col justify-center gap-8 px-5 py-10 sm:px-8 lg:flex-row lg:items-stretch lg:justify-between lg:gap-10">
+        <div className="flex items-center">
+          <div className="-mt-6 w-full max-w-xl">
+            <p className="font-serif text-base italic tracking-[0.01em] text-walnut-arch sm:text-lg">
+              {t.home.hero.eyebrow}
+            </p>
+
+            <h1 className="mt-3 font-serif text-[clamp(2.35rem,4.05vw,3.65rem)] font-normal leading-[1.04] tracking-[-0.025em] text-walnut-ink">
+              {t.home.hero.title}
+            </h1>
+
+            <p className="mt-5 max-w-lg text-base leading-relaxed text-walnut-body/92 sm:text-lg">
+              {t.home.hero.subtitle}
+            </p>
+
+            <div className="mt-8 flex flex-wrap items-center gap-3.5">
+              <Magnetic intensity={0.18} range={96}>
+                <a
+                  href="#mass-schedule"
+                  className="inline-flex items-center gap-2 whitespace-nowrap rounded-md bg-walnut-ink px-7 py-3.5 text-sm font-semibold text-ink shadow-lg transition-colors duration-200 hover:bg-brass-wash"
+                >
+                  <CalendarClock className="h-4 w-4" aria-hidden="true" />
+                  <span>{t.home.hero.massScheduleCta}</span>
+                </a>
+              </Magnetic>
+
               <Link
                 href={localizePath("/live", locale)}
-                className="inline-flex items-center whitespace-nowrap py-1 text-xs font-semibold text-brass-wash underline decoration-brass-soft underline-offset-4 transition-colors hover:text-walnut-ink"
+                className="inline-flex items-center gap-2 whitespace-nowrap rounded-md border border-walnut-ink/30 bg-ink/75 px-6 py-3.5 text-sm font-semibold text-walnut-ink transition-colors duration-200 hover:border-walnut-ink/60 hover:bg-walnut-ink/15"
               >
-                {t.home.hero.watchLiveLink}
+                <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                <span>{t.home.hero.watchLiveCta}</span>
+              </Link>
+
+              <Link
+                href={localizePath("/masses", locale)}
+                className="whitespace-nowrap px-3 py-3 text-sm font-medium text-walnut-body underline decoration-brass-soft/80 underline-offset-8 transition-colors hover:text-walnut-ink"
+              >
+                {t.home.hero.offerIntentionCta}
               </Link>
             </div>
-          )}
-
-          <p className="font-serif text-base italic tracking-[0.01em] text-walnut-arch sm:text-lg">
-            {t.home.hero.eyebrow}
-          </p>
-
-          <h1 className="mt-3 font-serif text-[clamp(2.35rem,4.05vw,3.65rem)] font-normal leading-[1.04] tracking-[-0.025em] text-walnut-ink">
-            {t.home.hero.title}
-          </h1>
-
-          <p className="mt-5 max-w-lg text-base leading-relaxed text-walnut-body/92 sm:text-lg">
-            {t.home.hero.subtitle}
-          </p>
-
-          <div className="mt-8 flex flex-wrap items-center gap-3.5">
-            <Magnetic intensity={0.18} range={96}>
-              <a
-                href="#mass-schedule"
-                className="inline-flex items-center gap-2 whitespace-nowrap rounded-md bg-walnut-ink px-7 py-3.5 text-sm font-semibold text-ink shadow-lg transition-colors duration-200 hover:bg-brass-wash"
-              >
-                <CalendarClock className="h-4 w-4" aria-hidden="true" />
-                <span>{t.home.hero.massScheduleCta}</span>
-              </a>
-            </Magnetic>
-
-            <Link
-              href={localizePath("/live", locale)}
-              className="inline-flex items-center gap-2 whitespace-nowrap rounded-md border border-walnut-ink/30 bg-ink/75 px-6 py-3.5 text-sm font-semibold text-walnut-ink transition-colors duration-200 hover:border-walnut-ink/60 hover:bg-walnut-ink/15"
-            >
-              <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-              <span>{t.home.hero.watchLiveCta}</span>
-            </Link>
-
-            <Link
-              href={localizePath("/masses", locale)}
-              className="whitespace-nowrap px-3 py-3 text-sm font-medium text-walnut-body underline decoration-brass-soft/80 underline-offset-8 transition-colors hover:text-walnut-ink"
-            >
-              {t.home.hero.offerIntentionCta}
-            </Link>
           </div>
         </div>
+
+        <AnimatePresence>
+          {liveNow && liveCopy && !liveCardDismissed && (
+            <motion.aside
+              aria-label={t.home.hero.liveNowBadge}
+              initial={prefersReduced ? false : { opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
+              transition={
+                prefersReduced
+                  ? { duration: 0 }
+                  : { duration: 0.35, ease: [0.22, 1, 0.36, 1] }
+              }
+              className="w-full max-w-[356px] self-start rounded-xl border border-brass-soft/35 bg-ink/80 p-5 shadow-[0_20px_48px_-12px_rgba(10,7,4,0.72)] backdrop-blur-md transition-colors duration-200 hover:border-brass-soft/55 lg:mb-1 lg:self-end"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="inline-flex items-center gap-2">
+                  <span className="relative flex h-2 w-2" aria-hidden="true">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-500/75 motion-reduce:animate-none" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-red-500" />
+                  </span>
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-walnut-arch/90">
+                    {t.home.hero.liveNowBadge}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLiveCardDismissed(true)}
+                  aria-label={t.home.hero.dismissLiveCardAria}
+                  className="-mr-1.5 -mt-1.5 inline-flex h-7 w-7 items-center justify-center rounded-md text-walnut-muted/80 transition-colors hover:bg-walnut-ink/10 hover:text-walnut-ink"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+
+              <h2 className="mt-3 font-serif text-[1.35rem] font-normal leading-snug tracking-[-0.015em] text-walnut-ink">
+                {liveCopy.heading}
+              </h2>
+              {liveCopy.subtitle && (
+                <p className="mt-1 text-xs leading-relaxed text-walnut-muted">
+                  {liveCopy.subtitle}
+                </p>
+              )}
+
+              <div className="mt-4 border-t border-walnut-ink/12 pt-3.5">
+                <Link
+                  href={localizePath("/live", locale)}
+                  className="group inline-flex w-full items-center gap-2 text-xs font-semibold text-walnut-arch transition-colors hover:text-walnut-ink"
+                >
+                  <PlayCircle
+                    className="h-4 w-4 shrink-0 text-brass-soft transition-colors group-hover:text-walnut-ink"
+                    aria-hidden="true"
+                  />
+                  <span>{t.home.hero.watchLiveLink}</span>
+                  <ArrowRight
+                    className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5"
+                    aria-hidden="true"
+                  />
+                </Link>
+              </div>
+            </motion.aside>
+          )}
+        </AnimatePresence>
       </div>
 
       {/* Row 3: anchored bottom info bar */}
