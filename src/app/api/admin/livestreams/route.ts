@@ -8,7 +8,7 @@ import { requireStaffCapability } from "@/lib/auth/rbac";
 import { getEnv } from "@/lib/env";
 import { HttpError, jsonError, jsonOk } from "@/lib/http";
 import { uuidv7 } from "@/lib/ids";
-import { parseAndSanitizeLivestreamUrl } from "@/lib/livestream/embed";
+import { resolveAndSanitizeLivestreamUrl } from "@/lib/livestream/embed";
 import { safeRevalidatePaths } from "@/lib/revalidate";
 import { emitOutboxEvent } from "@/lib/sync/outbox";
 import "@/lib/masses/sync-applier";
@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
 
     let embedUrl: string;
     try {
-      embedUrl = parseAndSanitizeLivestreamUrl(body.platform, body.sourceUrl);
+      embedUrl = await resolveAndSanitizeLivestreamUrl(body.platform, body.sourceUrl);
     } catch (e) {
       throw new HttpError(400, e instanceof Error ? e.message : "Invalid livestream URL");
     }

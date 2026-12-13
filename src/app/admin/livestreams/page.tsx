@@ -617,7 +617,7 @@ export default function AdminLivestreamsPage() {
             hint={
               platform === "YOUTUBE"
                 ? "HTTPS YouTube watch, live, embed, shorts, or youtu.be link."
-                : "HTTPS Facebook video, reel, watch, live, or fb.watch link."
+                : "HTTPS Facebook video, share (/share/v/...), reel, watch, live, or fb.watch link."
             }
             error={publishFieldErrors.sourceUrl}
           >
@@ -641,7 +641,7 @@ export default function AdminLivestreamsPage() {
                 publishFieldErrors.sourceUrl,
                 platform === "YOUTUBE"
                   ? "HTTPS YouTube watch, live, embed, shorts, or youtu.be link."
-                  : "HTTPS Facebook video, reel, watch, live, or fb.watch link."
+                  : "HTTPS Facebook video, share (/share/v/...), reel, watch, live, or fb.watch link."
               )}
             />
           </FormField>
