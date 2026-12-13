@@ -311,4 +311,65 @@ Reference No: instapay-9988-7766`;
     expect(k1).not.toBe(diffScope);
     expect(k1).not.toBe(diffField);
   });
+
+  it("accepts ESP-relayed spf=pass when aligned DMARC and DKIM pass on maribank.com.ph", () => {
+    expect(
+      verifyBankEmailAuth({
+        from: "MariBank Philippines <alerts@maribank.com.ph>",
+        authResults:
+          "mx.google.com; dkim=pass header.i=@maribank.com.ph header.s=s1; spf=pass (google.com: domain of bounces@em1234.sendgrid.net designates 149.72.1.1 as permitted sender) smtp.mailfrom=bounces@em1234.sendgrid.net; dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=maribank.com.ph",
+        allowedSender: "alerts@maribank.com.ph",
+        allowedDkimDomains: ["maribank.com.ph"],
+        requireDkim: true,
+      })
+    ).toEqual({ ok: true });
+
+    expect(
+      verifyBankEmailAuth({
+        from: "alerts@maribank.com.ph",
+        authResults:
+          "mx.google.com; dkim=pass header.d=maribank.com.ph; spf=pass smtp.mailfrom=bounce@evil.com; dmarc=pass header.from=evil.com",
+        allowedSender: "alerts@maribank.com.ph",
+        allowedDkimDomains: ["maribank.com.ph"],
+        requireDkim: true,
+      })
+    ).toEqual({ ok: false, reason: "spf_domain_not_verified" });
+  });
+
+  it("handles semicolons inside parenthesized Authentication-Results comments", () => {
+    expect(
+      verifyBankEmailAuth({
+        from: "alerts@maribank.com.ph",
+        authResults:
+          'mx.google.com; dkim=pass header.d=maribank.com.ph; spf=pass (google.com: domain of alerts@maribank.com.ph; relay=1.2.3.4) smtp.mailfrom=alerts@maribank.com.ph; dmarc=pass (p=REJECT; sp=REJECT) header.from=maribank.com.ph',
+        allowedSender: "alerts@maribank.com.ph",
+        allowedDkimDomains: ["maribank.com.ph"],
+        requireDkim: true,
+      })
+    ).toEqual({ ok: true });
+  });
+
+  it("parses multi-line HTML MariBank alert bodies accurately", () => {
+    const htmlBody = `<html>
+<body>
+<p>Hi PARISH ACCOUNT HOLDER,</p>
+<p>You have received a fund transfer to your account.</p>
+<table>
+  <tr><td>Transaction time: 13 Dec 2026 11:20</td></tr>
+  <tr><td>Transfer from: MariBank - 2475</td></tr>
+  <tr><td>Transfer to: PARISH ACCOUNT HOLDER - 2400</td></tr>
+  <tr><td>Transfer amount: PHP50.28</td></tr>
+  <tr><td>Reference No: BC550000043000112233</td></tr>
+</table>
+</body>
+</html>`;
+
+    const res = parseMariBankCreditEmail(htmlBody, "2400");
+    expect(res.matched).toBe(true);
+    if (!res.matched) return;
+    expect(res.credit.amountCentavos).toBe(5028);
+    expect(res.credit.referenceNo).toBe("BC550000043000112233");
+    expect(res.credit.accountLast4).toBe("2400");
+    expect(res.credit.transactionAt.toISOString()).toBe("2026-12-13T03:20:00.000Z");
+  });
 });

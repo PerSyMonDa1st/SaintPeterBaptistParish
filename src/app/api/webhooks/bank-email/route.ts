@@ -33,7 +33,15 @@ export async function POST(req: NextRequest) {
     }
 
     const rawBody = await req.text();
-    verifyBankEmailWebhookHmac(req.headers, rawBody, secret);
+    try {
+      verifyBankEmailWebhookHmac(req.headers, rawBody, secret);
+    } catch (err) {
+      console.warn(
+        "[bank-email-webhook] HMAC rejected:",
+        err instanceof Error ? err.message : "unknown"
+      );
+      throw err;
+    }
 
     let parsedJson: unknown;
     try {
@@ -52,11 +60,22 @@ export async function POST(req: NextRequest) {
       requireDkim: env.MARIBANK_EMAIL_REQUIRE_DKIM,
     });
     if (!authCheck.ok) {
+      console.warn("[bank-email-webhook] Auth rejected:", {
+        reason: authCheck.reason,
+        from: body.from,
+        messageId: body.messageId,
+        authResultsPreview: (body.authResults ?? "").slice(0, 200),
+      });
       throw new HttpError(403, `Email authenticity check failed: ${authCheck.reason}`);
     }
 
     const parsed = parseMariBankCreditEmail(body.bodyText, env.MARIBANK_ACCOUNT_LAST4);
     if (!parsed.matched) {
+      console.info("[bank-email-webhook] Email ignored:", {
+        reason: parsed.reason,
+        messageId: body.messageId,
+        subject: body.subject ?? null,
+      });
       return jsonOk({ ok: true, status: "ignored", reason: parsed.reason });
     }
 
@@ -128,6 +147,13 @@ export async function POST(req: NextRequest) {
     if (outcome.status === "matched") {
       safeRevalidatePaths(["/give", "/masses", "/admin", "/admin/giving", "/admin/masses"]);
     }
+
+    console.info("[bank-email-webhook] Processed:", {
+      status: outcome.status,
+      referenceNo: credit.referenceNo,
+      amountCentavos: credit.amountCentavos,
+      trackingCode: outcome.trackingCode ?? null,
+    });
 
     return jsonOk({
       ok: true,
