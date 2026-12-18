@@ -4,8 +4,9 @@ import type { enHome } from "../en/home";
 export const tlHome: DeepString<typeof enHome> = {
   hero: {
     imageAlt: "Nasikatan ng araw na mga arko at upuang kahoy sa loob ng Parokya ni San Pedro Bautista",
-    liveNowBadge: "Live Ngayon",
-    watchLiveLink: "Manood ng Live",
+    liveNowBadge: "Live na Misa",
+    watchLiveLink: "Sumali sa Livestream",
+    dismissLiveCardAria: "Isara ang abiso ng live na Misa",
     eyebrow: "Arkidiyosesis ng Caceres",
     title: "Maligayang Pagdating sa Parokya ni San Pedro Bautista",
     subtitle: "Makiisa sa live na Misa, mag-alay ng intensyon, o magpareserba ng sakramento online.",

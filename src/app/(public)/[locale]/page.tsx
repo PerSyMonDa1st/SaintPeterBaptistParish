@@ -82,7 +82,11 @@ export default async function HomePage({
     ]);
 
     if (liveRows[0]) {
-      liveNow = { id: liveRows[0].id, title: liveRows[0].title };
+      liveNow = {
+        id: liveRows[0].id,
+        title: liveRows[0].title,
+        celebrantName: liveRows[0].celebrantName,
+      };
     }
 
     schedules = scheduleRows.map((row) => ({

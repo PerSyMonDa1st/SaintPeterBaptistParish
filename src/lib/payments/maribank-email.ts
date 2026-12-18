@@ -99,6 +99,50 @@ function domainMatchesAllowlist(domain: string, allowedDomains: string[]): boole
   });
 }
 
+function splitAuthResultsClauses(unfolded: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let parenDepth = 0;
+  let inQuotes = false;
+  let escaped = false;
+
+  for (let i = 0; i < unfolded.length; i++) {
+    const ch = unfolded[i];
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (inQuotes && ch === "\\") {
+      current += ch;
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+      current += ch;
+      continue;
+    }
+    if (!inQuotes) {
+      if (ch === "(") {
+        parenDepth++;
+      } else if (ch === ")" && parenDepth > 0) {
+        parenDepth--;
+      } else if (ch === ";" && parenDepth === 0) {
+        const trimmed = current.trim();
+        if (trimmed) parts.push(trimmed);
+        current = "";
+        continue;
+      }
+    }
+    current += ch;
+  }
+
+  const tail = current.trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
 export function verifyBankEmailAuth(input: {
   from: string;
   authResults?: string | null;
@@ -117,10 +161,7 @@ export function verifyBankEmailAuth(input: {
   }
 
   const unfolded = (input.authResults ?? "").replace(/\r?\n[ \t]+/g, " ");
-  const tokens = unfolded
-    .split(";")
-    .map((t) => t.trim())
-    .filter(Boolean);
+  const tokens = splitAuthResultsClauses(unfolded);
   if (tokens.length < 2) {
     return { ok: false, reason: "missing_auth_results" };
   }
@@ -155,7 +196,12 @@ export function verifyBankEmailAuth(input: {
       /\bdomain of\s+(?:[^\s;@<>]*@)?([^\s;)>]+)/i.exec(clause)?.[1];
     return mailfromDomain ? domainMatchesAllowlist(mailfromDomain, input.allowedDkimDomains) : true;
   });
-  if (!hasAlignedSpf) {
+  const hasAlignedDmarc = clauses.some((clause) => {
+    if (!/^dmarc=pass\b/i.test(clause)) return false;
+    const fromDomain = /\bheader\.from=(?:[^\s;@<>]*@)?([^\s;)>]+)/i.exec(clause)?.[1] ?? "";
+    return domainMatchesAllowlist(fromDomain, input.allowedDkimDomains);
+  });
+  if (!hasAlignedSpf && !hasAlignedDmarc) {
     return { ok: false, reason: "spf_domain_not_verified" };
   }
 
@@ -176,7 +222,7 @@ export function verifyBankEmailAuth(input: {
 
 function normalizeEmailBody(rawBody: string): string {
   let normalized = rawBody.replace(/\r\n?/g, "\n").replace(/\u00a0/g, " ");
-  if (!normalized.includes("\n") && /<[a-z][\s\S]*>/i.test(normalized)) {
+  if (/<(?:html|body|table|tr|td|div|p|br)\b/i.test(normalized)) {
     normalized = normalized
       .replace(/<br\s*\/?>/gi, "\n")
       .replace(/<\/(p|div|tr|li|h[1-6])>/gi, "\n")

@@ -80,7 +80,7 @@ function sendToSpbpWebhook_(msg, cfg) {
     from: msg.getFrom(),
     subject: msg.getSubject(),
     authResults: headers.authResults || null,
-    bodyText: msg.getPlainBody() || "",
+    bodyText: msg.getPlainBody() || msg.getBody() || "",
     receivedAt: msg.getDate().toISOString(),
   };
 
@@ -113,9 +113,7 @@ function forwardMariBankEmails() {
   var query =
     "from:" +
     cfg.senderEmail +
-    ' "You have received a fund transfer to your account" -label:' +
-    cfg.processedLabel +
-    " newer_than:2d";
+    ' "You have received a fund transfer to your account" newer_than:2d';
 
   var threads = GmailApp.search(query, 0, 20);
   if (!threads.length) return;
@@ -143,7 +141,7 @@ function forwardMariBankEmails() {
       var gmailId = msg.getId();
       if (sentSet[gmailId]) continue;
 
-      var bodyText = msg.getPlainBody() || "";
+      var bodyText = msg.getPlainBody() || msg.getBody() || "";
       if (!/you have received a fund transfer to your account/i.test(bodyText)) {
         continue;
       }
@@ -164,8 +162,8 @@ function forwardMariBankEmails() {
     }
   }
 
-  if (sentIds.length > 200) {
-    sentIds = sentIds.slice(sentIds.length - 200);
+  if (sentIds.length > 500) {
+    sentIds = sentIds.slice(sentIds.length - 500);
   }
   props.setProperty("SENT_GMAIL_IDS", JSON.stringify(sentIds));
 }
@@ -194,4 +192,68 @@ function testLatestMariBankEmail() {
   var latest = msgs[msgs.length - 1];
   var result = sendToSpbpWebhook_(latest, cfg);
   Logger.log("Test webhook response: " + JSON.stringify(result));
+}
+
+function reprocessRecentMariBankEmails() {
+  var cfg = getConfig_();
+  var label = getOrCreateLabel_(cfg.processedLabel);
+  var query =
+    "from:" +
+    cfg.senderEmail +
+    ' "You have received a fund transfer to your account" newer_than:2d';
+
+  var threads = GmailApp.search(query, 0, 20);
+  if (!threads.length) {
+    Logger.log("No recent MariBank incoming alerts found in the last 2 days.");
+    return;
+  }
+
+  var props = PropertiesService.getScriptProperties();
+  var sentIdsJson = props.getProperty("SENT_GMAIL_IDS") || "[]";
+  var sentIds = [];
+  try {
+    sentIds = JSON.parse(sentIdsJson);
+  } catch (e) {
+    sentIds = [];
+  }
+  var sentSet = {};
+  for (var s = 0; s < sentIds.length; s++) {
+    sentSet[sentIds[s]] = true;
+  }
+
+  for (var t = 0; t < threads.length; t++) {
+    var thread = threads[t];
+    var msgs = thread.getMessages();
+    var allSucceeded = true;
+
+    for (var m = 0; m < msgs.length; m++) {
+      var msg = msgs[m];
+      var gmailId = msg.getId();
+      var bodyText = msg.getPlainBody() || msg.getBody() || "";
+      if (!/you have received a fund transfer to your account/i.test(bodyText)) {
+        continue;
+      }
+
+      try {
+        var result = sendToSpbpWebhook_(msg, cfg);
+        Logger.log("Backfilled " + gmailId + ": " + JSON.stringify(result));
+        if (!sentSet[gmailId]) {
+          sentSet[gmailId] = true;
+          sentIds.push(gmailId);
+        }
+      } catch (err) {
+        allSucceeded = false;
+        Logger.log("Failed backfill " + gmailId + ": " + err);
+      }
+    }
+
+    if (allSucceeded) {
+      thread.addLabel(label);
+    }
+  }
+
+  if (sentIds.length > 500) {
+    sentIds = sentIds.slice(sentIds.length - 500);
+  }
+  props.setProperty("SENT_GMAIL_IDS", JSON.stringify(sentIds));
 }
