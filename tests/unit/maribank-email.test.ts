@@ -68,6 +68,30 @@ Reference No: instapay-9988-7766`;
     expect(normalizeBankReference(" bc55 0001 ")).toBe("BC550001");
   });
 
+  it("parses external-bank InstaPay notifications using plural 'funds transfer' wording and 6-digit references", () => {
+    const email = `Dear MARI SIMON D.,
+
+You have received a funds transfer to your account.
+
+Transaction time: 22 Dec 2026 15:20
+Transfer from: BDO - 0315
+Transfer to: MARI SIMON D. - 2400
+Transfer amount: PHP 100.45
+Reference No: 794170
+
+Please save this email as reference for your transaction.`;
+
+    const res = parseMariBankCreditEmail(email, "2400");
+    expect(res.matched).toBe(true);
+    if (!res.matched) return;
+
+    expect(res.credit.amountCentavos).toBe(10045);
+    expect(res.credit.referenceNo).toBe("794170");
+    expect(res.credit.sourceBank).toBe("BDO - 0315");
+    expect(res.credit.accountLast4).toBe("2400");
+    expect(res.credit.transactionAt.toISOString()).toBe("2026-12-22T07:20:00.000Z");
+  });
+
   it("rejects outgoing transfers, OTP emails, non-PHP amounts, and account mismatches", () => {
     const outgoing = SAMPLE_MARIBANK_EMAIL.replace(
       "You have received a fund transfer to your account.",
