@@ -1,12 +1,236 @@
 import crypto from "node:crypto";
+import os from "node:os";
 import mysql, { type RowDataPacket } from "mysql2/promise";
-import { Pool as PgPool } from "pg";
+import { Pool as PgPool, type PoolClient } from "pg";
 
 export interface MirrorSummary {
   dryRun: boolean;
   registers: { baptism: number; confirmation: number; marriage: number; funeral: number };
   receipts: { upserted: number; voided: number; skippedZero: number };
   ledger: { income: number; expense: number };
+  officeMirrorTables: Record<string, number>;
+}
+
+interface MirrorTableSpec {
+  table: string;
+  mysqlSelect: string;
+  pgCols: readonly string[];
+  mysqlKeys: readonly string[];
+  timestampCols?: readonly string[];
+}
+
+const OFFICE_MIRROR_SPECS: readonly MirrorTableSpec[] = [
+  {
+    table: "admin",
+    mysqlSelect: "SELECT ID, parCode, username, fullName, position, approved FROM admin ORDER BY ID ASC",
+    pgCols: ["id", "parcode", "username", "fullname", "position", "approved"],
+    mysqlKeys: ["ID", "parCode", "username", "fullName", "position", "approved"],
+  },
+  {
+    table: "tblparishsettings",
+    mysqlSelect: "SELECT ID, parCode, parName, parAdd, arStart, cvStart, genFund, conFund, pp, vic1, vic2, vic3 FROM tblparishsettings ORDER BY ID ASC",
+    pgCols: ["id", "parcode", "parname", "paradd", "arstart", "cvstart", "genfund", "confund", "pp", "vic1", "vic2", "vic3"],
+    mysqlKeys: ["ID", "parCode", "parName", "parAdd", "arStart", "cvStart", "genFund", "conFund", "pp", "vic1", "vic2", "vic3"],
+  },
+  {
+    table: "tblcode",
+    mysqlSelect: "SELECT ID, category, chrono, code, codeName FROM tblcode ORDER BY ID ASC",
+    pgCols: ["id", "category", "chrono", "code", "codename"],
+    mysqlKeys: ["ID", "category", "chrono", "code", "codeName"],
+  },
+  {
+    table: "tblcodeitems",
+    mysqlSelect: "SELECT ID, category, codeID, subCode, codeItemName, descriptions FROM tblcodeitems ORDER BY ID ASC",
+    pgCols: ["id", "category", "codeid", "subcode", "codeitemname", "descriptions"],
+    mysqlKeys: ["ID", "category", "codeID", "subCode", "codeItemName", "descriptions"],
+  },
+  {
+    table: "tblsched",
+    mysqlSelect: "SELECT ID, parCode, item, value FROM tblsched ORDER BY ID ASC",
+    pgCols: ["id", "parcode", "item", "value"],
+    mysqlKeys: ["ID", "parCode", "item", "value"],
+  },
+  {
+    table: "tblbackup",
+    mysqlSelect: "SELECT id, date FROM tblbackup ORDER BY id ASC",
+    pgCols: ["id", "date"],
+    mysqlKeys: ["id", "date"],
+    timestampCols: ["date"],
+  },
+  {
+    table: "usedreceipt",
+    mysqlSelect: "SELECT ID, parCode, userID, date, receipt, donor, print FROM usedreceipt ORDER BY ID ASC",
+    pgCols: ["id", "parcode", "userid", "date", "receipt", "donor", "print"],
+    mysqlKeys: ["ID", "parCode", "userID", "date", "receipt", "donor", "print"],
+  },
+  {
+    table: "tblincome",
+    mysqlSelect: "SELECT ID, usedreceiptID, code, codeItemNameID, transacSeq, particulars, amount FROM tblincome ORDER BY ID ASC",
+    pgCols: ["id", "usedreceiptid", "code", "codeitemnameid", "transacseq", "particulars", "amount"],
+    mysqlKeys: ["ID", "usedreceiptID", "code", "codeItemNameID", "transacSeq", "particulars", "amount"],
+  },
+  {
+    table: "tbltime",
+    mysqlSelect: "SELECT ID, tblincomeID, date, time FROM tbltime ORDER BY ID ASC",
+    pgCols: ["id", "tblincomeid", "date", "time"],
+    mysqlKeys: ["ID", "tblincomeID", "date", "time"],
+  },
+  {
+    table: "usedvoucher",
+    mysqlSelect: "SELECT ID, date, parCode, userID, voucher, payee, approved, print FROM usedvoucher ORDER BY ID ASC",
+    pgCols: ["id", "date", "parcode", "userid", "voucher", "payee", "approved", "print"],
+    mysqlKeys: ["ID", "date", "parCode", "userID", "voucher", "payee", "approved", "print"],
+  },
+  {
+    table: "tbldisburse",
+    mysqlSelect: "SELECT ID, usedvoucherID, transacSeq, code, codeItemNameID, particulars, amount FROM tbldisburse ORDER BY ID ASC",
+    pgCols: ["id", "usedvoucherid", "transacseq", "code", "codeitemnameid", "particulars", "amount"],
+    mysqlKeys: ["ID", "usedvoucherID", "transacSeq", "code", "codeItemNameID", "particulars", "amount"],
+  },
+  {
+    table: "tblcuria",
+    mysqlSelect: "SELECT ID, parCode, date, category, details, amount FROM tblcuria ORDER BY ID ASC",
+    pgCols: ["id", "parcode", "date", "category", "details", "amount"],
+    mysqlKeys: ["ID", "parCode", "date", "category", "details", "amount"],
+  },
+  {
+    table: "tbltrialbalance",
+    mysqlSelect: "SELECT ID, parCode, monYear, beginGenFund, beginConsFund FROM tbltrialbalance ORDER BY ID ASC",
+    pgCols: ["id", "parcode", "monyear", "begingenfund", "beginconsfund"],
+    mysqlKeys: ["ID", "parCode", "monYear", "beginGenFund", "beginConsFund"],
+  },
+  {
+    table: "tblbonorum",
+    mysqlSelect: "SELECT ID, tbldisburseID, location, quantity, description, donation, remarks FROM tblbonorum ORDER BY ID ASC",
+    pgCols: ["id", "tbldisburseid", "location", "quantity", "description", "donation", "remarks"],
+    mysqlKeys: ["ID", "tbldisburseID", "location", "quantity", "description", "donation", "remarks"],
+  },
+  {
+    table: "baptism",
+    mysqlSelect: "SELECT id, parishname, parishadd, fullName, father, mother, bornin, birthdate, bapdate, sponsor_1, sponsor_2, minister, reg_no, reg_page, reg_line, remarks FROM baptism ORDER BY id ASC",
+    pgCols: ["id", "parishname", "parishadd", "fullname", "father", "mother", "bornin", "birthdate", "bapdate", "sponsor_1", "sponsor_2", "minister", "reg_no", "reg_page", "reg_line", "remarks"],
+    mysqlKeys: ["id", "parishname", "parishadd", "fullName", "father", "mother", "bornin", "birthdate", "bapdate", "sponsor_1", "sponsor_2", "minister", "reg_no", "reg_page", "reg_line", "remarks"],
+  },
+  {
+    table: "confirmation",
+    mysqlSelect: "SELECT id, parishname, parishadd, confirmDate, fullName, father, mother, sponsor_1, sponsor_2, minister, reg_no, reg_page, reg_line, remarks FROM confirmation ORDER BY id ASC",
+    pgCols: ["id", "parishname", "parishadd", "confirmdate", "fullname", "father", "mother", "sponsor_1", "sponsor_2", "minister", "reg_no", "reg_page", "reg_line", "remarks"],
+    mysqlKeys: ["id", "parishname", "parishadd", "confirmDate", "fullName", "father", "mother", "sponsor_1", "sponsor_2", "minister", "reg_no", "reg_page", "reg_line", "remarks"],
+  },
+  {
+    table: "marriage",
+    mysqlSelect: "SELECT id, parishname, parishadd, marriageDate, groom, groomAge, groomFather, groomMother, bride, brideAge, brideFather, brideMother, sponsor_1, sponsor_2, minister, reg_no, reg_page, reg_line, remarks FROM marriage ORDER BY id ASC",
+    pgCols: ["id", "parishname", "parishadd", "marriagedate", "groom", "groomage", "groomfather", "groommother", "bride", "brideage", "bridefather", "bridemother", "sponsor_1", "sponsor_2", "minister", "reg_no", "reg_page", "reg_line", "remarks"],
+    mysqlKeys: ["id", "parishname", "parishadd", "marriageDate", "groom", "groomAge", "groomFather", "groomMother", "bride", "brideAge", "brideFather", "brideMother", "sponsor_1", "sponsor_2", "minister", "reg_no", "reg_page", "reg_line", "remarks"],
+  },
+  {
+    table: "death",
+    mysqlSelect: "SELECT id, parishname, parishadd, fullName, residence, status, age, father, mother, marriedto, deathDate, burialDate, cemetery, cause, sacrament, reg_no, reg_page, remarks FROM death ORDER BY id ASC",
+    pgCols: ["id", "parishname", "parishadd", "fullname", "residence", "status", "age", "father", "mother", "marriedto", "deathdate", "burialdate", "cemetery", "cause", "sacrament", "reg_no", "reg_page", "remarks"],
+    mysqlKeys: ["id", "parishname", "parishadd", "fullName", "residence", "status", "age", "father", "mother", "marriedto", "deathDate", "burialDate", "cemetery", "cause", "sacrament", "reg_no", "reg_page", "remarks"],
+  },
+  {
+    table: "cemetery",
+    mysqlSelect: "SELECT id, cemetery FROM cemetery ORDER BY id ASC",
+    pgCols: ["id", "cemetery"],
+    mysqlKeys: ["id", "cemetery"],
+  },
+  {
+    table: "laybrgy",
+    mysqlSelect: "SELECT ID, nameBrgy FROM laybrgy ORDER BY ID ASC",
+    pgCols: ["id", "namebrgy"],
+    mysqlKeys: ["ID", "nameBrgy"],
+  },
+  {
+    table: "laybrgyzone",
+    mysqlSelect: "SELECT ID, layBrgyID, zonename FROM laybrgyzone ORDER BY ID ASC",
+    pgCols: ["id", "laybrgyid", "zonename"],
+    mysqlKeys: ["ID", "layBrgyID", "zonename"],
+  },
+  {
+    table: "laybrgyhh",
+    mysqlSelect: "SELECT ID, layBrgyID, layZoneID, hhNo FROM laybrgyhh ORDER BY ID ASC",
+    pgCols: ["id", "laybrgyid", "layzoneid", "hhno"],
+    mysqlKeys: ["ID", "layBrgyID", "layZoneID", "hhNo"],
+  },
+];
+
+function sanitizeMirrorTimestamp(val: unknown): string | null {
+  if (val === null || val === undefined) return null;
+  const s = String(val).trim();
+  if (!s || s.startsWith("0000-00-00")) return null;
+  return s;
+}
+
+async function syncOfficeMirrorTables(
+  myConn: mysql.Connection,
+  pgClient: PoolClient,
+  dryRun: boolean
+): Promise<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  const metaCheck = await pgClient.query<{ exists: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM information_schema.tables
+       WHERE table_schema = 'office_mirror' AND table_name = '_mirror_meta'
+     ) AS exists`
+  );
+  if (!metaCheck.rows[0]?.exists) {
+    return counts;
+  }
+
+  for (const spec of OFFICE_MIRROR_SPECS) {
+    const [rows] = await myConn.query<RowDataPacket[]>(spec.mysqlSelect);
+    counts[spec.table] = rows.length;
+    if (dryRun) continue;
+
+    await pgClient.query(`TRUNCATE TABLE office_mirror.${spec.table}`);
+    if (rows.length === 0) continue;
+
+    const tsCols = new Set(spec.timestampCols ?? []);
+    const colList = spec.pgCols.join(", ");
+    const batchSize = Math.max(1, Math.floor(4000 / spec.pgCols.length));
+
+    for (let offset = 0; offset < rows.length; offset += batchSize) {
+      const slice = rows.slice(offset, offset + batchSize);
+      const values: unknown[] = [];
+      const rowTuples: string[] = [];
+      let pIdx = 1;
+
+      for (const row of slice) {
+        const placeholders: string[] = [];
+        for (let c = 0; c < spec.pgCols.length; c++) {
+          const rawVal = row[spec.mysqlKeys[c]];
+          const val = tsCols.has(spec.pgCols[c])
+            ? sanitizeMirrorTimestamp(rawVal)
+            : rawVal === undefined
+              ? null
+              : rawVal;
+          values.push(val);
+          placeholders.push(`$${pIdx++}`);
+        }
+        rowTuples.push(`(${placeholders.join(",")})`);
+      }
+
+      await pgClient.query(
+        `INSERT INTO office_mirror.${spec.table} (${colList}) VALUES ${rowTuples.join(",")}`,
+        values
+      );
+    }
+  }
+
+  if (!dryRun) {
+    await pgClient.query(
+      `INSERT INTO office_mirror._mirror_meta (id, last_synced_at, source_host, row_counts)
+       VALUES (1, now(), $1, $2::jsonb)
+       ON CONFLICT (id) DO UPDATE SET
+         last_synced_at = EXCLUDED.last_synced_at,
+         source_host = EXCLUDED.source_host,
+         row_counts = EXCLUDED.row_counts`,
+      [os.hostname(), JSON.stringify(counts)]
+    );
+  }
+
+  return counts;
 }
 
 export function deterministicUuid(key: string): string {
@@ -114,6 +338,7 @@ export async function runParishDbMirror(options: {
     registers: { baptism: 0, confirmation: 0, marriage: 0, funeral: 0 },
     receipts: { upserted: 0, voided: 0, skippedZero: 0 },
     ledger: { income: 0, expense: 0 },
+    officeMirrorTables: {},
   };
 
   try {
@@ -493,6 +718,8 @@ export async function runParishDbMirror(options: {
         }
         summary.ledger.expense += 1;
       }
+
+      summary.officeMirrorTables = await syncOfficeMirrorTables(myConn, pgClient, dryRun);
 
       if (!dryRun) await pgClient.query("COMMIT");
     } catch (err) {

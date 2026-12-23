@@ -1,22 +1,39 @@
 "use client";
 
 import {
+  ArrowLeftRight,
+  BookHeart,
+  BookMarked,
   BookOpen,
+  BookText,
   Building2,
   CalendarClock,
-  ChevronDown,
+  CalendarDays,
+  CalendarRange,
   Church,
   Coins,
+  Edit3,
+  FileBarChart,
   FileSpreadsheet,
   HeartHandshake,
+  History,
+  Landmark,
+  Layers,
   LayoutDashboard,
+  ListChecks,
+  MapPin,
   Newspaper,
+  Package,
+  Printer,
   Radio,
+  Receipt,
   RefreshCw,
   ScrollText,
+  Settings,
   ShieldCheck,
   UserCog,
   Users,
+  ChevronDown,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -39,34 +56,53 @@ interface NavItem {
   requiredAny?: string[];
 }
 
+const OFFICE_FINANCE_CAPS = ["finance:reports", "receipts:read", "finance:expenses"];
+const OFFICE_BOOK_CAPS = ["sacraments:register_cert", "sacraments:manage"];
+
 const ADMIN_GROUPS: Array<{ label: string; items: NavItem[] }> = [
   {
     label: "Overview",
     items: [{ href: "/admin", label: "Dashboard", icon: LayoutDashboard }],
   },
   {
-    label: "Finance & Donations",
+    label: "Office Transactions",
     items: [
-      { href: "/admin/giving", label: "Giving & Cash OR", icon: HeartHandshake, requiredAny: ["giving:read"] },
-      { href: "/admin/offertory", label: "Offertory Count", icon: Coins, requiredAny: ["offertory:read"] },
-      {
-        href: "/admin/finance",
-        label: "Finance & Reports",
-        icon: FileSpreadsheet,
-        requiredAny: ["finance:reports", "receipts:read", "finance:expenses"],
-      },
+      { href: "/admin/office/transactions/receipts", label: "Cash Receipts", icon: Receipt, requiredAny: OFFICE_FINANCE_CAPS },
+      { href: "/admin/office/transactions/disbursements", label: "Disbursements", icon: ArrowLeftRight, requiredAny: OFFICE_FINANCE_CAPS },
+      { href: "/admin/office/transactions/edit-amount", label: "Edit Amount", icon: Edit3, requiredAny: OFFICE_FINANCE_CAPS },
+      { href: "/admin/office/transactions/intentions", label: "Print Intention", icon: Printer, requiredAny: OFFICE_FINANCE_CAPS },
     ],
   },
   {
-    label: "Pastoral & Liturgical",
+    label: "Office Reports",
     items: [
-      { href: "/admin/sacraments", label: "Sacraments", icon: ScrollText, requiredAny: ["sacraments:manage"] },
-      {
-        href: "/admin/sacraments/registers",
-        label: "Registers",
-        icon: BookOpen,
-        requiredAny: ["sacraments:register_cert"],
-      },
+      { href: "/admin/office/reports/daily", label: "Daily Report", icon: CalendarDays, requiredAny: OFFICE_FINANCE_CAPS },
+      { href: "/admin/office/reports/monthly", label: "Monthly Report", icon: CalendarRange, requiredAny: OFFICE_FINANCE_CAPS },
+      { href: "/admin/office/reports/history", label: "Transaction History", icon: History, requiredAny: OFFICE_FINANCE_CAPS },
+      { href: "/admin/office/reports/subsidiary", label: "Subsidiary Ledger", icon: Layers, requiredAny: OFFICE_FINANCE_CAPS },
+      { href: "/admin/office/reports/annual", label: "Annual Report", icon: FileBarChart, requiredAny: OFFICE_FINANCE_CAPS },
+      { href: "/admin/office/reports/remittance", label: "Encode Remittance", icon: FileSpreadsheet, requiredAny: OFFICE_FINANCE_CAPS },
+      { href: "/admin/office/reports/curia", label: "Curia Report", icon: Landmark, requiredAny: OFFICE_FINANCE_CAPS },
+    ],
+  },
+  {
+    label: "Sacramental Books",
+    items: [
+      { href: "/admin/office/books/baptism", label: "Liber Baptismorum", icon: BookOpen, requiredAny: OFFICE_BOOK_CAPS },
+      { href: "/admin/office/books/confirmation", label: "Liber Confirmorum", icon: BookMarked, requiredAny: OFFICE_BOOK_CAPS },
+      { href: "/admin/office/books/marriage", label: "Liber Matrimoniorum", icon: BookHeart, requiredAny: OFFICE_BOOK_CAPS },
+      { href: "/admin/office/books/death", label: "Liber Defunctorum", icon: BookText, requiredAny: OFFICE_BOOK_CAPS },
+      { href: "/admin/office/books/bonorum", label: "Index Bonorum", icon: Package, requiredAny: OFFICE_BOOK_CAPS },
+    ],
+  },
+  {
+    label: "Website & Online",
+    items: [
+      { href: "/admin/giving", label: "Giving & Cash OR", icon: HeartHandshake, requiredAny: ["giving:read"] },
+      { href: "/admin/offertory", label: "Offertory Count", icon: Coins, requiredAny: ["offertory:read"] },
+      { href: "/admin/finance", label: "Cloud Finance", icon: FileSpreadsheet, requiredAny: OFFICE_FINANCE_CAPS },
+      { href: "/admin/sacraments", label: "Online Sacraments", icon: ScrollText, requiredAny: ["sacraments:manage"] },
+      { href: "/admin/sacraments/registers", label: "Cloud Registers", icon: BookOpen, requiredAny: ["sacraments:register_cert"] },
       { href: "/admin/masses", label: "Masses & Sheets", icon: CalendarClock, requiredAny: ["masses:read"] },
       { href: "/admin/livestreams", label: "Livestreams", icon: Radio, requiredAny: ["livestream:manage"] },
       { href: "/admin/blogs", label: "Parish Journal", icon: Newspaper, requiredAny: ["blogs:manage"] },
@@ -74,14 +110,14 @@ const ADMIN_GROUPS: Array<{ label: string; items: NavItem[] }> = [
     ],
   },
   {
-    label: "Directory & System",
+    label: "Office Setup & System",
     items: [
-      {
-        href: "/admin/registry",
-        label: "Parishioners",
-        icon: Users,
-        requiredAny: ["registry:read", "registry:own_ministry"],
-      },
+      { href: "/admin/office/parishioners/barangays", label: "Barangays & Zones", icon: MapPin, requiredAny: ["registry:read", "registry:own_ministry"] },
+      { href: "/admin/office/config/parish", label: "Parish Info", icon: Building2, requiredAny: OFFICE_FINANCE_CAPS },
+      { href: "/admin/office/config/schedule", label: "Mass Schedules", icon: CalendarClock, requiredAny: ["masses:read", ...OFFICE_FINANCE_CAPS] },
+      { href: "/admin/office/config/accounts", label: "Chart of Accounts", icon: ListChecks, requiredAny: OFFICE_FINANCE_CAPS },
+      { href: "/admin/office/config/cemeteries", label: "Cemeteries", icon: Settings, requiredAny: OFFICE_BOOK_CAPS },
+      { href: "/admin/registry", label: "Parishioners", icon: Users, requiredAny: ["registry:read", "registry:own_ministry"] },
       { href: "/admin/staff", label: "Staff", icon: UserCog, requiredAny: ["staff:read"] },
       { href: "/admin/priests", label: "Clergy & Priests", icon: Church, requiredAny: ["priests:manage"] },
       { href: "/admin/audit", label: "Audit Logs", icon: ShieldCheck, requiredAny: ["audit:all", "audit:finance"] },
@@ -103,11 +139,14 @@ export function AdminNav({ capabilities }: { capabilities?: readonly string[] })
     ),
   })).filter((group) => group.items.length > 0);
 
-  const isActive = (href: string) =>
-    href === "/admin"
-      ? pathname === "/admin"
-      : pathname === href ||
-        (href !== "/admin/sacraments" && pathname.startsWith(`${href}/`));
+  const isActive = (href: string) => {
+    if (href === "/admin") return pathname === "/admin";
+    if (href.startsWith("/admin/office/")) return pathname === href;
+    return (
+      pathname === href ||
+      (href !== "/admin/sacraments" && pathname.startsWith(`${href}/`))
+    );
+  };
 
   const allVisibleItems = visibleGroups.flatMap((g) => g.items);
   const activeHref = allVisibleItems.find((item) => isActive(item.href))?.href ?? "/admin";
@@ -137,7 +176,7 @@ export function AdminNav({ capabilities }: { capabilities?: readonly string[] })
               onClick={onSelect}
               aria-current={item.href === activeHref ? "page" : undefined}
               className={cn(
-                "w-full justify-start rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors",
+                "w-full justify-start rounded-xl px-3.5 py-2 text-sm font-medium transition-colors",
                 active ? "text-walnut-ink" : "text-ink hover:bg-paper hover:text-umber"
               )}
             >
@@ -146,7 +185,7 @@ export function AdminNav({ capabilities }: { capabilities?: readonly string[] })
               ) : (
                 <Icon className="h-4 w-4 shrink-0 opacity-85" aria-hidden="true" />
               )}
-              <span>{item.label}</span>
+              <span className="truncate">{item.label}</span>
             </Link>
           );
         })}
@@ -181,10 +220,12 @@ export function AdminNav({ capabilities }: { capabilities?: readonly string[] })
         </Disclosure>
       </div>
 
-      <nav aria-label="Admin navigation" className="hidden space-y-6 lg:block">
+      <nav aria-label="Admin navigation" className="hidden space-y-5 lg:block">
         {visibleGroups.map((group) => (
-          <div key={group.label} className="space-y-1.5">
-            <div className="px-3 text-xs font-semibold text-muted-stone">{group.label}</div>
+          <div key={group.label} className="space-y-1">
+            <div className="px-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-stone">
+              {group.label}
+            </div>
             {renderGroupLinks(group.items)}
           </div>
         ))}

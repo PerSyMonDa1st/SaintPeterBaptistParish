@@ -1,8 +1,9 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import { getCurrentStaffUser } from "@/lib/auth/session";
 import { getEnv } from "@/lib/env";
-import { queryRows } from "./db";
+import { isOfficeMirrorMode, queryRows } from "./db";
 
 export const OFFICE_SESSION_COOKIE = "spbp_office_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 12; // 12 hours
@@ -14,6 +15,7 @@ export interface OfficeUser {
   fullName: string;
   position: string;
   approved: number;
+  readOnly?: boolean;
 }
 
 interface SessionPayload {
@@ -70,6 +72,37 @@ export function verifyOfficeSessionToken(token: string | undefined | null): Sess
 }
 
 export async function getCurrentOfficeUser(): Promise<OfficeUser | null> {
+  if (isOfficeMirrorMode()) {
+    try {
+      const staff = await getCurrentStaffUser();
+      if (!staff) return null;
+      let parCode = "spbp";
+      try {
+        const rows = await queryRows<{ parCode: string }>(
+          "SELECT parCode FROM tblparishsettings LIMIT 1"
+        );
+        if (rows[0]?.parCode) parCode = rows[0].parCode;
+      } catch {
+        // Mirror may not be initialized or synced yet; fall back to default parish code
+      }
+      const position =
+        staff.role === "SUPER_ADMIN" || staff.role === "PARISH_PRIEST"
+          ? "Parish Priest"
+          : "Secretary";
+      return {
+        userID: 0,
+        parCode,
+        username: staff.email,
+        fullName: staff.fullName,
+        position,
+        approved: 1,
+        readOnly: true,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   try {
     const store = await cookies();
     const token = store.get(OFFICE_SESSION_COOKIE)?.value;

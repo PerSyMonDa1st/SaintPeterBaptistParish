@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { getEnv } from "@/lib/env";
-import { getOfficeErrorStatus, queryRows } from "@/lib/office/db";
+import {
+  getOfficeErrorStatus,
+  getOfficeMirrorMeta,
+  isOfficeMirrorMode,
+  queryRows,
+} from "@/lib/office/db";
 import { requireOfficeUser } from "@/lib/office/session";
 
 export async function GET() {
@@ -16,6 +21,8 @@ export async function GET() {
         "SELECT DATE_FORMAT(date, '%M %d, %Y - %h:%i %p') AS formatted FROM tblbackup ORDER BY id DESC LIMIT 1"
       ),
     ]);
+    const readOnly = isOfficeMirrorMode();
+    const mirrorMeta = readOnly ? await getOfficeMirrorMeta() : null;
     return NextResponse.json({
       user: auth.user,
       parishSettings: settingsRows[0] ?? null,
@@ -24,6 +31,8 @@ export async function GET() {
       schedules,
       lastBackup: backupRows[0]?.formatted ?? null,
       oldGuiUrl: getEnv().OLD_GUI_URL,
+      readOnly,
+      mirrorMeta,
     });
   } catch (err) {
     return NextResponse.json(

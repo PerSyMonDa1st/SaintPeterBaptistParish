@@ -50,16 +50,16 @@ export default async function OfficeLayout({ children }: { children: React.React
               </p>
               <div className="mt-6 flex flex-wrap justify-center gap-3">
                 <Link
-                  href="/admin"
+                  href="/admin/office/transactions/receipts"
                   className="rounded-xl bg-umber px-5 py-2.5 text-sm font-semibold text-walnut-ink transition-colors hover:bg-umber-hover"
                 >
-                  Open Cloud Admin Portal
+                  Open Mirrored Office Portal
                 </Link>
                 <Link
-                  href="/"
+                  href="/admin"
                   className="rounded-xl border border-chiseled bg-paper px-5 py-2.5 text-sm font-semibold text-ink transition-colors hover:bg-travertine"
                 >
-                  Public Website
+                  Cloud Admin Dashboard
                 </Link>
               </div>
             </section>

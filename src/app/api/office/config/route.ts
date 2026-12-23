@@ -4,7 +4,13 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { NextRequest, NextResponse } from "next/server";
 import { getEnv } from "@/lib/env";
-import { execSql, getOfficeErrorStatus, queryRows } from "@/lib/office/db";
+import {
+  execSql,
+  getOfficeErrorStatus,
+  isOfficeMirrorMode,
+  OfficeReadOnlyError,
+  queryRows,
+} from "@/lib/office/db";
 import { requireOfficeUser } from "@/lib/office/session";
 import { md5Hex } from "@/lib/office/hash";
 import { parseMoneyInput, toManilaDateMMDDYYYY } from "@/lib/office/utils";
@@ -176,6 +182,9 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "backup") {
+      if (isOfficeMirrorMode()) {
+        throw new OfficeReadOnlyError();
+      }
       const env = getEnv();
       const dbUrl = new URL(env.PARISHDB_URL ?? "mysql://root@127.0.0.1:3306/parishdb");
       const dbName = dbUrl.pathname.replace(/^\//, "") || "parishdb";

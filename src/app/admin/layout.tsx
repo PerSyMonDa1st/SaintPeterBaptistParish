@@ -83,7 +83,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   return (
     <DocumentShell lang="en">
       <div className="min-h-screen bg-limestone text-ink lg:flex">
-      <aside className="border-b border-chiseled bg-travertine p-5 lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-72 lg:shrink-0 lg:flex-col lg:justify-between lg:overflow-y-auto lg:border-b-0 lg:border-r lg:p-6">
+      <aside className="office-no-print border-b border-chiseled bg-travertine p-5 lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-72 lg:shrink-0 lg:flex-col lg:justify-between lg:overflow-y-auto lg:border-b-0 lg:border-r lg:p-6">
         <div className="space-y-6">
           <div className="flex items-center justify-between gap-2 lg:block">
             <Link href="/admin" className="flex items-center gap-3 text-umber">
@@ -112,8 +112,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 border-b border-chiseled bg-paper">
-          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-3.5 sm:px-8">
+        <header className="office-no-print sticky top-0 z-20 border-b border-chiseled bg-paper">
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-5 py-3.5 sm:px-8">
             <div className="flex flex-wrap items-center gap-2.5 text-xs">
               <StaffAvatar
                 fullName={user.fullName}
@@ -155,7 +155,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             ministryName: user.ministryName,
           }}
         >
-          <main className="mx-auto w-full max-w-6xl flex-1 px-5 py-8 sm:px-8">{children}</main>
+          <main className="mx-auto w-full max-w-[1440px] flex-1 px-5 py-8 sm:px-8">{children}</main>
         </AdminSessionProvider>
       </div>
       </div>

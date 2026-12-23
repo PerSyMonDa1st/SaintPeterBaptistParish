@@ -2,6 +2,7 @@
 
 import { Plus, Printer, Search, Trash2, X } from "lucide-react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatPeso, toManilaDateYYYYMMDD } from "@/lib/office/utils";
 
@@ -76,6 +77,10 @@ function slotsForDate(isoDate: string, schedules: SchedRow[]): string[] {
 }
 
 export default function OfficeCashReceiptsPage() {
+  const pathname = usePathname();
+  const editAmountHref = pathname?.startsWith("/admin/office")
+    ? "/admin/office/transactions/edit-amount"
+    : "/office/transactions/edit-amount";
   const [parName, setParName] = useState("San Pedro Bautista Parish");
   const [parAdd, setParAdd] = useState("");
   const [parCode, setParCode] = useState("spbp");
@@ -849,7 +854,7 @@ export default function OfficeCashReceiptsPage() {
             )}
             <div className="mt-5 border-t border-parchment pt-4">
               <Link
-                href="/office/transactions/edit-amount"
+                href={editAmountHref}
                 className="inline-flex w-full items-center justify-center rounded-xl bg-umber px-4 py-2 text-xs font-semibold text-walnut-ink hover:bg-umber-hover"
               >
                 Open Edit Amount Tool

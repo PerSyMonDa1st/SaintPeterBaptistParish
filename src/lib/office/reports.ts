@@ -65,7 +65,7 @@ export async function getDailyReport(
 ) {
   const mmddyyyy = isoToMmddyyyy(isoDate);
   const parish = await getParishHeader(parCode);
-  const filterByUser = scope === "inc" || scope === "dis" || scope === "both";
+  const filterByUser = userID > 0 && (scope === "inc" || scope === "dis" || scope === "both");
   const includeInc = scope !== "dis";
   const includeDis = scope !== "inc";
 
