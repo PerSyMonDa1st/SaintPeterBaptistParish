@@ -8,6 +8,7 @@ const BOOK_CONFIG = {
     table: "baptism",
     searchCols: ["fullName", "father", "mother", "remarks"],
     orderCol: "fullName",
+    dateCol: "bapdate",
     columns: [
       "parishname",
       "parishadd",
@@ -31,6 +32,7 @@ const BOOK_CONFIG = {
     table: "confirmation",
     searchCols: ["fullName", "father", "mother", "remarks"],
     orderCol: "fullName",
+    dateCol: "confirmDate",
     columns: [
       "parishname",
       "parishadd",
@@ -52,6 +54,7 @@ const BOOK_CONFIG = {
     table: "marriage",
     searchCols: ["groom", "bride", "groomFather", "brideFather", "remarks"],
     orderCol: "marriageDate",
+    dateCol: "marriageDate",
     columns: [
       "parishname",
       "parishadd",
@@ -78,6 +81,7 @@ const BOOK_CONFIG = {
     table: "death",
     searchCols: ["fullName", "father", "mother", "cemetery", "remarks"],
     orderCol: "fullName",
+    dateCol: "deathDate",
     columns: [
       "parishname",
       "parishadd",
@@ -184,23 +188,61 @@ export async function GET(
     }
 
     const q = (sp.get("q") ?? "").trim();
-    const countRows = await queryRows<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM \`${cfg.table}\``);
+    const yearFilter = (sp.get("year") ?? "").trim();
+    const bookNoFilter = (sp.get("bookNo") ?? "").trim();
+    const ministerFilter = (sp.get("minister") ?? "").trim();
+    const cemeteryFilter = (sp.get("cemetery") ?? "").trim();
+
+    const [countRows, yearRows, bookNoRows, ministerRows] = await Promise.all([
+      queryRows<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM \`${cfg.table}\``),
+      queryRows<{ yr: string }>(
+        `SELECT DISTINCT SUBSTRING(\`${cfg.dateCol}\`, 1, 4) AS yr
+         FROM \`${cfg.table}\`
+         WHERE \`${cfg.dateCol}\` IS NOT NULL AND \`${cfg.dateCol}\` != '' AND SUBSTRING(\`${cfg.dateCol}\`, 1, 4) != '0000'
+         ORDER BY yr DESC`
+      ),
+      queryRows<{ bno: number }>(
+        `SELECT DISTINCT reg_no AS bno FROM \`${cfg.table}\` WHERE reg_no IS NOT NULL AND reg_no > 0 ORDER BY reg_no ASC`
+      ),
+      book === "death"
+        ? Promise.resolve([] as Array<{ mname: string }>)
+        : queryRows<{ mname: string }>(
+            `SELECT DISTINCT minister AS mname FROM \`${cfg.table}\` WHERE minister IS NOT NULL AND minister != '' ORDER BY minister ASC`
+          ),
+    ]);
     const totalCount = Number(countRows[0]?.cnt ?? 0);
 
-    let records: unknown[];
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+
     if (q) {
       const like = `%${q}%`;
-      const whereClause = cfg.searchCols.map((c) => `COALESCE(\`${c}\`,'') LIKE ?`).join(" OR ");
-      const params = cfg.searchCols.map(() => like);
-      records = await queryRows(
-        `SELECT * FROM \`${cfg.table}\` WHERE ${whereClause} ORDER BY \`${cfg.orderCol}\` ASC LIMIT 80`,
-        params
-      );
-    } else {
-      records = await queryRows(
-        `SELECT * FROM \`${cfg.table}\` ORDER BY id DESC LIMIT 60`
-      );
+      conditions.push(`(${cfg.searchCols.map((c) => `COALESCE(\`${c}\`,'') LIKE ?`).join(" OR ")})`);
+      for (let i = 0; i < cfg.searchCols.length; i++) params.push(like);
     }
+    if (/^\d{4}$/.test(yearFilter)) {
+      conditions.push(`COALESCE(\`${cfg.dateCol}\`,'') LIKE ?`);
+      params.push(`${yearFilter}-%`);
+    }
+    if (/^\d+$/.test(bookNoFilter) && Number(bookNoFilter) > 0) {
+      conditions.push("reg_no = ?");
+      params.push(Number(bookNoFilter));
+    }
+    if (book !== "death" && ministerFilter) {
+      conditions.push("COALESCE(minister,'') LIKE ?");
+      params.push(`%${ministerFilter}%`);
+    }
+    if (book === "death" && cemeteryFilter) {
+      conditions.push("COALESCE(cemetery,'') LIKE ?");
+      params.push(`%${cemeteryFilter}%`);
+    }
+
+    const records = conditions.length > 0
+      ? await queryRows(
+          `SELECT * FROM \`${cfg.table}\` WHERE ${conditions.join(" AND ")} ORDER BY \`${cfg.orderCol}\` ASC LIMIT 120`,
+          params
+        )
+      : await queryRows(`SELECT * FROM \`${cfg.table}\` ORDER BY id DESC LIMIT 60`);
 
     return NextResponse.json({
       book,
@@ -209,6 +251,11 @@ export async function GET(
       parish: s ?? null,
       signatories,
       cemeteries,
+      filterOptions: {
+        years: yearRows.map((r) => String(r.yr)).filter((y) => /^\d{4}$/.test(y)),
+        bookNumbers: bookNoRows.map((r) => Number(r.bno)).filter((n) => Number.isFinite(n) && n > 0),
+        ministers: ministerRows.map((r) => String(r.mname)).filter(Boolean),
+      },
       canDelete: cfg.canDelete,
     });
   } catch (err) {
