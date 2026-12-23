@@ -33,6 +33,8 @@ export default function OfficeReportsPage() {
   const [year, setYear] = useState(toManilaMonthYYYYMM().slice(0, 4));
   const [dailyScope, setDailyScope] = useState<"inc" | "dis" | "both" | "conso" | "all">("inc");
   const [historyMode, setHistoryMode] = useState<"day" | "month">("day");
+  const [historyType, setHistoryType] = useState<"ALL" | "AR" | "CV">("ALL");
+  const [historyQuery, setHistoryQuery] = useState("");
   const [subCat, setSubCat] = useState<"inc" | "dis">("inc");
   const [subCode, setSubCode] = useState("");
   const [subItemId, setSubItemId] = useState("");
@@ -229,25 +231,57 @@ export default function OfficeReportsPage() {
         )}
 
         {reportType === "history" && (
-          <div className="flex gap-1.5">
-            <button
-              type="button"
-              onClick={() => setHistoryMode("day")}
-              className={`rounded-xl px-3 py-2 text-xs font-semibold ${
-                historyMode === "day" ? "bg-umber text-walnut-ink" : "border border-chiseled"
-              }`}
-            >
-              Per Day
-            </button>
-            <button
-              type="button"
-              onClick={() => setHistoryMode("month")}
-              className={`rounded-xl px-3 py-2 text-xs font-semibold ${
-                historyMode === "month" ? "bg-umber text-walnut-ink" : "border border-chiseled"
-              }`}
-            >
-              Entire Month
-            </button>
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => setHistoryMode("day")}
+                className={`rounded-xl px-3 py-2 text-xs font-semibold ${
+                  historyMode === "day" ? "bg-umber text-walnut-ink" : "border border-chiseled"
+                }`}
+              >
+                Per Day
+              </button>
+              <button
+                type="button"
+                onClick={() => setHistoryMode("month")}
+                className={`rounded-xl px-3 py-2 text-xs font-semibold ${
+                  historyMode === "month" ? "bg-umber text-walnut-ink" : "border border-chiseled"
+                }`}
+              >
+                Entire Month
+              </button>
+            </div>
+            <div className="flex gap-1 rounded-xl border border-chiseled bg-travertine p-1">
+              {(
+                [
+                  ["ALL", "All"],
+                  ["AR", "AR Receipts"],
+                  ["CV", "CV Vouchers"],
+                ] as const
+              ).map(([k, lbl]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setHistoryType(k)}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                    historyType === k
+                      ? "bg-paper text-umber shadow-xs"
+                      : "text-ink-secondary hover:text-ink"
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+            <input
+              type="search"
+              aria-label="Filter history entries"
+              value={historyQuery}
+              onChange={(e) => setHistoryQuery(e.target.value)}
+              placeholder="Filter ref, donor/payee, particulars..."
+              className="min-w-[210px] rounded-xl border border-chiseled px-3 py-1.5 text-sm text-ink"
+            />
           </div>
         )}
 
@@ -493,40 +527,79 @@ export default function OfficeReportsPage() {
               </div>
             )}
 
-            {reportType === "history" && (
-              <div className="overflow-x-auto rounded-xl border border-chiseled">
-                <table className="w-full text-xs">
-                  <thead className="bg-parchment">
-                    <tr>
-                      <th className="px-3 py-2 text-left">Type</th>
-                      <th className="px-3 py-2 text-left">Date</th>
-                      <th className="px-3 py-2 text-left">Reference</th>
-                      <th className="px-3 py-2 text-left">Donor / Payee</th>
-                      <th className="px-3 py-2 text-left">Particulars</th>
-                      <th className="px-3 py-2 text-right">Amount</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-parchment">
-                    {data.entries.map((e: AnyReport) => (
-                      <tr key={`${e.kind}-${e.id}`}>
-                        <td className="px-3 py-2 font-semibold">{e.kind}</td>
-                        <td className="px-3 py-2 tabular-nums">{e.date}</td>
-                        <td className="px-3 py-2 tabular-nums">{e.ref}</td>
-                        <td className="px-3 py-2">{e.party}</td>
-                        <td className="px-3 py-2 text-muted-stone">{e.particulars}</td>
-                        <td
-                          className={`px-3 py-2 text-right tabular-nums font-medium ${
-                            e.kind === "AR" ? "text-olive" : "text-crimson-deep"
-                          }`}
-                        >
-                          {formatPeso(e.amount)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+            {reportType === "history" && (() => {
+              const hq = historyQuery.trim().toLowerCase();
+              const filtered = (data.entries as AnyReport[]).filter((e: AnyReport) => {
+                if (historyType !== "ALL" && e.kind !== historyType) return false;
+                if (!hq) return true;
+                return (
+                  String(e.ref ?? "").toLowerCase().includes(hq) ||
+                  String(e.party ?? "").toLowerCase().includes(hq) ||
+                  String(e.particulars ?? "").toLowerCase().includes(hq)
+                );
+              });
+              return (
+                <div className="space-y-2">
+                  {(historyType !== "ALL" || hq) && (
+                    <div className="office-no-print flex items-center justify-between text-xs text-muted-stone">
+                      <span>
+                        Showing {filtered.length} of {data.entries.length} entries
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHistoryType("ALL");
+                          setHistoryQuery("");
+                        }}
+                        className="font-semibold text-umber hover:underline"
+                      >
+                        Clear filter
+                      </button>
+                    </div>
+                  )}
+                  <div className="overflow-x-auto rounded-xl border border-chiseled">
+                    <table className="w-full text-xs">
+                      <thead className="bg-parchment">
+                        <tr>
+                          <th className="px-3 py-2 text-left">Type</th>
+                          <th className="px-3 py-2 text-left">Date</th>
+                          <th className="px-3 py-2 text-left">Reference</th>
+                          <th className="px-3 py-2 text-left">Donor / Payee</th>
+                          <th className="px-3 py-2 text-left">Particulars</th>
+                          <th className="px-3 py-2 text-right">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-parchment">
+                        {filtered.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="px-3 py-6 text-center text-muted-stone">
+                              No entries match your filter.
+                            </td>
+                          </tr>
+                        ) : (
+                          filtered.map((e: AnyReport) => (
+                            <tr key={`${e.kind}-${e.id}`}>
+                              <td className="px-3 py-2 font-semibold">{e.kind}</td>
+                              <td className="px-3 py-2 tabular-nums">{e.date}</td>
+                              <td className="px-3 py-2 tabular-nums">{e.ref}</td>
+                              <td className="px-3 py-2">{e.party}</td>
+                              <td className="px-3 py-2 text-muted-stone">{e.particulars}</td>
+                              <td
+                                className={`px-3 py-2 text-right tabular-nums font-medium ${
+                                  e.kind === "AR" ? "text-olive" : "text-crimson-deep"
+                                }`}
+                              >
+                                {formatPeso(e.amount)}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
 
             {reportType === "subsidiary" && (
               <div className="overflow-x-auto rounded-xl border border-chiseled">

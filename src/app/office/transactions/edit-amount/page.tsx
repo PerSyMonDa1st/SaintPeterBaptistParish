@@ -1,7 +1,7 @@
 "use client";
 
 import { Ban, Printer, Search } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { formatPeso, mmddyyyyToIso } from "@/lib/office/utils";
 
 interface SearchResult {
@@ -32,21 +32,52 @@ interface ReceiptDetail {
 
 export default function OfficeEditAmountPage() {
   const [query, setQuery] = useState("");
+  const [monthFilter, setMonthFilter] = useState("");
+  const [codeFilter, setCodeFilter] = useState("");
+  const [incCodes, setIncCodes] = useState<Array<{ code: string; codeName: string }>>([]);
   const [results, setResults] = useState<SearchResult[]>([]);
   const [selected, setSelected] = useState<ReceiptDetail | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const handleSearch = async (e?: React.FormEvent) => {
-    e?.preventDefault();
+  useEffect(() => {
+    fetch("/api/office/bootstrap")
+      .then((r) => r.json())
+      .then((b) => {
+        const codes = Array.isArray(b.codes) ? b.codes : [];
+        setIncCodes(codes.filter((c: { category?: string }) => c.category === "inc"));
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const runSearch = useCallback(async (q: string, m: string, c: string) => {
     setError(null);
-    const res = await fetch(`/api/office/receipts?search=${encodeURIComponent(query)}`);
+    const qs = new URLSearchParams({ search: q });
+    if (m) qs.set("month", m);
+    if (c) qs.set("code", c);
+    const res = await fetch(`/api/office/receipts?${qs.toString()}`);
     const data = await res.json();
     if (!res.ok) {
       setError(data.error || "Search failed.");
       return;
     }
     setResults(data.results || []);
+  }, []);
+
+  useEffect(() => {
+    runSearch("", monthFilter, codeFilter);
+  }, [monthFilter, codeFilter, runSearch]);
+
+  const handleSearch = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    await runSearch(query, monthFilter, codeFilter);
+  };
+
+  const clearFilters = () => {
+    setQuery("");
+    setMonthFilter("");
+    setCodeFilter("");
+    runSearch("", "", "");
   };
 
   const openReceipt = async (id: number) => {
@@ -103,9 +134,9 @@ export default function OfficeEditAmountPage() {
 
       <form
         onSubmit={handleSearch}
-        className="flex flex-wrap gap-3 rounded-2xl border border-chiseled bg-paper p-4 shadow-xs"
+        className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-chiseled bg-paper p-4 shadow-xs"
       >
-        <div className="relative flex-1 min-w-[240px]">
+        <div className="relative flex-1 min-w-[220px]">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ash-stone" />
           <input
             value={query}
@@ -114,12 +145,41 @@ export default function OfficeEditAmountPage() {
             className="w-full rounded-xl border border-chiseled py-2.5 pl-9 pr-3 text-sm"
           />
         </div>
+        <input
+          type="month"
+          aria-label="Filter by month"
+          value={monthFilter}
+          onChange={(e) => setMonthFilter(e.target.value)}
+          className="rounded-xl border border-chiseled bg-paper px-3 py-2.5 text-sm text-ink"
+        />
+        <select
+          aria-label="Filter by account code"
+          value={codeFilter}
+          onChange={(e) => setCodeFilter(e.target.value)}
+          className="max-w-[220px] rounded-xl border border-chiseled bg-paper px-3 py-2.5 text-sm text-ink"
+        >
+          <option value="">All Codes</option>
+          {incCodes.map((c) => (
+            <option key={c.code} value={c.code}>
+              {c.code} · {c.codeName}
+            </option>
+          ))}
+        </select>
         <button
           type="submit"
           className="rounded-xl bg-umber px-5 py-2.5 text-sm font-semibold text-walnut-ink hover:bg-umber-hover"
         >
           Search
         </button>
+        {(query || monthFilter || codeFilter) && (
+          <button
+            type="button"
+            onClick={clearFilters}
+            className="rounded-xl border border-chiseled px-4 py-2.5 text-sm font-semibold text-umber hover:bg-travertine"
+          >
+            Clear
+          </button>
+        )}
       </form>
 
       <div className="grid gap-6 lg:grid-cols-3">

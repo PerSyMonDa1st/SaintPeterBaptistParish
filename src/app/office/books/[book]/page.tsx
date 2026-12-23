@@ -122,6 +122,15 @@ export default function OfficeBooksPage() {
   const [canDelete, setCanDelete] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [yearFilter, setYearFilter] = useState("");
+  const [bookNoFilter, setBookNoFilter] = useState("");
+  const [ministerFilter, setMinisterFilter] = useState("");
+  const [cemeteryFilter, setCemeteryFilter] = useState("");
+  const [filterOptions, setFilterOptions] = useState<{
+    years: string[];
+    bookNumbers: number[];
+    ministers: string[];
+  }>({ years: [], bookNumbers: [], ministers: [] });
   const [selected, setSelected] = useState<BookRecord | null>(null);
   const [editing, setEditing] = useState(false);
   const [addingNew, setAddingNew] = useState(false);
@@ -134,10 +143,19 @@ export default function OfficeBooksPage() {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(
-    async (q = "") => {
+    async (
+      q = "",
+      opts?: { year?: string; bookNo?: string; minister?: string; cemetery?: string }
+    ) => {
       setError(null);
       try {
-        const res = await fetch(`/api/office/books/${bookKey}?q=${encodeURIComponent(q)}`);
+        const qs = new URLSearchParams();
+        if (q) qs.set("q", q);
+        if (opts?.year) qs.set("year", opts.year);
+        if (opts?.bookNo) qs.set("bookNo", opts.bookNo);
+        if (opts?.minister) qs.set("minister", opts.minister);
+        if (opts?.cemetery) qs.set("cemetery", opts.cemetery);
+        const res = await fetch(`/api/office/books/${bookKey}?${qs.toString()}`);
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Failed loading records.");
         setRecords(data.records || []);
@@ -148,6 +166,7 @@ export default function OfficeBooksPage() {
         setSignatories(sigs);
         setSignatory((prev) => prev || sigs[0] || "Parish Priest");
         setCemeteries(data.cemeteries || []);
+        if (data.filterOptions) setFilterOptions(data.filterOptions);
         setCanDelete(Boolean(data.canDelete));
         if (!addingNew && data.records?.length > 0) {
           setSelected((prev) => {
@@ -167,15 +186,35 @@ export default function OfficeBooksPage() {
     setAddingNew(false);
     setEditing(false);
     setSearchQuery("");
-    load("");
-  }, [bookKey, load]);
+    setYearFilter("");
+    setBookNoFilter("");
+    setMinisterFilter("");
+    setCemeteryFilter("");
+  }, [bookKey]);
 
   useEffect(() => {
     const t = setTimeout(() => {
-      load(searchQuery);
-    }, 220);
+      load(searchQuery, {
+        year: yearFilter,
+        bookNo: bookNoFilter,
+        minister: ministerFilter,
+        cemetery: cemeteryFilter,
+      });
+    }, 200);
     return () => clearTimeout(t);
-  }, [searchQuery, load]);
+  }, [searchQuery, yearFilter, bookNoFilter, ministerFilter, cemeteryFilter, load]);
+
+  const hasActiveFilter = Boolean(
+    searchQuery || yearFilter || bookNoFilter || ministerFilter || cemeteryFilter
+  );
+
+  const clearFilters = () => {
+    setSearchQuery("");
+    setYearFilter("");
+    setBookNoFilter("");
+    setMinisterFilter("");
+    setCemeteryFilter("");
+  };
 
   const startAddNew = () => {
     setAddingNew(true);
@@ -266,7 +305,7 @@ export default function OfficeBooksPage() {
             {meta.title}
           </h1>
           <p className="mt-1 text-sm text-muted-stone">
-            {meta.subtitle} · {totalCount} Records
+            {meta.subtitle} · Showing {records.length} of {totalCount} Records
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -309,14 +348,82 @@ export default function OfficeBooksPage() {
         </div>
       )}
 
-      <div className="office-no-print relative rounded-2xl border border-chiseled bg-paper p-3 shadow-xs">
-        <Search className="pointer-events-none absolute left-6 top-1/2 h-4 w-4 -translate-y-1/2 text-ash-stone" />
-        <input
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search by full name, parents, or remarks..."
-          className="w-full rounded-xl border border-transparent py-1.5 pl-9 pr-4 text-sm focus:border-umber"
-        />
+      <div className="office-no-print space-y-3 rounded-2xl border border-chiseled bg-paper p-3 shadow-xs">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ash-stone" />
+          <input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search by full name, parents, or remarks..."
+            className="w-full rounded-xl border border-chiseled/70 py-2 pl-9 pr-4 text-sm focus:border-umber"
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Filter by year"
+            value={yearFilter}
+            onChange={(e) => setYearFilter(e.target.value)}
+            className="rounded-xl border border-chiseled bg-paper px-3 py-1.5 text-xs font-medium text-ink"
+          >
+            <option value="">All Years</option>
+            {filterOptions.years.map((y) => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by book number"
+            value={bookNoFilter}
+            onChange={(e) => setBookNoFilter(e.target.value)}
+            className="rounded-xl border border-chiseled bg-paper px-3 py-1.5 text-xs font-medium text-ink"
+          >
+            <option value="">All Books</option>
+            {filterOptions.bookNumbers.map((b) => (
+              <option key={b} value={String(b)}>
+                Book {b}
+              </option>
+            ))}
+          </select>
+          {bookKey === "death" ? (
+            <select
+              aria-label="Filter by cemetery"
+              value={cemeteryFilter}
+              onChange={(e) => setCemeteryFilter(e.target.value)}
+              className="rounded-xl border border-chiseled bg-paper px-3 py-1.5 text-xs font-medium text-ink"
+            >
+              <option value="">All Cemeteries</option>
+              {cemeteries.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <select
+              aria-label="Filter by minister"
+              value={ministerFilter}
+              onChange={(e) => setMinisterFilter(e.target.value)}
+              className="max-w-[240px] rounded-xl border border-chiseled bg-paper px-3 py-1.5 text-xs font-medium text-ink"
+            >
+              <option value="">All Ministers</option>
+              {filterOptions.ministers.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          )}
+          {hasActiveFilter && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="rounded-xl border border-chiseled px-3 py-1.5 text-xs font-semibold text-umber hover:bg-travertine"
+            >
+              Clear Filters
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[340px_1fr]">

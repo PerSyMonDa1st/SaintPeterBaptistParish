@@ -105,25 +105,39 @@ export async function GET(req: NextRequest) {
     const search = sp.get("search");
     if (search !== null) {
       const raw = search.trim();
-      const numMatch = /^\d+$/.test(raw) ? Number(raw) : null;
-      const like = `%${raw}%`;
-      const rows = numMatch !== null
-        ? await queryRows(
-            `SELECT u.ID, u.date, u.receipt, u.donor, COALESCE(SUM(i.amount),0) AS total
-             FROM usedreceipt u LEFT JOIN tblincome i ON i.usedreceiptID = u.ID
-             WHERE u.parCode = ? AND u.receipt > 0 AND (u.receipt = ? OR u.donor LIKE ?)
-             GROUP BY u.ID, u.date, u.receipt, u.donor
-             ORDER BY u.receipt DESC LIMIT 40`,
-            [user.parCode, numMatch, like]
-          )
-        : await queryRows(
-            `SELECT u.ID, u.date, u.receipt, u.donor, COALESCE(SUM(i.amount),0) AS total
-             FROM usedreceipt u LEFT JOIN tblincome i ON i.usedreceiptID = u.ID
-             WHERE u.parCode = ? AND u.receipt > 0 AND (u.donor LIKE ? OR u.date LIKE ? OR i.particulars LIKE ?)
-             GROUP BY u.ID, u.date, u.receipt, u.donor
-             ORDER BY u.receipt DESC LIMIT 40`,
-            [user.parCode, like, like, like]
-          );
+      const monthParam = (sp.get("month") ?? "").trim();
+      const codeParam = (sp.get("code") ?? "").trim();
+      const conditions: string[] = ["u.parCode = ?", "u.receipt > 0"];
+      const params: unknown[] = [user.parCode];
+
+      if (/^\d{4}-\d{2}$/.test(monthParam)) {
+        const [yy, mm] = monthParam.split("-");
+        conditions.push("u.date LIKE ?");
+        params.push(`${mm}-%-${yy}`);
+      }
+      if (codeParam) {
+        conditions.push("i.code = ?");
+        params.push(codeParam);
+      }
+      if (raw) {
+        const like = `%${raw}%`;
+        if (/^\d+$/.test(raw)) {
+          conditions.push("(u.receipt = ? OR u.donor LIKE ?)");
+          params.push(Number(raw), like);
+        } else {
+          conditions.push("(u.donor LIKE ? OR u.date LIKE ? OR i.particulars LIKE ?)");
+          params.push(like, like, like);
+        }
+      }
+
+      const rows = await queryRows(
+        `SELECT u.ID, u.date, u.receipt, u.donor, COALESCE(SUM(i.amount),0) AS total
+         FROM usedreceipt u LEFT JOIN tblincome i ON i.usedreceiptID = u.ID
+         WHERE ${conditions.join(" AND ")}
+         GROUP BY u.ID, u.date, u.receipt, u.donor
+         ORDER BY u.receipt DESC LIMIT 60`,
+        params
+      );
       return NextResponse.json({ results: rows });
     }
 
