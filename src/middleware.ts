@@ -53,12 +53,18 @@ export function middleware(req: NextRequest) {
 
   const isRateLimitedRoute =
     path === "/api/admin/auth/login" ||
+    path === "/api/office/auth/login" ||
     path.startsWith("/api/public/track/") ||
     path.startsWith("/api/public/verify/") ||
     (path.startsWith("/api/public/") && method !== "GET");
 
   if (isRateLimitedRoute) {
-    const limit = path === "/api/admin/auth/login" ? 15 : isSessionCreateRoute ? 10 : 60;
+    const limit =
+      path === "/api/admin/auth/login" || path === "/api/office/auth/login"
+        ? 15
+        : isSessionCreateRoute
+          ? 10
+          : 60;
     const rateKey = isSessionCreateRoute
       ? `${ip}:/api/public/session-create`
       : `${ip}:${path.split("/").slice(0, 4).join("/")}`;
@@ -82,6 +88,23 @@ export function middleware(req: NextRequest) {
       if (path !== "/admin" || req.nextUrl.search) {
         loginUrl.searchParams.set("next", `${path}${req.nextUrl.search}`);
       }
+      return applySecurityHeaders(NextResponse.redirect(loginUrl, 307), req);
+    }
+
+    const requestHeaders = new Headers(req.headers);
+    requestHeaders.set("x-pathname", path);
+    if (req.nextUrl.search) {
+      requestHeaders.set("x-search", req.nextUrl.search);
+    }
+    return applySecurityHeaders(NextResponse.next({ request: { headers: requestHeaders } }), req);
+  }
+
+  const isOfficeRoute = path === "/office" || path.startsWith("/office/");
+  if (isOfficeRoute) {
+    const hasParishDb = Boolean(process.env.PARISHDB_URL?.trim());
+    const isProtectedOfficePage = hasParishDb && path !== "/office/login";
+    if (isProtectedOfficePage && !req.cookies.get("spbp_office_session")?.value) {
+      const loginUrl = new URL("/office/login", req.url);
       return applySecurityHeaders(NextResponse.redirect(loginUrl, 307), req);
     }
 
