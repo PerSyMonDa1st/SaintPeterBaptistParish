@@ -30,10 +30,15 @@ interface ReceiptDetail {
   total: number;
 }
 
+const RECEIPT_PAGE_SIZE = 60;
+
 export default function OfficeEditAmountPage() {
   const [query, setQuery] = useState("");
   const [monthFilter, setMonthFilter] = useState("");
   const [codeFilter, setCodeFilter] = useState("");
+  const [page, setPage] = useState(1);
+  const [totalCount, setTotalCount] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [incCodes, setIncCodes] = useState<Array<{ code: string; codeName: string }>>([]);
   const [results, setResults] = useState<SearchResult[]>([]);
   const [selected, setSelected] = useState<ReceiptDetail | null>(null);
@@ -50,9 +55,13 @@ export default function OfficeEditAmountPage() {
       .catch(() => undefined);
   }, []);
 
-  const runSearch = useCallback(async (q: string, m: string, c: string) => {
+  const runSearch = useCallback(async (q: string, m: string, c: string, p = 1) => {
     setError(null);
-    const qs = new URLSearchParams({ search: q });
+    const qs = new URLSearchParams({
+      search: q,
+      page: String(p),
+      pageSize: String(RECEIPT_PAGE_SIZE),
+    });
     if (m) qs.set("month", m);
     if (c) qs.set("code", c);
     const res = await fetch(`/api/office/receipts?${qs.toString()}`);
@@ -61,24 +70,33 @@ export default function OfficeEditAmountPage() {
       setError(data.error || "Search failed.");
       return;
     }
-    setResults(data.results || []);
+    const nextResults: SearchResult[] = data.results || [];
+    setResults(nextResults);
+    setTotalCount(Number(data.totalCount ?? nextResults.length));
+    setTotalPages(Math.max(1, Number(data.totalPages ?? 1)));
+    setPage(Number(data.page ?? p));
   }, []);
 
   useEffect(() => {
-    runSearch("", monthFilter, codeFilter);
+    runSearch(query, monthFilter, codeFilter, 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [monthFilter, codeFilter, runSearch]);
 
   const handleSearch = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    await runSearch(query, monthFilter, codeFilter);
+    await runSearch(query, monthFilter, codeFilter, 1);
   };
 
   const clearFilters = () => {
     setQuery("");
     setMonthFilter("");
     setCodeFilter("");
-    runSearch("", "", "");
+    setPage(1);
+    runSearch("", "", "", 1);
   };
+
+  const rangeStart = totalCount === 0 ? 0 : (page - 1) * RECEIPT_PAGE_SIZE + 1;
+  const rangeEnd = Math.min(page * RECEIPT_PAGE_SIZE, totalCount);
 
   const openReceipt = async (id: number) => {
     setNotice(null);
@@ -107,7 +125,7 @@ export default function OfficeEditAmountPage() {
     }
     if (data.receipt) setSelected(data.receipt);
     setNotice(msg);
-    handleSearch();
+    await runSearch(query, monthFilter, codeFilter, page);
   };
 
   return (
@@ -183,36 +201,63 @@ export default function OfficeEditAmountPage() {
       </form>
 
       <div className="grid gap-6 lg:grid-cols-3">
-        <section className="rounded-2xl border border-chiseled bg-paper p-4 shadow-xs">
-          <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-stone">
-            Search Results ({results.length})
+        <section className="flex max-h-[680px] flex-col rounded-2xl border border-chiseled bg-paper p-4 shadow-xs">
+          <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide tabular-nums text-muted-stone">
+            Search Results ({totalCount > 0 ? `Showing ${rangeStart}–${rangeEnd} of ${totalCount}` : "0"})
           </h2>
-          {results.length === 0 ? (
-            <p className="py-6 text-center text-sm text-muted-stone">
-              Enter a search query to locate receipts.
-            </p>
-          ) : (
-            <div className="divide-y divide-parchment">
-              {results.map((r) => (
-                <button
-                  key={r.ID}
-                  type="button"
-                  onClick={() => openReceipt(r.ID)}
-                  className={`flex w-full items-center justify-between py-3 text-left text-sm transition-colors hover:bg-travertine/60 px-2 rounded-lg ${
-                    selected?.header.ID === r.ID ? "bg-brass-wash/50" : ""
-                  }`}
-                >
-                  <div className="min-w-0 pr-2">
-                    <div className="font-semibold tabular-nums">AR #{r.receipt}</div>
-                    <div className="truncate text-xs text-muted-stone">
-                      {r.donor || "—"} · {r.date}
+          <div className="flex-1 overflow-y-auto">
+            {results.length === 0 ? (
+              <p className="py-6 text-center text-sm text-muted-stone">
+                No matching receipts found.
+              </p>
+            ) : (
+              <div className="divide-y divide-parchment">
+                {results.map((r) => (
+                  <button
+                    key={r.ID}
+                    type="button"
+                    onClick={() => openReceipt(r.ID)}
+                    className={`flex w-full items-center justify-between py-3 text-left text-sm transition-colors hover:bg-travertine/60 px-2 rounded-lg ${
+                      selected?.header.ID === r.ID ? "bg-brass-wash/50" : ""
+                    }`}
+                  >
+                    <div className="min-w-0 pr-2">
+                      <div className="font-semibold tabular-nums">AR #{r.receipt}</div>
+                      <div className="truncate text-xs text-muted-stone">
+                        {r.donor || "—"} · {r.date}
+                      </div>
                     </div>
-                  </div>
-                  <span className="shrink-0 font-semibold tabular-nums text-olive">
-                    {formatPeso(r.total)}
-                  </span>
-                </button>
-              ))}
+                    <span className="shrink-0 font-semibold tabular-nums text-olive">
+                      {formatPeso(r.total)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          {totalPages > 1 && (
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-parchment pt-3 text-xs">
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => runSearch(query, monthFilter, codeFilter, Math.max(1, page - 1))}
+                className="rounded-lg border border-chiseled bg-paper px-2.5 py-1 font-semibold text-ink hover:bg-travertine disabled:opacity-40"
+              >
+                Prev
+              </button>
+              <span className="tabular-nums text-muted-stone">
+                Page {page} of {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={page >= totalPages}
+                onClick={() =>
+                  runSearch(query, monthFilter, codeFilter, Math.min(totalPages, page + 1))
+                }
+                className="rounded-lg border border-chiseled bg-paper px-2.5 py-1 font-semibold text-ink hover:bg-travertine disabled:opacity-40"
+              >
+                Next
+              </button>
             </div>
           )}
         </section>

@@ -106,6 +106,23 @@ const BOOK_META: Record<
   },
 };
 
+const MONTH_OPTIONS = [
+  ["01", "January"],
+  ["02", "February"],
+  ["03", "March"],
+  ["04", "April"],
+  ["05", "May"],
+  ["06", "June"],
+  ["07", "July"],
+  ["08", "August"],
+  ["09", "September"],
+  ["10", "October"],
+  ["11", "November"],
+  ["12", "December"],
+] as const;
+
+const BOOK_PAGE_SIZE = 60;
+
 type BookRecord = Record<string, string | number | null | undefined>;
 
 export default function OfficeBooksPage() {
@@ -123,9 +140,13 @@ export default function OfficeBooksPage() {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [yearFilter, setYearFilter] = useState("");
+  const [monthFilter, setMonthFilter] = useState("");
   const [bookNoFilter, setBookNoFilter] = useState("");
   const [ministerFilter, setMinisterFilter] = useState("");
   const [cemeteryFilter, setCemeteryFilter] = useState("");
+  const [page, setPage] = useState(1);
+  const [filteredCount, setFilteredCount] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [filterOptions, setFilterOptions] = useState<{
     years: string[];
     bookNumbers: number[];
@@ -145,21 +166,35 @@ export default function OfficeBooksPage() {
   const load = useCallback(
     async (
       q = "",
-      opts?: { year?: string; bookNo?: string; minister?: string; cemetery?: string }
+      opts?: {
+        year?: string;
+        month?: string;
+        bookNo?: string;
+        minister?: string;
+        cemetery?: string;
+        page?: number;
+      }
     ) => {
       setError(null);
       try {
         const qs = new URLSearchParams();
         if (q) qs.set("q", q);
         if (opts?.year) qs.set("year", opts.year);
+        if (opts?.month) qs.set("month", opts.month);
         if (opts?.bookNo) qs.set("bookNo", opts.bookNo);
         if (opts?.minister) qs.set("minister", opts.minister);
         if (opts?.cemetery) qs.set("cemetery", opts.cemetery);
+        qs.set("page", String(opts?.page ?? 1));
+        qs.set("pageSize", String(BOOK_PAGE_SIZE));
         const res = await fetch(`/api/office/books/${bookKey}?${qs.toString()}`);
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Failed loading records.");
         setRecords(data.records || []);
-        setTotalCount(Number(data.totalCount ?? 0));
+        const nextTotal = Number(data.totalCount ?? 0);
+        setTotalCount(nextTotal);
+        setFilteredCount(Number(data.filteredCount ?? nextTotal));
+        setTotalPages(Math.max(1, Number(data.totalPages ?? 1)));
+        if (typeof data.page === "number") setPage(data.page);
         if (data.parish?.parName) setParishName(data.parish.parName);
         if (data.parish?.parAdd) setParishAdd(data.parish.parAdd);
         const sigs: string[] = data.signatories || [];
@@ -187,34 +222,43 @@ export default function OfficeBooksPage() {
     setEditing(false);
     setSearchQuery("");
     setYearFilter("");
+    setMonthFilter("");
     setBookNoFilter("");
     setMinisterFilter("");
     setCemeteryFilter("");
+    setPage(1);
   }, [bookKey]);
 
   useEffect(() => {
     const t = setTimeout(() => {
       load(searchQuery, {
         year: yearFilter,
+        month: monthFilter,
         bookNo: bookNoFilter,
         minister: ministerFilter,
         cemetery: cemeteryFilter,
+        page,
       });
     }, 200);
     return () => clearTimeout(t);
-  }, [searchQuery, yearFilter, bookNoFilter, ministerFilter, cemeteryFilter, load]);
+  }, [searchQuery, yearFilter, monthFilter, bookNoFilter, ministerFilter, cemeteryFilter, page, load]);
 
   const hasActiveFilter = Boolean(
-    searchQuery || yearFilter || bookNoFilter || ministerFilter || cemeteryFilter
+    searchQuery || yearFilter || monthFilter || bookNoFilter || ministerFilter || cemeteryFilter
   );
 
   const clearFilters = () => {
     setSearchQuery("");
     setYearFilter("");
+    setMonthFilter("");
     setBookNoFilter("");
     setMinisterFilter("");
     setCemeteryFilter("");
+    setPage(1);
   };
+
+  const currentRangeStart = filteredCount === 0 ? 0 : (page - 1) * BOOK_PAGE_SIZE + 1;
+  const currentRangeEnd = Math.min(page * BOOK_PAGE_SIZE, filteredCount);
 
   const startAddNew = () => {
     setAddingNew(true);
@@ -249,7 +293,14 @@ export default function OfficeBooksPage() {
       setAddingNew(false);
       setEditing(false);
       setNotice(addingNew ? "New record added." : "Record updated.");
-      await load(searchQuery);
+      await load(searchQuery, {
+        year: yearFilter,
+        month: monthFilter,
+        bookNo: bookNoFilter,
+        minister: ministerFilter,
+        cemetery: cemeteryFilter,
+        page,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed saving record.");
     } finally {
@@ -264,7 +315,14 @@ export default function OfficeBooksPage() {
     if (res.ok) {
       setSelected(null);
       setNotice("Record deleted.");
-      await load(searchQuery);
+      await load(searchQuery, {
+        year: yearFilter,
+        month: monthFilter,
+        bookNo: bookNoFilter,
+        minister: ministerFilter,
+        cemetery: cemeteryFilter,
+        page,
+      });
     } else {
       const data = await res.json();
       setError(data.error || "Delete failed.");
@@ -304,8 +362,11 @@ export default function OfficeBooksPage() {
           <h1 className="font-serif text-3xl font-normal tracking-[-0.02em] text-ink">
             {meta.title}
           </h1>
-          <p className="mt-1 text-sm text-muted-stone">
-            {meta.subtitle} · Showing {records.length} of {totalCount} Records
+          <p className="mt-1 text-sm text-muted-stone tabular-nums">
+            {meta.subtitle} ·{" "}
+            {hasActiveFilter
+              ? `Showing ${currentRangeStart}–${currentRangeEnd} of ${filteredCount} matching (${totalCount} total)`
+              : `Showing ${currentRangeStart}–${currentRangeEnd} of ${totalCount} Records`}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -353,7 +414,10 @@ export default function OfficeBooksPage() {
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ash-stone" />
           <input
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setPage(1);
+            }}
             placeholder="Search by full name, parents, or remarks..."
             className="w-full rounded-xl border border-chiseled/70 py-2 pl-9 pr-4 text-sm focus:border-umber"
           />
@@ -362,7 +426,10 @@ export default function OfficeBooksPage() {
           <select
             aria-label="Filter by year"
             value={yearFilter}
-            onChange={(e) => setYearFilter(e.target.value)}
+            onChange={(e) => {
+              setYearFilter(e.target.value);
+              setPage(1);
+            }}
             className="rounded-xl border border-chiseled bg-paper px-3 py-1.5 text-xs font-medium text-ink"
           >
             <option value="">All Years</option>
@@ -373,9 +440,28 @@ export default function OfficeBooksPage() {
             ))}
           </select>
           <select
+            aria-label="Filter by month"
+            value={monthFilter}
+            onChange={(e) => {
+              setMonthFilter(e.target.value);
+              setPage(1);
+            }}
+            className="rounded-xl border border-chiseled bg-paper px-3 py-1.5 text-xs font-medium text-ink"
+          >
+            <option value="">All Months</option>
+            {MONTH_OPTIONS.map(([val, lbl]) => (
+              <option key={val} value={val}>
+                {lbl}
+              </option>
+            ))}
+          </select>
+          <select
             aria-label="Filter by book number"
             value={bookNoFilter}
-            onChange={(e) => setBookNoFilter(e.target.value)}
+            onChange={(e) => {
+              setBookNoFilter(e.target.value);
+              setPage(1);
+            }}
             className="rounded-xl border border-chiseled bg-paper px-3 py-1.5 text-xs font-medium text-ink"
           >
             <option value="">All Books</option>
@@ -389,7 +475,10 @@ export default function OfficeBooksPage() {
             <select
               aria-label="Filter by cemetery"
               value={cemeteryFilter}
-              onChange={(e) => setCemeteryFilter(e.target.value)}
+              onChange={(e) => {
+                setCemeteryFilter(e.target.value);
+                setPage(1);
+              }}
               className="rounded-xl border border-chiseled bg-paper px-3 py-1.5 text-xs font-medium text-ink"
             >
               <option value="">All Cemeteries</option>
@@ -403,7 +492,10 @@ export default function OfficeBooksPage() {
             <select
               aria-label="Filter by minister"
               value={ministerFilter}
-              onChange={(e) => setMinisterFilter(e.target.value)}
+              onChange={(e) => {
+                setMinisterFilter(e.target.value);
+                setPage(1);
+              }}
               className="max-w-[240px] rounded-xl border border-chiseled bg-paper px-3 py-1.5 text-xs font-medium text-ink"
             >
               <option value="">All Ministers</option>
@@ -428,40 +520,65 @@ export default function OfficeBooksPage() {
 
       <div className="grid gap-6 xl:grid-cols-[340px_1fr]">
         {/* Left List */}
-        <section className="office-no-print max-h-[680px] overflow-y-auto rounded-2xl border border-chiseled bg-paper shadow-xs">
-          {records.length === 0 ? (
-            <p className="p-6 text-center text-sm text-muted-stone">No matching records found.</p>
-          ) : (
-            <div className="divide-y divide-parchment">
-              {records.map((r) => {
-                const active = !addingNew && selected?.id === r.id;
-                return (
-                  <button
-                    key={String(r.id)}
-                    type="button"
-                    onClick={() => {
-                      setAddingNew(false);
-                      setEditing(false);
-                      setSelected(r);
-                    }}
-                    className={`flex w-full items-start justify-between gap-2 px-4 py-3.5 text-left transition-colors hover:bg-travertine/60 ${
-                      active ? "border-l-4 border-l-umber bg-brass-wash/35" : ""
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-semibold text-ink">
-                        {recordTitle(r)}
+        <section className="office-no-print flex max-h-[680px] flex-col rounded-2xl border border-chiseled bg-paper shadow-xs">
+          <div className="flex-1 overflow-y-auto">
+            {records.length === 0 ? (
+              <p className="p-6 text-center text-sm text-muted-stone">No matching records found.</p>
+            ) : (
+              <div className="divide-y divide-parchment">
+                {records.map((r) => {
+                  const active = !addingNew && selected?.id === r.id;
+                  return (
+                    <button
+                      key={String(r.id)}
+                      type="button"
+                      onClick={() => {
+                        setAddingNew(false);
+                        setEditing(false);
+                        setSelected(r);
+                      }}
+                      className={`flex w-full items-start justify-between gap-2 px-4 py-3.5 text-left transition-colors hover:bg-travertine/60 ${
+                        active ? "border-l-4 border-l-umber bg-brass-wash/35" : ""
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-semibold text-ink">
+                          {recordTitle(r)}
+                        </div>
+                        <div className="mt-0.5 truncate text-xs text-muted-stone">
+                          {recordDate(r)}
+                        </div>
                       </div>
-                      <div className="mt-0.5 truncate text-xs text-muted-stone">
-                        {recordDate(r)}
-                      </div>
-                    </div>
-                    <span className="shrink-0 whitespace-nowrap rounded-full border border-brass/30 bg-brass-wash px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-brass-deep">
-                      {recordCoords(r)}
-                    </span>
-                  </button>
-                );
-              })}
+                      <span className="shrink-0 whitespace-nowrap rounded-full border border-brass/30 bg-brass-wash px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-brass-deep">
+                        {recordCoords(r)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between gap-2 border-t border-chiseled bg-travertine/60 px-3 py-2 text-xs">
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="rounded-lg border border-chiseled bg-paper px-2.5 py-1 font-semibold text-ink hover:bg-travertine disabled:opacity-40"
+              >
+                Prev
+              </button>
+              <span className="tabular-nums text-muted-stone">
+                Page {page} of {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="rounded-lg border border-chiseled bg-paper px-2.5 py-1 font-semibold text-ink hover:bg-travertine disabled:opacity-40"
+              >
+                Next
+              </button>
             </div>
           )}
         </section>

@@ -107,6 +107,12 @@ export async function GET(req: NextRequest) {
       const raw = search.trim();
       const monthParam = (sp.get("month") ?? "").trim();
       const codeParam = (sp.get("code") ?? "").trim();
+      const rawPage = Number.parseInt(sp.get("page") ?? "1", 10);
+      const rawPageSize = Number.parseInt(sp.get("pageSize") ?? "60", 10);
+      const safePageSize = Number.isFinite(rawPageSize)
+        ? Math.min(Math.max(rawPageSize, 1), 100)
+        : 60;
+
       const conditions: string[] = ["u.parCode = ?", "u.receipt > 0"];
       const params: unknown[] = [user.parCode];
 
@@ -130,15 +136,35 @@ export async function GET(req: NextRequest) {
         }
       }
 
+      const whereSql = conditions.join(" AND ");
+      const countRows = await queryRows<{ cnt: number }>(
+        `SELECT COUNT(DISTINCT u.ID) AS cnt
+         FROM usedreceipt u LEFT JOIN tblincome i ON i.usedreceiptID = u.ID
+         WHERE ${whereSql}`,
+        params
+      );
+      const totalCount = Number(countRows[0]?.cnt ?? 0);
+      const totalPages = Math.max(1, Math.ceil(totalCount / safePageSize));
+      const safePage = Number.isFinite(rawPage)
+        ? Math.min(Math.max(rawPage, 1), totalPages)
+        : 1;
+      const offset = (safePage - 1) * safePageSize;
+
       const rows = await queryRows(
         `SELECT u.ID, u.date, u.receipt, u.donor, COALESCE(SUM(i.amount),0) AS total
          FROM usedreceipt u LEFT JOIN tblincome i ON i.usedreceiptID = u.ID
-         WHERE ${conditions.join(" AND ")}
+         WHERE ${whereSql}
          GROUP BY u.ID, u.date, u.receipt, u.donor
-         ORDER BY u.receipt DESC LIMIT 60`,
+         ORDER BY u.receipt DESC LIMIT ${safePageSize} OFFSET ${offset}`,
         params
       );
-      return NextResponse.json({ results: rows });
+      return NextResponse.json({
+        results: rows,
+        totalCount,
+        page: safePage,
+        pageSize: safePageSize,
+        totalPages,
+      });
     }
 
     const draftRows = await queryRows<{ ID: number }>(
