@@ -28,6 +28,9 @@ const envSchema = z.object({
   DATABASE_URL: z.string().min(1).default("postgres://spbp:spbp_dev_password@localhost:5433/spbp_cloud"),
   DATABASE_URL_UNPOOLED: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
   PG_POOL_MAX: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(50).optional()),
+  PARISHDB_URL: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
+  OLD_GUI_URL: z.preprocess(emptyToUndefined, z.string().url().optional()).default("http://localhost/parElec/"),
+  PARISHDB_BACKUP_DIR: z.preprocess(emptyToUndefined, z.string().min(1).optional()).default("C:\\CaceresBackup"),
 
   AWS_ENDPOINT_URL_S3: z.preprocess(emptyToUndefined, z.string().url().optional()),
   AWS_REGION: z.preprocess(emptyToUndefined, z.string().min(1).optional()),

@@ -210,3 +210,32 @@ body {
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+.office-print-only {
+  display: none;
+}
+
+@media print {
+  .office-no-print {
+    display: none !important;
+  }
+
+  .office-print-only {
+    display: block !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .office-print-sheet {
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+  }
+}

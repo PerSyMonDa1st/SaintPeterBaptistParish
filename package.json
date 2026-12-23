@@ -22,7 +22,8 @@
     "db:migrate:local": "node scripts/run-with-env.mjs local -- tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
     "db:seed:cloud": "node scripts/run-with-env.mjs cloud -- tsx src/db/seed.ts",
-    "db:seed:local": "node scripts/run-with-env.mjs local -- tsx src/db/seed.ts"
+    "db:seed:local": "node scripts/run-with-env.mjs local -- tsx src/db/seed.ts",
+    "mirror:parishdb": "tsx scripts/mirror-parishdb.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.750.0",
@@ -34,6 +35,7 @@
     "drizzle-orm": "^0.40.0",
     "lucide-react": "^1.85.0",
     "motion": "^14.14.0",
+    "mysql2": "^3.27.0",
     "next": "^15.2.0",
     "nodemailer": "^6.10.0",
     "pdf-lib": "^1.17.1",

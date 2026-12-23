@@ -273,7 +273,7 @@ export function parseMariBankCreditEmail(
 ): ParseMariBankResult {
   const body = normalizeEmailBody(rawBody);
 
-  if (!/you have received a fund transfer to your account\.?/i.test(body)) {
+  if (!/you have received a funds? transfer to your account\.?/i.test(body)) {
     return { matched: false, reason: "not_incoming_credit" };
   }
 

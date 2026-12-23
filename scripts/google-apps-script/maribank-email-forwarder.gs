@@ -10,6 +10,10 @@
  *   PROCESSED_LABEL = SPBP-Processed
  */
 
+var INCOMING_PHRASE_QUERY_ =
+  '("You have received a fund transfer to your account" OR "You have received a funds transfer to your account")';
+var INCOMING_BODY_RE_ = /you have received a funds? transfer to your account/i;
+
 function getConfig_() {
   var props = PropertiesService.getScriptProperties();
   var webhookUrl = (props.getProperty("WEBHOOK_URL") || "").trim();
@@ -110,10 +114,7 @@ function sendToSpbpWebhook_(msg, cfg) {
 function forwardMariBankEmails() {
   var cfg = getConfig_();
   var label = getOrCreateLabel_(cfg.processedLabel);
-  var query =
-    "from:" +
-    cfg.senderEmail +
-    ' "You have received a fund transfer to your account" newer_than:2d';
+  var query = "from:" + cfg.senderEmail + " " + INCOMING_PHRASE_QUERY_ + " newer_than:2d";
 
   var threads = GmailApp.search(query, 0, 20);
   if (!threads.length) return;
@@ -142,7 +143,7 @@ function forwardMariBankEmails() {
       if (sentSet[gmailId]) continue;
 
       var bodyText = msg.getPlainBody() || msg.getBody() || "";
-      if (!/you have received a fund transfer to your account/i.test(bodyText)) {
+      if (!INCOMING_BODY_RE_.test(bodyText)) {
         continue;
       }
 
@@ -181,8 +182,7 @@ function setupOneMinuteTrigger() {
 
 function testLatestMariBankEmail() {
   var cfg = getConfig_();
-  var query =
-    "from:" + cfg.senderEmail + ' "You have received a fund transfer to your account"';
+  var query = "from:" + cfg.senderEmail + " " + INCOMING_PHRASE_QUERY_;
   var threads = GmailApp.search(query, 0, 1);
   if (!threads.length) {
     Logger.log("No matching MariBank incoming alert found.");
@@ -190,6 +190,13 @@ function testLatestMariBankEmail() {
   }
   var msgs = threads[0].getMessages();
   var latest = msgs[msgs.length - 1];
+  for (var i = msgs.length - 1; i >= 0; i--) {
+    var bodyText = msgs[i].getPlainBody() || msgs[i].getBody() || "";
+    if (INCOMING_BODY_RE_.test(bodyText)) {
+      latest = msgs[i];
+      break;
+    }
+  }
   var result = sendToSpbpWebhook_(latest, cfg);
   Logger.log("Test webhook response: " + JSON.stringify(result));
 }
@@ -197,10 +204,7 @@ function testLatestMariBankEmail() {
 function reprocessRecentMariBankEmails() {
   var cfg = getConfig_();
   var label = getOrCreateLabel_(cfg.processedLabel);
-  var query =
-    "from:" +
-    cfg.senderEmail +
-    ' "You have received a fund transfer to your account" newer_than:2d';
+  var query = "from:" + cfg.senderEmail + " " + INCOMING_PHRASE_QUERY_ + " newer_than:2d";
 
   var threads = GmailApp.search(query, 0, 20);
   if (!threads.length) {
@@ -230,7 +234,7 @@ function reprocessRecentMariBankEmails() {
       var msg = msgs[m];
       var gmailId = msg.getId();
       var bodyText = msg.getPlainBody() || msg.getBody() || "";
-      if (!/you have received a fund transfer to your account/i.test(bodyText)) {
+      if (!INCOMING_BODY_RE_.test(bodyText)) {
         continue;
       }
 
