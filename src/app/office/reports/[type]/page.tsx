@@ -35,6 +35,8 @@ export default function OfficeReportsPage() {
   const [historyMode, setHistoryMode] = useState<"day" | "month">("day");
   const [historyType, setHistoryType] = useState<"ALL" | "AR" | "CV">("ALL");
   const [historyQuery, setHistoryQuery] = useState("");
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyShowAll, setHistoryShowAll] = useState(false);
   const [subCat, setSubCat] = useState<"inc" | "dis">("inc");
   const [subCode, setSubCode] = useState("");
   const [subItemId, setSubItemId] = useState("");
@@ -164,13 +166,16 @@ export default function OfficeReportsPage() {
 
       {/* Controls Bar */}
       <div className="office-no-print flex flex-wrap items-end gap-3 rounded-2xl border border-chiseled bg-paper p-4 shadow-xs">
-        {(reportType === "daily" || reportType === "history") && (
+        {(reportType === "daily" || (reportType === "history" && historyMode === "day")) && (
           <label className="space-y-1 text-xs font-medium text-muted-stone">
             <span className="block">Date</span>
             <input
               type="date"
               value={date}
-              onChange={(e) => setDate(e.target.value)}
+              onChange={(e) => {
+                setDate(e.target.value);
+                setHistoryPage(1);
+              }}
               className="rounded-xl border border-chiseled px-3 py-2 text-sm text-ink"
             />
           </label>
@@ -185,6 +190,20 @@ export default function OfficeReportsPage() {
               type="month"
               value={month}
               onChange={(e) => setMonth(e.target.value)}
+              className="rounded-xl border border-chiseled px-3 py-2 text-sm text-ink"
+            />
+          </label>
+        )}
+        {reportType === "history" && historyMode === "month" && (
+          <label className="space-y-1 text-xs font-medium text-muted-stone">
+            <span className="block">Month</span>
+            <input
+              type="month"
+              value={date.slice(0, 7)}
+              onChange={(e) => {
+                if (e.target.value) setDate(`${e.target.value}-01`);
+                setHistoryPage(1);
+              }}
               className="rounded-xl border border-chiseled px-3 py-2 text-sm text-ink"
             />
           </label>
@@ -235,7 +254,10 @@ export default function OfficeReportsPage() {
             <div className="flex gap-1.5">
               <button
                 type="button"
-                onClick={() => setHistoryMode("day")}
+                onClick={() => {
+                  setHistoryMode("day");
+                  setHistoryPage(1);
+                }}
                 className={`rounded-xl px-3 py-2 text-xs font-semibold ${
                   historyMode === "day" ? "bg-umber text-walnut-ink" : "border border-chiseled"
                 }`}
@@ -244,7 +266,10 @@ export default function OfficeReportsPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setHistoryMode("month")}
+                onClick={() => {
+                  setHistoryMode("month");
+                  setHistoryPage(1);
+                }}
                 className={`rounded-xl px-3 py-2 text-xs font-semibold ${
                   historyMode === "month" ? "bg-umber text-walnut-ink" : "border border-chiseled"
                 }`}
@@ -263,7 +288,10 @@ export default function OfficeReportsPage() {
                 <button
                   key={k}
                   type="button"
-                  onClick={() => setHistoryType(k)}
+                  onClick={() => {
+                    setHistoryType(k);
+                    setHistoryPage(1);
+                  }}
                   className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${
                     historyType === k
                       ? "bg-paper text-umber shadow-xs"
@@ -278,7 +306,10 @@ export default function OfficeReportsPage() {
               type="search"
               aria-label="Filter history entries"
               value={historyQuery}
-              onChange={(e) => setHistoryQuery(e.target.value)}
+              onChange={(e) => {
+                setHistoryQuery(e.target.value);
+                setHistoryPage(1);
+              }}
               placeholder="Filter ref, donor/payee, particulars..."
               className="min-w-[210px] rounded-xl border border-chiseled px-3 py-1.5 text-sm text-ink"
             />
@@ -528,6 +559,7 @@ export default function OfficeReportsPage() {
             )}
 
             {reportType === "history" && (() => {
+              const HISTORY_PAGE_SIZE = 60;
               const hq = historyQuery.trim().toLowerCase();
               const filtered = (data.entries as AnyReport[]).filter((e: AnyReport) => {
                 if (historyType !== "ALL" && e.kind !== historyType) return false;
@@ -538,25 +570,45 @@ export default function OfficeReportsPage() {
                   String(e.particulars ?? "").toLowerCase().includes(hq)
                 );
               });
+              const totalHPages = Math.max(1, Math.ceil(filtered.length / HISTORY_PAGE_SIZE));
+              const safeHPage = Math.min(Math.max(1, historyPage), totalHPages);
+              const visible = historyShowAll
+                ? filtered
+                : filtered.slice((safeHPage - 1) * HISTORY_PAGE_SIZE, safeHPage * HISTORY_PAGE_SIZE);
+              const hStart = filtered.length === 0 ? 0 : historyShowAll ? 1 : (safeHPage - 1) * HISTORY_PAGE_SIZE + 1;
+              const hEnd = historyShowAll ? filtered.length : Math.min(safeHPage * HISTORY_PAGE_SIZE, filtered.length);
               return (
-                <div className="space-y-2">
-                  {(historyType !== "ALL" || hq) && (
-                    <div className="office-no-print flex items-center justify-between text-xs text-muted-stone">
-                      <span>
-                        Showing {filtered.length} of {data.entries.length} entries
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setHistoryType("ALL");
-                          setHistoryQuery("");
-                        }}
-                        className="font-semibold text-umber hover:underline"
-                      >
-                        Clear filter
-                      </button>
+                <div className="space-y-3">
+                  <div className="office-no-print flex flex-wrap items-center justify-between gap-2 text-xs text-muted-stone">
+                    <span className="tabular-nums">
+                      Showing {hStart}–{hEnd} of {filtered.length} entries
+                      {(historyType !== "ALL" || hq) && ` (filtered from ${data.entries.length})`}
+                    </span>
+                    <div className="flex items-center gap-3">
+                      {filtered.length > HISTORY_PAGE_SIZE && (
+                        <button
+                          type="button"
+                          onClick={() => setHistoryShowAll((v) => !v)}
+                          className="font-semibold text-umber hover:underline"
+                        >
+                          {historyShowAll ? "Paginate (60 / page)" : `Show All (${filtered.length})`}
+                        </button>
+                      )}
+                      {(historyType !== "ALL" || hq) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHistoryType("ALL");
+                            setHistoryQuery("");
+                            setHistoryPage(1);
+                          }}
+                          className="font-semibold text-umber hover:underline"
+                        >
+                          Clear filter
+                        </button>
+                      )}
                     </div>
-                  )}
+                  </div>
                   <div className="overflow-x-auto rounded-xl border border-chiseled">
                     <table className="w-full text-xs">
                       <thead className="bg-parchment">
@@ -570,14 +622,14 @@ export default function OfficeReportsPage() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-parchment">
-                        {filtered.length === 0 ? (
+                        {visible.length === 0 ? (
                           <tr>
                             <td colSpan={6} className="px-3 py-6 text-center text-muted-stone">
                               No entries match your filter.
                             </td>
                           </tr>
                         ) : (
-                          filtered.map((e: AnyReport) => (
+                          visible.map((e: AnyReport) => (
                             <tr key={`${e.kind}-${e.id}`}>
                               <td className="px-3 py-2 font-semibold">{e.kind}</td>
                               <td className="px-3 py-2 tabular-nums">{e.date}</td>
@@ -597,6 +649,29 @@ export default function OfficeReportsPage() {
                       </tbody>
                     </table>
                   </div>
+                  {!historyShowAll && totalHPages > 1 && (
+                    <div className="office-no-print flex items-center justify-center gap-3 text-xs">
+                      <button
+                        type="button"
+                        disabled={safeHPage <= 1}
+                        onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
+                        className="rounded-lg border border-chiseled bg-paper px-3 py-1.5 font-semibold text-ink hover:bg-travertine disabled:opacity-40"
+                      >
+                        Prev
+                      </button>
+                      <span className="tabular-nums text-muted-stone">
+                        Page {safeHPage} of {totalHPages}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={safeHPage >= totalHPages}
+                        onClick={() => setHistoryPage((p) => Math.min(totalHPages, p + 1))}
+                        className="rounded-lg border border-chiseled bg-paper px-3 py-1.5 font-semibold text-ink hover:bg-travertine disabled:opacity-40"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })()}

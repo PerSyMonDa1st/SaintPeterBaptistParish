@@ -189,9 +189,15 @@ export async function GET(
 
     const q = (sp.get("q") ?? "").trim();
     const yearFilter = (sp.get("year") ?? "").trim();
+    const monthFilter = (sp.get("month") ?? "").trim();
     const bookNoFilter = (sp.get("bookNo") ?? "").trim();
     const ministerFilter = (sp.get("minister") ?? "").trim();
     const cemeteryFilter = (sp.get("cemetery") ?? "").trim();
+    const rawPage = Number.parseInt(sp.get("page") ?? "1", 10);
+    const rawPageSize = Number.parseInt(sp.get("pageSize") ?? "60", 10);
+    const safePageSize = Number.isFinite(rawPageSize)
+      ? Math.min(Math.max(rawPageSize, 1), 100)
+      : 60;
 
     const [countRows, yearRows, bookNoRows, ministerRows] = await Promise.all([
       queryRows<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM \`${cfg.table}\``),
@@ -220,9 +226,17 @@ export async function GET(
       conditions.push(`(${cfg.searchCols.map((c) => `COALESCE(\`${c}\`,'') LIKE ?`).join(" OR ")})`);
       for (let i = 0; i < cfg.searchCols.length; i++) params.push(like);
     }
-    if (/^\d{4}$/.test(yearFilter)) {
+    const validYear = /^\d{4}$/.test(yearFilter);
+    const validMonth = /^(0[1-9]|1[0-2])$/.test(monthFilter);
+    if (validYear && validMonth) {
+      conditions.push(`COALESCE(\`${cfg.dateCol}\`,'') LIKE ?`);
+      params.push(`${yearFilter}-${monthFilter}-%`);
+    } else if (validYear) {
       conditions.push(`COALESCE(\`${cfg.dateCol}\`,'') LIKE ?`);
       params.push(`${yearFilter}-%`);
+    } else if (validMonth) {
+      conditions.push(`COALESCE(\`${cfg.dateCol}\`,'') LIKE ?`);
+      params.push(`____-${monthFilter}-%`);
     }
     if (/^\d+$/.test(bookNoFilter) && Number(bookNoFilter) > 0) {
       conditions.push("reg_no = ?");
@@ -237,16 +251,39 @@ export async function GET(
       params.push(`%${cemeteryFilter}%`);
     }
 
-    const records = conditions.length > 0
-      ? await queryRows(
-          `SELECT * FROM \`${cfg.table}\` WHERE ${conditions.join(" AND ")} ORDER BY \`${cfg.orderCol}\` ASC LIMIT 120`,
-          params
-        )
-      : await queryRows(`SELECT * FROM \`${cfg.table}\` ORDER BY id DESC LIMIT 60`);
+    const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const filteredCount =
+      conditions.length > 0
+        ? Number(
+            (
+              await queryRows<{ cnt: number }>(
+                `SELECT COUNT(*) AS cnt FROM \`${cfg.table}\` ${whereSql}`,
+                params
+              )
+            )[0]?.cnt ?? 0
+          )
+        : totalCount;
+
+    const totalPages = Math.max(1, Math.ceil(filteredCount / safePageSize));
+    const safePage = Number.isFinite(rawPage)
+      ? Math.min(Math.max(rawPage, 1), totalPages)
+      : 1;
+    const offset = (safePage - 1) * safePageSize;
+
+    const orderSql =
+      conditions.length > 0 ? `ORDER BY \`${cfg.orderCol}\` ASC` : "ORDER BY id DESC";
+    const records = await queryRows(
+      `SELECT * FROM \`${cfg.table}\` ${whereSql} ${orderSql} LIMIT ${safePageSize} OFFSET ${offset}`,
+      params
+    );
 
     return NextResponse.json({
       book,
       totalCount,
+      filteredCount,
+      page: safePage,
+      pageSize: safePageSize,
+      totalPages,
       records,
       parish: s ?? null,
       signatories,
